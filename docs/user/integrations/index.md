@@ -19,4 +19,5 @@ This Nautobot app supports the following integrations. A Data Source job syncs d
 | [ServiceNow](./servicenow.md)       |              No             |              Yes              |
 | [Slurpit](./slurpit.md)             |             Yes             |               No              |
 | [SolarWinds](./solarwinds.md)       |             Yes             |               No              |
+| [Proxmox VE](./proxmox.md)          |             Yes             |               No              |
 | [vSphere](./vsphere.md)             |             Yes             |               No              |
