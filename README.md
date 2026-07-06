@@ -105,8 +105,8 @@ The SSoT framework includes a number of integrations with external Systems of Re
 * ServiceNow
 * Slurpit
 * SolarWinds
-* Proxmox VE
 * vSphere
+* Proxmox VE
 
 ### Contributing to the Documentation
 
