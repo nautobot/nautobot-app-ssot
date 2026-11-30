@@ -1,0 +1,1 @@
+Changed an enabled integration that cannot be loaded because a dependency is missing to log a warning naming the missing package, instead of a debug message saying the integration has no such module.
