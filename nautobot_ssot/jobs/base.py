@@ -2,6 +2,7 @@
 """Base Job classes for sync workers."""
 
 import functools
+import json
 import logging
 import threading
 import traceback
@@ -202,7 +203,9 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             except OperationalError:
                 self.logger.warning("Unable to save JSON diff to the database; likely the diff is too large.")
                 self.sync.refresh_from_db()
-            self.logger.info(self.diff.summary())
+            # Logged as JSON so that log tooling can parse it. default=str keeps a custom Diff's summary from
+            # failing the sync over a value JSON cannot encode.
+            self.logger.info(json.dumps(self.diff.summary(), default=str))
         else:
             self.logger.warning("Not both adapters were properly initialized prior to diff calculation.")
 

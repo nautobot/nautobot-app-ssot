@@ -57,7 +57,7 @@ class _JobTestSetupMixin:
     def _create_mock_diff(self):
         """Helper method to create a properly configured mock Diff object."""
         mock_diff = Mock()
-        mock_diff.summary.return_value = "{'create': 0, 'update': 0, 'delete': 0, 'no-change': 0, 'skip': 0}"
+        mock_diff.summary.return_value = {"create": 0, "update": 0, "delete": 0, "no-change": 0, "skip": 0}
         mock_diff.dict.return_value = {}
         return mock_diff
 
