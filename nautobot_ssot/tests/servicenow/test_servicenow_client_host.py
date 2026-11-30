@@ -1,0 +1,21 @@
+"""Tests for pointing the ServiceNow client at an instance name or a full host name (GitHub issue #733)."""
+
+from django.test import SimpleTestCase
+
+from nautobot_ssot.integrations.servicenow.servicenow import ServiceNowClient
+
+
+class ServiceNowClientHostTestCase(SimpleTestCase):
+    """Test that the configured instance can be an instance name or a host on another domain."""
+
+    def _base_url(self, instance):
+        return ServiceNowClient(instance=instance, username="user", password="pass").base_url
+
+    def test_instance_name_uses_service_now_domain(self):
+        self.assertEqual(self._base_url("acme"), "https://acme.service-now.com")
+
+    def test_host_name_is_used_as_is(self):
+        self.assertEqual(self._base_url("acme.servicenowservices.com"), "https://acme.servicenowservices.com")
+
+    def test_host_name_with_scheme_and_trailing_slash(self):
+        self.assertEqual(self._base_url(" https://acme.example.com/ "), "https://acme.example.com")

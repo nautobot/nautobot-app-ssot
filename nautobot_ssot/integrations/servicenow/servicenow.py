@@ -19,8 +19,16 @@ class ServiceNowClient(Client):
     """Extend the pysnow Client with additional use-case-specific functionality."""
 
     def __init__(self, instance=None, username=None, password=None, worker=None):
-        """Create a ServiceNowClient with the appropriate environment parameters."""
-        super().__init__(instance=instance, user=username, password=password)
+        """Create a ServiceNowClient with the appropriate environment parameters.
+
+        Args:
+            instance (str): Either a ServiceNow instance name, used as `<instance>.service-now.com`, or the full
+                host name of an instance on another domain, such as `example.servicenowservices.com`.
+            username (str): Username to authenticate with.
+            password (str): Password to authenticate with.
+            worker (Job): Job to log through, if any.
+        """
+        super().__init__(**self.connection_target(instance), user=username, password=password)
 
         self.worker = worker
 
@@ -28,6 +36,23 @@ class ServiceNowClient(Client):
         # rather than returning a dict of {"link": "https://<instance>.servicenow.com/...", "value": <sys_id>}
         # We don't need the link for our purposes, and including it makes it harder to preserve idempotence.
         self.parameters.exclude_reference_link = True
+
+    @staticmethod
+    def connection_target(instance):
+        """Return the pysnow keyword argument that points the client at `instance`.
+
+        A value containing a dot is a full host name and is passed as `host`, so instances outside the
+        service-now.com domain can be used. Any `https://` prefix or trailing slash is dropped. Anything else is
+        an instance name, passed as `instance`.
+        """
+        value = (instance or "").strip()
+        for scheme in ("https://", "http://"):
+            if value.lower().startswith(scheme):
+                value = value[len(scheme) :]
+        value = value.rstrip("/")
+        if "." in value:
+            return {"host": value}
+        return {"instance": value or None}
 
     @property
     def logger(self):
