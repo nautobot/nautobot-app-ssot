@@ -628,16 +628,17 @@ class NautobotLocation(Location):
         if "contact_name" in attrs:
             _update_location.contact_name = attrs["contact_name"]
         if "contact_phone" in attrs:
-            _update_location.contact_name = attrs["contact_phone"]
+            _update_location.contact_phone = attrs["contact_phone"]
         if "contact_email" in attrs:
-            _update_location.contact_name = attrs["contact_email"]
+            _update_location.contact_email = attrs["contact_email"]
         if "tags" in attrs:
             _tags = []
             for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
-            _update_location.tags.clear()
-            for _tag in _tags:
-                _update_location.tags.add(_tag)
+                try:
+                    _tags.append(ORMTag.objects.get(name=_tag))
+                except ORMTag.DoesNotExist:
+                    self.adapter.job.logger.warning(f"Tag {_tag} does not exist in Nautobot.")
+            _update_location.tags.set(_tags)
         if not check_sor_field(_update_location):
             _update_location.custom_field_data.update({"system_of_record": os.getenv("SYSTEM_OF_RECORD", "Bootstrap")})
         _update_location.custom_field_data.update({"last_synced_from_sor": datetime.today().date().isoformat()})
@@ -803,10 +804,6 @@ class NautobotProvider(Provider):
     def create(cls, adapter, ids, attrs):
         """Create Provider in Nautobot from NautobotProvider object."""
         adapter.job.logger.info(f"Creating Nautobot Provider: {ids['name']}")
-        if "tags" in attrs:
-            _tags = []
-            for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
         _new_provider = ORMProvider(
             name=ids["name"],
             asn=attrs["asn"],
@@ -880,10 +877,6 @@ class NautobotProviderNetwork(ProviderNetwork):
     def create(cls, adapter, ids, attrs):
         """Create ProviderNetwork in Nautobot from NautobotProviderNetwork object."""
         adapter.job.logger.info(f"Creating Nautobot ProviderNetwork: {ids['name']}")
-        if "tags" in attrs:
-            _tags = []
-            for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
         _new_provider_network = ORMProviderNetwork(
             name=ids["name"],
             provider=ORMProvider.objects.get(name=ids["provider"]),
@@ -1001,10 +994,6 @@ class NautobotCircuit(Circuit):
     def create(cls, adapter, ids, attrs):
         """Create Circuit in Nautobot from NautobotCircuit object."""
         adapter.job.logger.info(f"Creating Nautobot Circuit: {ids['circuit_id']}")
-        if "tags" in attrs:
-            _tags = []
-            for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
         _provider = ORMProvider.objects.get(name=ids["provider"])
         _circuit_type = ORMCircuitType.objects.get(name=attrs["circuit_type"])
         _status = ORMStatus.objects.get(name=attrs["status"])
@@ -1107,10 +1096,6 @@ class NautobotCircuitTermination(CircuitTermination):
             _circuit = ORMCircuit.objects.get(cid=_circuit_id, provider=_provider)
         except ORMCircuit.DoesNotExist:
             adapter.job.logger.warning(f"Circuit {_circuit_id} does not exist in Nautobot. Please create it.")
-        if "tags" in attrs:
-            _tags = []
-            for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
         if attrs["termination_type"] == "Provider Network":
             try:
                 _provider_network = ORMProviderNetwork.objects.get(name=attrs["provider_network"])
@@ -1145,7 +1130,7 @@ class NautobotCircuitTermination(CircuitTermination):
                 upstream_speed=attrs["upstream_speed_kbps"],
                 port_speed=attrs["port_speed_kbps"],
             )
-        for _tag in _tags:
+        for _tag in attrs.get("tags") or []:
             try:
                 _new_circuit_termination.tags.add(ORMTag.objects.get(name=_tag))
             except ORMTag.DoesNotExist:

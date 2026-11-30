@@ -1,0 +1,2 @@
+Fixed the Bootstrap Location update writing the contact phone and email into the contact name.
+Fixed Bootstrap failing to create Providers, Provider Networks, Circuits and Circuit Terminations with Tags, and Circuit Terminations without Tags, and to update Location Tags.
