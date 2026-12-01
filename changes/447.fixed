@@ -1,1 +1,1 @@
-Changed the diff summary logged by sync jobs to JSON so that it can be parsed by log tooling.
+Fixed the diff summary logged by sync jobs being a Python dict instead of JSON that log tooling can parse.

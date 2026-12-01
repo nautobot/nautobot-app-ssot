@@ -195,7 +195,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         if self.source_adapter is not None and self.target_adapter is not None:
             self.diff = self.source_adapter.diff_to(self.target_adapter, flags=self.diffsync_flags)
             self.sync.diff = {}
-            self.sync.summary = self.diff.summary()
+            summary = self.diff.summary()
+            self.sync.summary = summary
             self.sync.save()
             try:
                 self.sync.diff = self.diff.dict()
@@ -203,9 +204,9 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             except OperationalError:
                 self.logger.warning("Unable to save JSON diff to the database; likely the diff is too large.")
                 self.sync.refresh_from_db()
-            # Logged as JSON so that log tooling can parse it. default=str keeps a custom Diff's summary from
-            # failing the sync over a value JSON cannot encode.
-            self.logger.info(json.dumps(self.diff.summary(), default=str))
+            # Log the summary as JSON so that log tooling can parse it. `default=str` turns any value that JSON
+            # cannot encode into a string, so a custom Diff class with such a value does not fail the sync.
+            self.logger.info(json.dumps(summary, default=str))
         else:
             self.logger.warning("Not both adapters were properly initialized prior to diff calculation.")
 
