@@ -89,7 +89,7 @@ class Port(DiffSyncModel):
 
     name: str
     device: str
-    description: Optional[str] = None
+    description: str = ""
     management: bool
     enabled: bool
     port_type: str

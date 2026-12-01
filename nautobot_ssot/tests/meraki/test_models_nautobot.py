@@ -22,6 +22,7 @@ from nautobot.extras.management import populate_status_choices
 from nautobot.extras.models import Note, Role, Status
 from nautobot.ipam.models import IPAddress, Namespace, Prefix
 from nautobot.tenancy.models import Tenant
+from pydantic import ValidationError
 
 from nautobot_ssot.integrations.meraki.diffsync.models.nautobot import (
     NautobotDevice,
@@ -534,7 +535,6 @@ class TestNautobotPort(TestCase):  # pylint: disable=too-many-instance-attribute
         """Validate the NautobotPort create() method defaults a missing description to an empty string."""
         ids = {"name": "Vlan20", "device": "HQ01"}
         attrs = {
-            "description": None,
             "management": False,
             "enabled": True,
             "port_type": "virtual",
@@ -577,6 +577,33 @@ class TestNautobotPort(TestCase):  # pylint: disable=too-many-instance-attribute
             uuid=self.interface.id,
         )
         test_port.adapter = self.adapter
-        NautobotPort.update(self=test_port, attrs={"description": None})
+        NautobotPort.update(self=test_port, attrs={"description": ""})
         self.interface.refresh_from_db()
         self.assertEqual(self.interface.description, "")
+
+    def test_description_defaults_to_empty_string(self):
+        """Validate the Port model defaults description to an empty string, matching Interface.description."""
+        test_port = NautobotPort(
+            name="Vlan30",
+            device="HQ01",
+            management=False,
+            enabled=True,
+            port_type="virtual",
+            port_status="Active",
+            tagging=False,
+        )
+        self.assertEqual(test_port.description, "")
+
+    def test_description_rejects_none(self):
+        """Validate the Port model rejects a null description, as Interface.description is non-nullable."""
+        with self.assertRaises(ValidationError):
+            NautobotPort(
+                name="Vlan30",
+                device="HQ01",
+                description=None,
+                management=False,
+                enabled=True,
+                port_type="virtual",
+                port_status="Active",
+                tagging=False,
+            )
