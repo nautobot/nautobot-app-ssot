@@ -125,7 +125,13 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
                     )
                 else:
                     for vrf_name in attr_value if isinstance(attr_value, list) else [attr_value]:
-                        _assign_vrf(adapter=adapter, obj=obj, vrf_name=vrf_name, attr=attr)
+                        if isinstance(vrf_name, (dict, list)):
+                            adapter.job.logger.warning(
+                                f"Cannot use {vrf_name} as a VRF name for {obj} found in Extensibility Attributes "
+                                f"'{attr}'; skipping it."
+                            )
+                            continue
+                        _assign_vrf(adapter=adapter, obj=obj, vrf_name=str(vrf_name), attr=attr)
             if "role" in attr.lower():
                 if isinstance(obj, OrmIPAddress) and attr_value.lower() in IPAddressRoleChoices.as_dict():
                     obj.role = attr_value.lower()

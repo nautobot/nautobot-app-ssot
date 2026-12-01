@@ -1685,6 +1685,23 @@ class TestModelNautobotBranchMatrix(TestCase):
         self.assertIn("Multiple VRFs named red", adapter.job.logger.warning.call_args[0][0])
         self.assertEqual("red", prefix.custom_field_data.get("vrf"))
 
+    def test_process_ext_attrs_vrf_skips_nested_values(self):
+        """A nested list or dict inside a list-valued VRF extattr is skipped with a warning; the other names are used."""
+        vrf = VRF.objects.create(name="100", namespace=self.namespace_dev)
+        prefix = self._base_prefix(prefix="10.99.13.0/24")
+
+        adapter = Mock()
+        adapter.job = Mock(logger=Mock())
+        adapter.config = Mock(infoblox_location_ext_attr="")
+        adapter.vrf_map = {(self.namespace_dev.id, "100"): vrf.id}
+
+        with self.captureOnCommitCallbacks(execute=True):
+            process_ext_attrs(adapter=adapter, obj=prefix, extattrs={"vrf": [["red"], {"name": "blue"}, 100]})
+
+        self.assertEqual([vrf], list(prefix.vrfs.all()))
+        self.assertEqual(2, adapter.job.logger.warning.call_count)
+        self.assertIn("Cannot use ['red'] as a VRF name", adapter.job.logger.warning.call_args_list[0][0][0])
+
     def test_process_ext_attrs_location_case_insensitive_match(self):
         """A location extattr resolves to a prefix-capable Location regardless of value case."""
         site_type = LocationType.objects.create(name="Matrix Site")

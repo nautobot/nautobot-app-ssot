@@ -56,7 +56,7 @@ If your Infoblox instance stores the Location under a different attribute name, 
 
 #### VRF matching
 
-An Extensibility Attribute named `vrf` on a Network is matched (by value) to a Nautobot VRF and assigned to the Prefix. A list of values assigns each VRF in the list.
+An Extensibility Attribute named `vrf` on a Network is matched (by value) to a Nautobot VRF and assigned to the Prefix. A list of values assigns each VRF in the list; a nested list or object inside it is skipped with a warning.
 
 - The VRF is looked up in the Prefix's Namespace only, because VRF names are not unique across Namespaces.
 - The VRF name must match exactly, including case. The referenced VRF must already exist in Nautobot - it is not created by the sync.
