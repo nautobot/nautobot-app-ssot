@@ -229,6 +229,7 @@ class SlurpitAdapter(Adapter):
             raise IndexError(f"No planning found for name: {planning_name}")
 
         search_data = {"planning_id": planning["id"], "unique_results": True, "latest": True}
+        # The SDK pages through the search results itself, 1000 rows at a time, and stops at `limit` rows.
         results = self.run_async(self.client.planning.search_plannings(search_data, limit=30000))
         return results if results else []
 
@@ -348,9 +349,10 @@ class SlurpitAdapter(Adapter):
 
     @staticmethod
     def _get_primary_ip(device):
-        """Return the device's management address as an `ipaddress` object, or None if unset or invalid.
+        """Return the device's management address as an `ipaddress` object, or None when it is empty or not a valid IP.
 
-        Slurpit reports the management address in `address` (with `family` set to IPv4 or IPv6).
+        Slurpit reports the management address in `address`, which may include a prefix length. The prefix length is
+        discarded.
         """
         if not device.address:
             return None
@@ -361,7 +363,7 @@ class SlurpitAdapter(Adapter):
 
     @staticmethod
     def _same_ip(ip_obj, host):
-        """Return True if the `host` string is the same address as `ip_obj`."""
+        """Return True if `host` parses to the same IP address as `ip_obj`."""
         try:
             return ipaddress.ip_address(host) == ip_obj
         except ValueError:
