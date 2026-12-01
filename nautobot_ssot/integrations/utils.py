@@ -27,7 +27,10 @@ def each_enabled_integration_module(module_name: str) -> Generator[ModuleType, N
         try:
             module = import_module(module_path)
         except ModuleNotFoundError as err:
-            if err.name == module_path:
+            # err.name is the module that could not be found: the requested module itself or one of its parent
+            # packages when the integration has no such module, otherwise something the module imports.
+            module_is_absent = bool(err.name) and f"{module_path}.".startswith(f"{err.name}.")
+            if module_is_absent and err.name.startswith("nautobot_ssot.integrations."):
                 logger.debug("Integration %s does not have a %s module, skipping.", name, module_name)
             else:
                 # The module exists but something it imports is missing, usually the integration's dependencies.
@@ -36,7 +39,7 @@ def each_enabled_integration_module(module_name: str) -> Generator[ModuleType, N
                     "not installed. Install the dependencies for the %s integration to use it.",
                     name,
                     module_name,
-                    err.name,
+                    err.name or err,
                     name,
                 )
             continue

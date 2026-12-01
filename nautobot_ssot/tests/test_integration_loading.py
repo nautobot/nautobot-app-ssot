@@ -104,6 +104,21 @@ class TestEachEnabledIntegrationModule(TestCase):
         self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
         self.assertIn("`fakesdk` package is not installed", logs.output[0])
 
+    def test_missing_integration_package_is_skipped_quietly(self):
+        """An integration whose package cannot be found is skipped with a debug message."""
+        error = ModuleNotFoundError("No module named 'nautobot_ssot.integrations.fake'")
+        error.name = "nautobot_ssot.integrations.fake"
+        modules, logs = self._load(error)
+        self.assertEqual(modules, [])
+        self.assertEqual([record.levelname for record in logs.records], ["DEBUG"])
+
+    def test_missing_dependency_without_a_name_is_reported(self):
+        """A missing dependency whose name is unknown is reported with the error message."""
+        modules, logs = self._load(ModuleNotFoundError("No module named 'fakesdk'"))
+        self.assertEqual(modules, [])
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
+        self.assertIn("`No module named 'fakesdk'` package is not installed", logs.output[0])
+
     def test_module_is_yielded(self):
         """A module that imports is yielded."""
         module = MagicMock()

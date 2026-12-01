@@ -1,1 +1,1 @@
-Changed an enabled integration that cannot be loaded because a dependency is missing to log a warning naming the missing package, instead of a debug message saying the integration has no such module.
+Fixed enabled integrations whose dependencies are not installed being skipped with only a debug message. A warning that names the missing package is now logged.
