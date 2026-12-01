@@ -280,13 +280,15 @@ class NautobotNetwork(Network):
         _pf.validated_save()
         return super().update(attrs)
 
-    def _update_vlans(self, prefix, vlans: dict):
+    def _update_vlans(self, prefix: OrmPrefix, vlans: dict):
         """Make the Prefix's VLAN associations match the VLANs assigned in Infoblox.
 
-        Associations are added for VLANs missing from the Prefix and removed for VLANs no longer assigned
-        in Infoblox. A VLAN assigned in Infoblox that cannot be found in Nautobot is left alone rather than
-        removed. As in create(), the first VLAN is also set as the Prefix's VLAN, which is cleared when
-        Infoblox assigns none.
+        Associations are added for assigned VLANs that the Prefix is missing, and removed for VLANs that
+        Infoblox no longer assigns. VLANs that Infoblox assigns but that do not exist in Nautobot are skipped.
+
+        The Prefix's VLAN field is kept if that VLAN is still associated. Otherwise it is set to the first
+        assigned VLAN found in Nautobot, or cleared if there is none. This method changes `prefix.vlan` but
+        does not save the Prefix; the caller saves it.
         """
         relationship_id = self.adapter.relationship_map["Prefix -> VLAN"]
         prefix_ct = ContentType.objects.get_for_model(OrmPrefix)
@@ -315,8 +317,12 @@ class NautobotNetwork(Network):
                     destination_id=vlan.id,
                 )
         assigned = {(item["vid"], item["group"]) for item in vlans.values()}
+        remaining_vlans = list(wanted_vlans)
         for vlan in current_vlans:
-            if (vlan.vid, vlan.vlan_group.name if vlan.vlan_group else None) not in assigned:
+            if (vlan.vid, vlan.vlan_group.name if vlan.vlan_group else None) in assigned:
+                if vlan not in remaining_vlans:
+                    remaining_vlans.append(vlan)
+            else:
                 if self.adapter.job.debug:
                     self.adapter.job.logger.debug(f"Removing VLAN {vlan.vid} from {prefix.prefix}.")
                 OrmRelationshipAssociation.objects.filter(
@@ -326,10 +332,8 @@ class NautobotNetwork(Network):
                     destination_type=vlan_ct,
                     destination_id=vlan.id,
                 ).delete()
-        if not vlans:
-            prefix.vlan = None
-        elif wanted_vlans:
-            prefix.vlan = wanted_vlans[0]
+        if prefix.vlan not in remaining_vlans:
+            prefix.vlan = remaining_vlans[0] if remaining_vlans else None
 
 
 class NautobotIPAddress(IPAddress):

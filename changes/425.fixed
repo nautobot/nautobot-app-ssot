@@ -1,1 +1,1 @@
-Fixed Infoblox Prefix updates not replacing or removing VLAN associations, and not updating or clearing the Prefix VLAN, to match Infoblox.
+Fixed Infoblox Prefix updates so that VLAN associations are added, replaced or removed and the Prefix VLAN is updated or cleared to match Infoblox.
