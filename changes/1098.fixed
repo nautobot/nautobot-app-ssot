@@ -1,1 +1,1 @@
-Fixed Device42 integration `load_sites()` passing `LocationType.name` string instead of `LocationType` instance to `Location.objects.filter()`, causing the sync job to fail.
+Fixed the Device42 sync failing with an invalid UUID error when loading the Nautobot Locations of the selected Building LocationType.
