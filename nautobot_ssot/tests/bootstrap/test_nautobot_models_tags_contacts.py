@@ -4,16 +4,18 @@ from unittest.mock import MagicMock
 
 from django.contrib.contenttypes.models import ContentType
 from nautobot.apps.testing import TestCase
-from nautobot.circuits.models import Circuit, CircuitTermination, CircuitType, Provider
+from nautobot.circuits.models import Circuit, CircuitTermination, CircuitType, Provider, ProviderNetwork
 from nautobot.dcim.models import Location, LocationType
 from nautobot.extras.choices import CustomFieldTypeChoices
 from nautobot.extras.models import CustomField, Status, Tag
 
 from nautobot_ssot.integrations.bootstrap.diffsync.adapters.nautobot import NautobotAdapter
 from nautobot_ssot.integrations.bootstrap.diffsync.models.nautobot import (
+    NautobotCircuit,
     NautobotCircuitTermination,
     NautobotLocation,
     NautobotProvider,
+    NautobotProviderNetwork,
 )
 
 
@@ -31,7 +33,7 @@ class TestNautobotModelsTagsAndContacts(TestCase):
     @classmethod
     def setUpTestData(cls):
         """Create the custom fields, statuses, tags and objects the Bootstrap models use."""
-        models = (Location, Provider, CircuitTermination)
+        models = (Location, Provider, ProviderNetwork, Circuit, CircuitTermination)
         content_types = [ContentType.objects.get_for_model(model) for model in models]
         for key, field_type, label in (
             ("system_of_record", CustomFieldTypeChoices.TYPE_TEXT, "System of Record"),
@@ -41,7 +43,7 @@ class TestNautobotModelsTagsAndContacts(TestCase):
             custom_field.content_types.add(*content_types)
 
         cls.status = Status.objects.get_or_create(name="Active")[0]
-        cls.status.content_types.add(*content_types, ContentType.objects.get_for_model(Circuit))
+        cls.status.content_types.add(*content_types)
         cls.tag = Tag.objects.create(name="Bootstrap Tag")
         cls.tag.content_types.add(*content_types)
         cls.site_type = LocationType.objects.get_or_create(name="Site")[0]
@@ -67,12 +69,20 @@ class TestNautobotModelsTagsAndContacts(TestCase):
         self.assertEqual(self.location.contact_phone, "555-0100")
         self.assertEqual(self.location.contact_email, "noc@example.com")
 
-    def test_location_update_tags(self):
-        """Updating Tags assigns the ones that exist and warns about the ones that do not."""
+    def test_location_update_assigns_tags(self):
+        """Updating Tags assigns the Tags that exist."""
+        self._location_model().update({"tags": ["Bootstrap Tag"]})
+        self.assertEqual(list(self.location.tags.all()), [self.tag])
+
+    def test_location_update_warns_about_missing_tags(self):
+        """Updating Tags warns about a Tag that does not exist and still assigns the others."""
         self._location_model().update({"tags": ["Bootstrap Tag", "Missing Tag"]})
         self.assertEqual(list(self.location.tags.all()), [self.tag])
         self.adapter.job.logger.warning.assert_any_call("Tag Missing Tag does not exist in Nautobot.")
 
+    def test_location_update_clears_tags(self):
+        """Updating to an empty list of Tags removes the Location's Tags."""
+        self.location.tags.add(self.tag)
         self._location_model().update({"tags": []})
         self.assertEqual(list(self.location.tags.all()), [])
 
@@ -93,30 +103,62 @@ class TestNautobotModelsTagsAndContacts(TestCase):
         )
         self.assertEqual(list(Provider.objects.get(name="Telco").tags.all()), [self.tag])
 
-    def test_circuit_termination_create_with_and_without_tags(self):
-        """Circuit Terminations are created whether or not they have Tags."""
-        provider = Provider.objects.create(name="Telco")
-        circuit_type = CircuitType.objects.create(name="Internet")
-        circuit = Circuit.objects.create(cid="CID-1", provider=provider, circuit_type=circuit_type, status=self.status)
-        attrs = {
-            "termination_type": "Location",
-            "location": "HQ",
-            "cross_connect_id": "",
-            "patch_panel_or_ports": "",
-            "description": "",
-            "upstream_speed_kbps": None,
-            "port_speed_kbps": None,
-            "system_of_record": "Bootstrap",
-        }
+    def test_provider_network_create_with_tags(self):
+        """A Provider Network with Tags is created with them."""
+        Provider.objects.create(name="Telco")
+        NautobotProviderNetwork.create(
+            adapter=self.adapter,
+            ids={"name": "Backbone", "provider": "Telco"},
+            attrs={"description": "", "comments": "", "tags": ["Bootstrap Tag"], "system_of_record": "Bootstrap"},
+        )
+        self.assertEqual(list(ProviderNetwork.objects.get(name="Backbone").tags.all()), [self.tag])
+
+    def test_circuit_create_with_tags(self):
+        """A Circuit with Tags is created with them."""
+        Provider.objects.create(name="Telco")
+        CircuitType.objects.create(name="Internet")
+        NautobotCircuit.create(
+            adapter=self.adapter,
+            ids={"circuit_id": "CID-1", "provider": "Telco"},
+            attrs={
+                "circuit_type": "Internet",
+                "status": "Active",
+                "date_installed": None,
+                "commit_rate_kbps": None,
+                "description": "",
+                "tags": ["Bootstrap Tag"],
+                "system_of_record": "Bootstrap",
+            },
+        )
+        self.assertEqual(list(Circuit.objects.get(cid="CID-1").tags.all()), [self.tag])
+
+    def _create_circuit_termination(self, side, **extra_attrs):
+        provider = Provider.objects.get_or_create(name="Telco")[0]
+        circuit_type = CircuitType.objects.get_or_create(name="Internet")[0]
+        circuit = Circuit.objects.get_or_create(
+            cid="CID-1", provider=provider, defaults={"circuit_type": circuit_type, "status": self.status}
+        )[0]
         NautobotCircuitTermination.create(
             adapter=self.adapter,
-            ids={"name": "CID-1__Telco__A", "termination_side": "A", "circuit_id": "CID-1"},
-            attrs=attrs,
+            ids={"name": f"CID-1__Telco__{side}", "termination_side": side, "circuit_id": "CID-1"},
+            attrs={
+                "termination_type": "Location",
+                "location": "HQ",
+                "cross_connect_id": "",
+                "patch_panel_or_ports": "",
+                "description": "",
+                "upstream_speed_kbps": None,
+                "port_speed_kbps": None,
+                "system_of_record": "Bootstrap",
+                **extra_attrs,
+            },
         )
-        NautobotCircuitTermination.create(
-            adapter=self.adapter,
-            ids={"name": "CID-1__Telco__Z", "termination_side": "Z", "circuit_id": "CID-1"},
-            attrs={**attrs, "tags": ["Bootstrap Tag"]},
-        )
-        self.assertEqual(list(CircuitTermination.objects.get(circuit=circuit, term_side="A").tags.all()), [])
-        self.assertEqual(list(CircuitTermination.objects.get(circuit=circuit, term_side="Z").tags.all()), [self.tag])
+        return CircuitTermination.objects.get(circuit=circuit, term_side=side)
+
+    def test_circuit_termination_create_without_tags(self):
+        """A Circuit Termination without Tags is created."""
+        self.assertEqual(list(self._create_circuit_termination("A").tags.all()), [])
+
+    def test_circuit_termination_create_with_tags(self):
+        """A Circuit Termination with Tags is created with them."""
+        self.assertEqual(list(self._create_circuit_termination("Z", tags=["Bootstrap Tag"]).tags.all()), [self.tag])
