@@ -659,6 +659,7 @@ class ServiceNowDeleteQueueTestCase(TestCase):
         record.delete.assert_not_called()
 
     def test_sync_complete_deletes_queued_records_and_empties_the_queue(self):
+        """sync_complete() deletes the queued records and leaves the queue empty."""
         adapter = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
         record = MagicMock()
         adapter.objects_to_delete["device"].append(record)

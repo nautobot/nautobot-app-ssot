@@ -41,8 +41,8 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
         self.job = job
         self.sync = sync
         self.site_filter = site_filter
-        # Records that should be deleted from ServiceNow because they no longer exist in Nautobot, deleted in
-        # sync_complete(). Kept per instance so that a sync that fails part way never passes its queue to the next.
+        # Queue of ServiceNow records that no longer exist in Nautobot. sync_complete() deletes them. Each adapter
+        # has its own queue, so a sync that fails partway cannot leave deletions for the next sync.
         self.objects_to_delete = defaultdict(list)
         # Dict of table -> sys_id -> record. Every record pulled during load, plus any fetched later.
         # Reference (foreign key) fields are resolved against this, so the write path needs no extra queries.
