@@ -117,7 +117,7 @@ class TestEachEnabledIntegrationModule(TestCase):
         modules, logs = self._load(ModuleNotFoundError("No module named 'fakesdk'"))
         self.assertEqual(modules, [])
         self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
-        self.assertIn("`No module named 'fakesdk'` package is not installed", logs.output[0])
+        self.assertIn("module could not be loaded: No module named 'fakesdk'.", logs.output[0])
 
     def test_module_is_yielded(self):
         """A module that imports is yielded."""
