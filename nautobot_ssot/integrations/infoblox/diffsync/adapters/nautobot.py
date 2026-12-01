@@ -556,11 +556,11 @@ class NautobotAdapter(NautobotMixin, Adapter):  # pylint: disable=too-many-insta
             self.add(_vlan)
 
     def load_vrf_map(self):
-        """Build the VRF lookup used to assign VRFs from the `VRF` Extensibility Attribute.
+        """Map each VRF's Namespace and name to its ID, so the `VRF` Extensibility Attribute can be resolved.
 
-        Keyed by `(namespace_id, vrf_name)` because VRF names are not unique across Namespaces, and a Prefix can only be
-        assigned a VRF in its own Namespace. Names that are duplicated within a Namespace map to `None` so the lookup can
-        skip them with a warning instead of picking one arbitrarily.
+        The map is keyed by `(namespace_id, vrf_name)` because VRF names are not unique across Namespaces, and a
+        Prefix can only be assigned a VRF in its own Namespace. If two VRFs in a Namespace share a name, the entry
+        is `None`, so the assignment logs a warning and skips it instead of choosing one.
         """
         self.vrf_map = {}
         for vrf in VRF.objects.only("id", "name", "namespace_id"):

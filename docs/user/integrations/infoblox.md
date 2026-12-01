@@ -28,7 +28,6 @@ Extensibility Attributes in Infoblox are a method of adding additional contextua
 
 ### IP Address
 
-- VRF
 - Role
 - Tenant/Department
 
@@ -54,6 +53,16 @@ Extensibility Attributes in Infoblox are a method of adding additional contextua
 By default, an Extensibility Attribute named `site`, `facility`, or `location` is matched (by value) to a Nautobot Location. Matching is case-insensitive on both the attribute name and its value, so an Infoblox value of `MEMPHIS` will match a Nautobot Location named `Memphis`. The referenced Location must already exist in Nautobot - it is not created by the sync.
 
 If your Infoblox instance stores the Location under a different attribute name, set the **Infoblox Location Extensibility Attribute** (`infoblox_location_ext_attr`) option on the SSoT config. When set, **only** that attribute name is matched to a Location, and the built-in `site`/`facility`/`location` names become ordinary Custom Fields. Leave the option blank to keep the default `site`/`facility`/`location` behavior.
+
+#### VRF matching
+
+An Extensibility Attribute named `vrf` on a Network is matched (by value) to a Nautobot VRF and assigned to the Prefix. A list of values assigns each VRF in the list.
+
+- The VRF is looked up in the Prefix's Namespace only, because VRF names are not unique across Namespaces.
+- The VRF name must match exactly, including case. The referenced VRF must already exist in Nautobot - it is not created by the sync.
+- If two VRFs in the Namespace share the name, the value is skipped with a warning.
+- VRFs are only added to a Prefix. Removing the value in Infoblox does not remove the VRF from the Prefix.
+- IP Addresses cannot be assigned a VRF in Nautobot, so a `vrf` Extensibility Attribute on an IP Address is skipped with a warning.
 
 ## Screenshots
 

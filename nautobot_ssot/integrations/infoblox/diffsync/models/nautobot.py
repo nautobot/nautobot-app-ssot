@@ -47,11 +47,11 @@ def _is_many_to_many(obj: object, field_name: str) -> bool:
 
 
 def _assign_vrf(adapter, obj: object, vrf_name: str, attr: str):
-    """Assign the VRF named `vrf_name` in the object's Namespace, deferring the assignment until commit.
+    """Queue the assignment of the VRF named `vrf_name` in the object's Namespace to run on transaction commit.
 
     Args:
-        adapter (object): DiffSync Adapter whose `vrf_map` is keyed by `(namespace_id, vrf_name)`.
-        obj (object): Object with a `vrfs` many-to-many field and a `namespace_id` (a Prefix).
+        adapter (NautobotAdapter): Nautobot adapter whose `vrf_map` is keyed by `(namespace_id, vrf_name)`.
+        obj (Prefix): Prefix to assign the VRF to.
         vrf_name (str): VRF name from the Extensibility Attribute.
         attr (str): Extensibility Attribute name, for log messages.
     """
