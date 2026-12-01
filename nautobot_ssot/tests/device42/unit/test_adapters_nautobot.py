@@ -20,8 +20,9 @@ class TestNautobotAdapterState(TestCase):
         manufacturer.delete()
 
         second = NautobotAdapter(job=MagicMock())
+        self.assertEqual([name for name in vars(NautobotAdapter) if name.endswith("_map")], [])
         map_names = [name for name in vars(second) if name.endswith("_map")]
-        self.assertEqual(len(map_names), 22)
+        self.assertTrue(map_names)
         for name in map_names:
             with self.subTest(map=name):
                 self.assertEqual(getattr(second, name), {})

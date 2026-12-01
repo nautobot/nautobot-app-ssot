@@ -84,8 +84,8 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         self.sync = sync
         self.objects_to_delete = defaultdict(list)
         self.objects_to_create = defaultdict(list)
-        # Lookup maps of Nautobot objects loaded by this sync. Kept per instance so that IDs from an earlier
-        # sync in the same worker are never reused.
+        # Lookup maps of the Nautobot objects this sync loads. Each adapter has its own maps, so IDs loaded by
+        # an earlier sync in the same worker cannot leak into this one.
         self.status_map = {}
         self.platform_map = {}
         self.site_map = {}
