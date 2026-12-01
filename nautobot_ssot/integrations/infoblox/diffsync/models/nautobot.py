@@ -303,7 +303,8 @@ class NautobotNetwork(Network):
             except OrmVlan.DoesNotExist:
                 if self.adapter.job.debug:
                     self.adapter.job.logger.debug(
-                        f"Unable to find VLAN {item['vid']} {item['name']} in {item['group']} to assign to prefix {prefix.prefix}."
+                        f"Unable to find VLAN {item['vid']} {item['name']} in {item['group']} "
+                        f"to assign to prefix {prefix.prefix}."
                     )
         for vlan in wanted_vlans:
             if vlan not in current_vlans:
