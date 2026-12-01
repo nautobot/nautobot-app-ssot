@@ -1088,48 +1088,52 @@ class NautobotCircuitTermination(CircuitTermination):
         _circuit_id = _name_parts[0]
         _provider_name = _name_parts[1]
         _term_side = _name_parts[2]
+        # Each missing reference is logged and the Circuit Termination is skipped, since it cannot be created
+        # without it.
         try:
             _provider = ORMProvider.objects.get(name=_provider_name)
         except ORMProvider.DoesNotExist:
             adapter.job.logger.warning(f"Provider {_provider_name} does not exist in Nautobot. Please create it.")
+            return None
         try:
             _circuit = ORMCircuit.objects.get(cid=_circuit_id, provider=_provider)
         except ORMCircuit.DoesNotExist:
             adapter.job.logger.warning(f"Circuit {_circuit_id} does not exist in Nautobot. Please create it.")
+            return None
         if attrs["termination_type"] == "Provider Network":
             try:
-                _provider_network = ORMProviderNetwork.objects.get(name=attrs["provider_network"])
+                _termination_target = {
+                    "provider_network": ORMProviderNetwork.objects.get(name=attrs["provider_network"])
+                }
             except ORMProviderNetwork.DoesNotExist:
                 adapter.job.logger.warning(
                     f"ProviderNetwork {attrs['provider_network']} does not exist in Nautobot. Please create it."
                 )
-            _new_circuit_termination = ORMCircuitTermination(
-                provider_network=_provider_network,
-                circuit=_circuit,
-                term_side=_term_side,
-                xconnect_id=attrs["cross_connect_id"],
-                pp_info=attrs["patch_panel_or_ports"],
-                description=attrs["description"],
-                upstream_speed=attrs["upstream_speed_kbps"],
-                port_speed=attrs["port_speed_kbps"],
-            )
-        if attrs["termination_type"] == "Location":
+                return None
+        elif attrs["termination_type"] == "Location":
             try:
-                _location = ORMLocation.objects.get(name=attrs["location"])
+                _termination_target = {"location": ORMLocation.objects.get(name=attrs["location"])}
             except ORMLocation.DoesNotExist:
                 adapter.job.logger.warning(
                     f"Location {attrs['location']} does not exist in Nautobot. Please create it."
                 )
-            _new_circuit_termination = ORMCircuitTermination(
-                location=_location,
-                circuit=_circuit,
-                term_side=_term_side,
-                xconnect_id=attrs["cross_connect_id"],
-                pp_info=attrs["patch_panel_or_ports"],
-                description=attrs["description"],
-                upstream_speed=attrs["upstream_speed_kbps"],
-                port_speed=attrs["port_speed_kbps"],
+                return None
+        else:
+            adapter.job.logger.warning(
+                f"CircuitTermination {ids['name']} has unknown termination type {attrs['termination_type']}; "
+                "expected Location or Provider Network."
             )
+            return None
+        _new_circuit_termination = ORMCircuitTermination(
+            **_termination_target,
+            circuit=_circuit,
+            term_side=_term_side,
+            xconnect_id=attrs["cross_connect_id"],
+            pp_info=attrs["patch_panel_or_ports"],
+            description=attrs["description"],
+            upstream_speed=attrs["upstream_speed_kbps"],
+            port_speed=attrs["port_speed_kbps"],
+        )
         for _tag in attrs.get("tags") or []:
             try:
                 _new_circuit_termination.tags.add(ORMTag.objects.get(name=_tag))
