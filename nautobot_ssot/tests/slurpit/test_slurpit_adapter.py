@@ -159,6 +159,21 @@ class SlurpitDiffSyncTestCase(TestCase):
         self.assertEqual("10.10.20.175", assignment.interface__device__primary_ip4__host)
         self.assertIsNone(assignment.interface__device__primary_ip6__host)
 
+    def test_ipv6_primary_ip_from_device_address(self):
+        """Test an IPv6 device `address` sets the primary IPv6 address on the matching IP assignment."""
+        self.slurpit.hostname_to_primary_ip["v6-router"] = ipaddress.ip_address("2001:db8::1")
+        self.slurpit.ipaddress_by_device["v6-router__Mgmt0"] = [{"host": "2001:db8::1"}]
+        self.slurpit.planning_results = MagicMock(
+            return_value=[{"hostname": "v6-router", "Interface": "Mgmt0", "Line": "up"}]
+        )
+        self.slurpit.load_interfaces()
+        assignment = self.slurpit.get(
+            "ipassignment",
+            {"interface__device__name": "v6-router", "interface__name": "Mgmt0", "ip_address__host": "2001:db8::1"},
+        )
+        self.assertEqual("2001:db8::1", assignment.interface__device__primary_ip6__host)
+        self.assertIsNone(assignment.interface__device__primary_ip4__host)
+
     def test_load_devices_duplicate_logs_hostname(self):
         """Test a device that is already loaded is reported by hostname rather than raising."""
         job = self.slurpit.job
