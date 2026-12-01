@@ -238,6 +238,7 @@ class NautobotPort(Port):
         new_port = Interface(
             name=ids["name"],
             device_id=adapter.device_map[ids["device"]],
+            description=attrs.get("description", ""),
             enabled=attrs["enabled"],
             mode="access" if not attrs["tagging"] else "tagged",
             mgmt_only=attrs["management"],
@@ -253,6 +254,8 @@ class NautobotPort(Port):
     def update(self, attrs):
         """Update Interface in Nautobot from NautobotDevice object."""
         port = Interface.objects.get(id=self.uuid)
+        if "description" in attrs:
+            port.description = attrs["description"]
         if "enabled" in attrs:
             port.enabled = attrs["enabled"]
         if "tagging" in attrs:
