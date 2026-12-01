@@ -651,7 +651,7 @@ class ServiceNowDeleteQueueTestCase(TestCase):
         first = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
         record = MagicMock()
         first.objects_to_delete["device"].append(record)
-        # sync_complete is never called on the first adapter, as if its sync had failed part way through.
+        # sync_complete is never called on the first adapter, as if its sync had failed partway through.
 
         second = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
         self.assertEqual(second.objects_to_delete["device"], [])
