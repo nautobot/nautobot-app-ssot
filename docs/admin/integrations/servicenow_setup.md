@@ -14,7 +14,7 @@ pip install nautobot-ssot[servicenow]
 
 Integration behavior can be controlled with the following settings:
 
-- `instance`: The ServiceNow instance to point to. Either the instance name (as in `<instance>.service-now.com`), or the full host name of an instance on another domain, such as `example.servicenowservices.com`.
+- `instance`: The ServiceNow instance to connect to. Use the instance name for an instance at `<instance>.service-now.com`. For an instance on another domain, use its full host name, such as `example.servicenowservices.com`.
 - `username`: Username to access this instance
 - `password`: Password to access this instance
 

@@ -33,26 +33,35 @@ class ServiceNowClient(Client):
         self.worker = worker
 
         # When getting records from ServiceNow, for reference fields, only return the sys_id value of the reference,
-        # rather than returning a dict of {"link": "https://<instance>.servicenow.com/...", "value": <sys_id>}
+        # rather than returning a dict of {"link": "https://<instance>.service-now.com/...", "value": <sys_id>}
         # We don't need the link for our purposes, and including it makes it harder to preserve idempotence.
         self.parameters.exclude_reference_link = True
 
     @staticmethod
     def connection_target(instance):
-        """Return the pysnow keyword argument that points the client at `instance`.
+        """Return the pysnow keyword arguments that point the client at `instance`.
 
-        A value containing a dot is a full host name and is passed as `host`, so instances outside the
-        service-now.com domain can be used. Any `https://` prefix or trailing slash is dropped. Anything else is
-        an instance name, passed as `instance`.
+        A value that contains a dot is a full host name, so it is passed as `host`. This lets the client reach
+        instances outside the service-now.com domain. A value without a dot is an instance name, so it is passed
+        as `instance`. A leading `https://` or `http://` is removed, and so is anything after the host name. An
+        `http://` value turns SSL off; any other value connects over HTTPS.
+
+        Args:
+            instance (str): The instance name or host name, optionally given as a URL.
+
+        Returns:
+            dict: Keyword arguments for the pysnow Client: `host` or `instance`, and `use_ssl`.
         """
         value = (instance or "").strip()
-        for scheme in ("https://", "http://"):
-            if value.lower().startswith(scheme):
-                value = value[len(scheme) :]
-        value = value.rstrip("/")
+        use_ssl = True
+        scheme, separator, rest = value.partition("://")
+        if separator:
+            use_ssl = scheme.lower() != "http"
+            value = rest
+        value = value.split("/", 1)[0]
         if "." in value:
-            return {"host": value}
-        return {"instance": value or None}
+            return {"host": value, "use_ssl": use_ssl}
+        return {"instance": value or None, "use_ssl": use_ssl}
 
     @property
     def logger(self):

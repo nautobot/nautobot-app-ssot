@@ -5,7 +5,7 @@ from django.test import SimpleTestCase
 from nautobot_ssot.integrations.servicenow.servicenow import ServiceNowClient
 
 
-class ServiceNowClientHostTestCase(SimpleTestCase):
+class TestServiceNowClientHost(SimpleTestCase):
     """Test that the configured instance can be an instance name or a host on another domain."""
 
     def _base_url(self, instance):
@@ -19,3 +19,17 @@ class ServiceNowClientHostTestCase(SimpleTestCase):
 
     def test_host_name_with_scheme_and_trailing_slash(self):
         self.assertEqual(self._base_url(" https://acme.example.com/ "), "https://acme.example.com")
+
+    def test_upper_case_scheme_is_removed(self):
+        self.assertEqual(self._base_url("HTTPS://acme.example.com"), "https://acme.example.com")
+
+    def test_path_after_host_name_is_removed(self):
+        self.assertEqual(self._base_url("https://acme.example.com/now/nav/ui"), "https://acme.example.com")
+
+    def test_http_scheme_turns_ssl_off(self):
+        self.assertEqual(self._base_url("http://snow.lab.example.com"), "http://snow.lab.example.com")
+
+    def test_empty_instance_is_passed_as_none(self):
+        for value in (None, "", "  "):
+            with self.subTest(value=value):
+                self.assertEqual(ServiceNowClient.connection_target(value), {"instance": None, "use_ssl": True})
