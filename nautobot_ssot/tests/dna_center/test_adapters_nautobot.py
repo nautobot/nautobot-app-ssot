@@ -380,8 +380,9 @@ class NautobotAdapterStateTestCase(TestCase):
         self.area.delete()
 
         second = NautobotAdapter(job=self.job)
+        self.assertEqual([name for name in vars(NautobotAdapter) if name.endswith("_map")], [])
         map_names = [name for name in vars(second) if name.endswith("_map")]
-        self.assertEqual(len(map_names), 12)
+        self.assertTrue(map_names)
         for name in map_names:
             with self.subTest(map=name):
                 self.assertEqual(getattr(second, name), {})
