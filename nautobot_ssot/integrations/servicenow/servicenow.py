@@ -28,7 +28,7 @@ class ServiceNowClient(Client):
             password (str): Password to authenticate with.
             worker (Job): Job to log through, if any.
         """
-        super().__init__(**self.connection_target(instance), user=username, password=password)
+        super().__init__(**self._connection_target(instance), user=username, password=password)
 
         self.worker = worker
 
@@ -38,13 +38,13 @@ class ServiceNowClient(Client):
         self.parameters.exclude_reference_link = True
 
     @staticmethod
-    def connection_target(instance):
+    def _connection_target(instance):
         """Return the pysnow keyword arguments that point the client at `instance`.
 
-        A value that contains a dot is a full host name, so it is passed as `host`. This lets the client reach
-        instances outside the service-now.com domain. A value without a dot is an instance name, so it is passed
-        as `instance`. A leading `https://` or `http://` is removed, and so is anything after the host name. An
-        `http://` value turns SSL off; any other value connects over HTTPS.
+        A value that contains a dot or a port (`host:port`) is a full host name, so it is passed as `host`. This lets
+        the client reach instances outside the service-now.com domain. Any other value is an instance name, so it is
+        passed as `instance`. A leading `https://` or `http://` is removed, and so is anything after the host name
+        and port. An `http://` value turns SSL off; any other value connects over HTTPS.
 
         Args:
             instance (str): The instance name or host name, optionally given as a URL.
@@ -59,7 +59,7 @@ class ServiceNowClient(Client):
             use_ssl = scheme.lower() != "http"
             value = rest
         value = value.split("/", 1)[0]
-        if "." in value:
+        if "." in value or ":" in value:
             return {"host": value, "use_ssl": use_ssl}
         return {"instance": value or None, "use_ssl": use_ssl}
 

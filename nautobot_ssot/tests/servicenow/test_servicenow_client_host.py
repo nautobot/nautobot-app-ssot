@@ -3,6 +3,7 @@
 from django.test import SimpleTestCase
 
 from nautobot_ssot.integrations.servicenow.servicenow import ServiceNowClient
+from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import InvalidUsage
 
 
 class TestServiceNowClientHost(SimpleTestCase):
@@ -29,7 +30,13 @@ class TestServiceNowClientHost(SimpleTestCase):
     def test_http_scheme_turns_ssl_off(self):
         self.assertEqual(self._base_url("http://snow.lab.example.com"), "http://snow.lab.example.com")
 
-    def test_empty_instance_is_passed_as_none(self):
+    def test_host_name_with_port(self):
+        self.assertEqual(self._base_url("https://acme.example.com:8443/now"), "https://acme.example.com:8443")
+
+    def test_host_without_dot_but_with_port(self):
+        self.assertEqual(self._base_url("http://localhost:8080"), "http://localhost:8080")
+
+    def test_empty_instance_is_rejected(self):
         for value in (None, "", "  "):
-            with self.subTest(value=value):
-                self.assertEqual(ServiceNowClient.connection_target(value), {"instance": None, "use_ssl": True})
+            with self.subTest(value=value), self.assertRaises(InvalidUsage):
+                self._base_url(value)
