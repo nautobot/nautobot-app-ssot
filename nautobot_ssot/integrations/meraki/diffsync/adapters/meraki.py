@@ -92,7 +92,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         name are not loaded, so they do not count.
 
         Args:
-            devices (list, optional): Devices in the Organization. Retrieved from Meraki when not given.
+            devices (list[dict], optional): Devices in the Organization. Retrieved from Meraki when not given.
         """
         if devices is None:
             devices = self.get_org_devices()
@@ -130,7 +130,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         """Load devices from Meraki dashboard into DiffSync models.
 
         Args:
-            devices (list, optional): Devices in the Organization. Retrieved from Meraki when not given.
+            devices (list[dict], optional): Devices in the Organization. Retrieved from Meraki when not given.
         """
         if devices is None:
             devices = self.get_org_devices()
