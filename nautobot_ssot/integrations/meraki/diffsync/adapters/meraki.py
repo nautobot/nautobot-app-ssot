@@ -1,7 +1,5 @@
 """Nautobot SSoT for Meraki Adapter for Meraki SSoT plugin."""
 
-from typing import Optional
-
 from diffsync import Adapter, DiffSyncModel
 from diffsync.exceptions import ObjectNotFound
 from django.conf import settings
@@ -87,10 +85,11 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         """Retrieve all devices in the Organization using the Job's API paging settings."""
         return self.conn.get_org_devices(total_pages=self.api_total_pages, page_size=self.api_page_size)
 
-    def load_networks(self, devices: Optional[list] = None):
-        """Load networks that have Devices from Meraki dashboard into DiffSync models.
+    def load_networks(self, devices: list[dict] | None = None):
+        """Load networks that contain Devices from the Meraki dashboard into DiffSync models.
 
-        Networks without any Devices are skipped so that empty Locations are not created.
+        Networks without any named Devices are skipped so that no empty Locations are created. Devices without a
+        name are not loaded, so they do not count.
 
         Args:
             devices (list, optional): Devices in the Organization. Retrieved from Meraki when not given.
@@ -100,7 +99,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         networks_with_devices = {dev.get("networkId") for dev in devices if dev.get("name")}
         for net in self.conn.get_org_networks():
             if net["id"] not in networks_with_devices:
-                self.job.logger.debug(f"Network {net['name']} has no Devices so it is being skipped.")
+                self.job.logger.debug(f"Network {net['name']} has no named Devices, skipping.")
                 continue
             network_name = net["name"]
             parent_name = None
@@ -127,7 +126,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                 },
             )
 
-    def load_devices(self, devices: Optional[list] = None):  # pylint: disable=too-many-branches
+    def load_devices(self, devices: list[dict] | None = None):  # pylint: disable=too-many-branches
         """Load devices from Meraki dashboard into DiffSync models.
 
         Args:
