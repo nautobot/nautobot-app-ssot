@@ -1,0 +1,1 @@
+Fixed the Device42 sync failing with an invalid UUID error when loading the Nautobot Locations of the selected Building LocationType.

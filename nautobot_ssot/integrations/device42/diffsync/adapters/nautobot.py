@@ -146,8 +146,8 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         return super().sync_complete(source, *args, **kwargs)
 
     def load_sites(self):
-        """Add Nautobot Site objects as DiffSync Building models."""
-        for site in Location.objects.filter(location_type=self.job.building_loctype.name):
+        """Load Locations of the selected Building LocationType as DiffSync Building models."""
+        for site in Location.objects.filter(location_type=self.job.building_loctype):
             self.site_map[site.name] = site.id
             try:
                 building = self.building(
