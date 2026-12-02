@@ -19,15 +19,49 @@ class ServiceNowClient(Client):
     """Extend the pysnow Client with additional use-case-specific functionality."""
 
     def __init__(self, instance=None, username=None, password=None, worker=None):
-        """Create a ServiceNowClient with the appropriate environment parameters."""
-        super().__init__(instance=instance, user=username, password=password)
+        """Create a ServiceNowClient with the appropriate environment parameters.
+
+        Args:
+            instance (str): Either a ServiceNow instance name, used as `<instance>.service-now.com`, or the full
+                host name of an instance on another domain, such as `example.servicenowservices.com`.
+            username (str): Username to authenticate with.
+            password (str): Password to authenticate with.
+            worker (Job): Job to log through, if any.
+        """
+        super().__init__(**self._connection_target(instance), user=username, password=password)
 
         self.worker = worker
 
         # When getting records from ServiceNow, for reference fields, only return the sys_id value of the reference,
-        # rather than returning a dict of {"link": "https://<instance>.servicenow.com/...", "value": <sys_id>}
+        # rather than returning a dict of {"link": "https://<instance>.service-now.com/...", "value": <sys_id>}
         # We don't need the link for our purposes, and including it makes it harder to preserve idempotence.
         self.parameters.exclude_reference_link = True
+
+    @staticmethod
+    def _connection_target(instance):
+        """Return the pysnow keyword arguments that point the client at `instance`.
+
+        A value that contains a dot or a port (`host:port`) is a full host name, so it is passed as `host`. This lets
+        the client reach instances outside the service-now.com domain. Any other value is an instance name, so it is
+        passed as `instance`. A leading `https://` or `http://` is removed, and so is anything after the host name
+        and port. An `http://` value turns SSL off; any other value connects over HTTPS.
+
+        Args:
+            instance (str): The instance name or host name, optionally given as a URL.
+
+        Returns:
+            dict: Keyword arguments for the pysnow Client: `host` or `instance`, and `use_ssl`.
+        """
+        value = (instance or "").strip()
+        use_ssl = True
+        scheme, separator, rest = value.partition("://")
+        if separator:
+            use_ssl = scheme.lower() != "http"
+            value = rest
+        value = value.split("/", 1)[0]
+        if "." in value or ":" in value:
+            return {"host": value, "use_ssl": use_ssl}
+        return {"instance": value or None, "use_ssl": use_ssl}
 
     @property
     def logger(self):

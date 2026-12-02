@@ -12,7 +12,7 @@ class SSOTServiceNowConfigForm(forms.ModelForm):
 
     servicenow_instance = forms.CharField(
         required=True,
-        help_text="ServiceNow instance name, will be used as <code>&lt;instance&gt;.servicenow.com</code>.",
+        help_text=SSOTServiceNowConfig._meta.get_field("servicenow_instance").help_text,
     )
     servicenow_secrets = DynamicModelChoiceField(
         queryset=SecretsGroup.objects.all(),
