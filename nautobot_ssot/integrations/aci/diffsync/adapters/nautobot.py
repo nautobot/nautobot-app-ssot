@@ -171,7 +171,7 @@ class NautobotAdapter(Adapter):
             _interface = self.interface(
                 name=nbinterface.name,
                 device=nbinterface.device.name,
-                site=nbinterface.device.location.name,
+                site=self.site,
                 description=nbinterface.description,
                 gbic_vendor=nbinterface.custom_field_data.get("gbic_vendor", ""),
                 gbic_type=nbinterface.custom_field_data.get("gbic_type", ""),
@@ -202,7 +202,7 @@ class NautobotAdapter(Adapter):
                 device_role=nbdevice.role.name,
                 serial=nbdevice.serial,
                 comments=nbdevice.comments,
-                site=nbdevice.location.name,
+                site=self.site,
                 node_id=nbdevice.custom_field_data["aci_node_id"],
                 pod_id=nbdevice.custom_field_data["aci_pod_id"],
                 site_tag=self.site,
