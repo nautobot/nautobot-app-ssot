@@ -702,11 +702,13 @@ Create Secret objects. Uses the following data structure:
 ```yaml
 secret:
   - name:  # str
-    provider: "environment-variable"  # or text-file
-    parameters:  # str
+    provider: "environment-variable"  # slug of any secrets provider installed in Nautobot
+    parameters:  # dict
       variable: # str
       path: # str
 ```
+
+`provider` can be the slug of any secrets provider installed in Nautobot, including providers added by other apps such as Secrets Providers. `parameters` holds the provider's parameters as shown on that provider's Secret form in Nautobot: `variable` for `environment-variable` and `path` for `text-file`. Parameters left blank are ignored. A Secret whose provider isn't installed, or whose parameters the provider rejects, is skipped with a warning in the job log.
 
 `Secret` objects need to be created before `SecretsGroup` objects references them, so make sure any `Secret` objects you are wanting to reference in `SecretGroups` objects are created here or already exist in Nautobot.
 

@@ -2016,7 +2016,7 @@ class NautobotSecret(Secret):
         if "provider" in attrs:
             _update_secret.provider = attrs["provider"]
         if "parameters" in attrs:
-            _update_secret.parameters["variable"] = attrs["parameters"]["variable"]
+            _update_secret.parameters = attrs["parameters"]
         _update_secret.custom_field_data.update({"last_synced_from_sor": datetime.today().date().isoformat()})
         if not check_sor_field(_update_secret):
             _update_secret.custom_field_data.update({"system_of_record": os.getenv("SYSTEM_OF_RECORD", "Bootstrap")})
