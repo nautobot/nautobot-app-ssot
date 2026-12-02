@@ -64,6 +64,17 @@ An Extensibility Attribute named `vrf` on a Network is matched (by value) to a N
 - VRFs are only added to a Prefix. Removing the value in Infoblox does not remove the VRF from the Prefix.
 - IP Addresses cannot be assigned a VRF in Nautobot, so a `vrf` Extensibility Attribute on an IP Address is skipped with a warning.
 
+## Deleting Objects in Nautobot
+
+A sync from Infoblox only deletes objects in Nautobot whose type is selected in **Nautobot - deletable models** (`nautobot_deletable_models`). It is empty by default, so nothing is deleted.
+
+When **Prefix** is selected, any Prefix within the sync filters that is no longer in Infoblox is deleted.
+
+!!! warning
+    This includes Prefixes that were created in Nautobot rather than synced from Infoblox. Check the sync filters before selecting **Prefix**.
+
+When a Prefix is deleted, its child Prefixes, IP Addresses and IP Address Ranges move to its parent Prefix. If the Prefix has no parent and still holds IP Addresses or IP Address Ranges, Nautobot blocks the delete, so the sync keeps it and logs a warning.
+
 ## Screenshots
 
 ![Infoblox SSoT Status](../../images/infoblox-ssot-status.png)
