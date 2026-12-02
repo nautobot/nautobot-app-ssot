@@ -260,7 +260,7 @@ class NautobotNetwork(Network):
         adapter.prefix_map[(ids["namespace"], ids["network"])] = _prefix.id
         return super().create(ids=ids, adapter=adapter, attrs=attrs)
 
-    def update(self, attrs):  # pylint: disable=too-many-branches
+    def update(self, attrs):
         """Update Prefix object in Nautobot."""
         _pf = OrmPrefix.objects.get(id=self.pk)
         if self.adapter.job.debug:
@@ -275,43 +275,66 @@ class NautobotNetwork(Network):
         if prefix_ranges:
             _pf.cf["dhcp_ranges"] = ",".join(prefix_ranges)
         # Only attempt associating to VLANs if they were actually loaded
-        if "vlans" in attrs and self.adapter.vlan_map:  # pylint: disable=too-many-nested-blocks
-            current_vlans = get_prefix_vlans(prefix=_pf)
-            if len(current_vlans) < len(attrs["vlans"]):
-                for _, item in attrs["vlans"].items():
-                    try:
-                        vlan = OrmVlan.objects.get(vid=item["vid"], name=item["name"], vlan_group__name=item["group"])
-                        if vlan not in current_vlans:
-                            if self.adapter.job.debug:
-                                self.adapter.job.logger.debug(f"Adding VLAN {vlan.vid} to {_pf.prefix}.")
-                            OrmRelationshipAssociation.objects.get_or_create(
-                                relationship_id=self.adapter.relationship_map["Prefix -> VLAN"],
-                                source_type=ContentType.objects.get_for_model(OrmPrefix),
-                                source_id=_pf.id,
-                                destination_type=ContentType.objects.get_for_model(OrmVlan),
-                                destination_id=vlan.id,
-                            )
-                    except OrmVlan.DoesNotExist:
-                        if self.adapter.job.debug:
-                            self.adapter.job.logger.debug(
-                                f"Unable to find VLAN {item['vid']} {item['name']} in {item['group']} to assign to prefix {_pf.prefix}."
-                            )
-                        continue
-            else:
-                for vlan in current_vlans:
-                    if vlan.vid not in attrs["vlans"]:
-                        del_vlan = OrmRelationshipAssociation.objects.get(
-                            relationship_id=self.adapter.relationship_map["Prefix -> VLAN"],
-                            source_type=ContentType.objects.get_for_model(OrmPrefix),
-                            source_id=_pf.id,
-                            destination_type=ContentType.objects.get_for_model(OrmVlan),
-                            destination_id=vlan.id,
-                        )
-                        if self.adapter.job.debug:
-                            self.adapter.job.logger.debug(f"Removing VLAN {vlan.vid} from {_pf.prefix}.")
-                        del_vlan.delete()
+        if "vlans" in attrs and self.adapter.vlan_map:
+            self._update_vlans(prefix=_pf, vlans=attrs["vlans"])
         _pf.validated_save()
         return super().update(attrs)
+
+    def _update_vlans(self, prefix: OrmPrefix, vlans: dict):
+        """Make the Prefix's VLAN associations match the VLANs assigned in Infoblox.
+
+        Associations are added for assigned VLANs that the Prefix is missing, and removed for VLANs that
+        Infoblox no longer assigns. VLANs that Infoblox assigns but that do not exist in Nautobot are skipped.
+
+        The Prefix's VLAN field is kept if that VLAN is still associated. Otherwise it is set to the first
+        assigned VLAN found in Nautobot, or cleared if there is none. This method changes `prefix.vlan` but
+        does not save the Prefix; the caller saves it.
+        """
+        relationship_id = self.adapter.relationship_map["Prefix -> VLAN"]
+        prefix_ct = ContentType.objects.get_for_model(OrmPrefix)
+        vlan_ct = ContentType.objects.get_for_model(OrmVlan)
+        current_vlans = get_prefix_vlans(prefix=prefix)
+        wanted_vlans = []
+        for item in vlans.values():
+            try:
+                wanted_vlans.append(
+                    OrmVlan.objects.get(vid=item["vid"], name=item["name"], vlan_group__name=item["group"])
+                )
+            except OrmVlan.DoesNotExist:
+                if self.adapter.job.debug:
+                    self.adapter.job.logger.debug(
+                        f"Unable to find VLAN {item['vid']} {item['name']} in {item['group']} "
+                        f"to assign to prefix {prefix.prefix}."
+                    )
+        for vlan in wanted_vlans:
+            if vlan not in current_vlans:
+                if self.adapter.job.debug:
+                    self.adapter.job.logger.debug(f"Adding VLAN {vlan.vid} to {prefix.prefix}.")
+                OrmRelationshipAssociation.objects.get_or_create(
+                    relationship_id=relationship_id,
+                    source_type=prefix_ct,
+                    source_id=prefix.id,
+                    destination_type=vlan_ct,
+                    destination_id=vlan.id,
+                )
+        assigned = {(item["vid"], item["group"]) for item in vlans.values()}
+        remaining_vlans = list(wanted_vlans)
+        for vlan in current_vlans:
+            if (vlan.vid, vlan.vlan_group.name if vlan.vlan_group else None) in assigned:
+                if vlan not in remaining_vlans:
+                    remaining_vlans.append(vlan)
+            else:
+                if self.adapter.job.debug:
+                    self.adapter.job.logger.debug(f"Removing VLAN {vlan.vid} from {prefix.prefix}.")
+                OrmRelationshipAssociation.objects.filter(
+                    relationship_id=relationship_id,
+                    source_type=prefix_ct,
+                    source_id=prefix.id,
+                    destination_type=vlan_ct,
+                    destination_id=vlan.id,
+                ).delete()
+        if prefix.vlan not in remaining_vlans:
+            prefix.vlan = remaining_vlans[0] if remaining_vlans else None
 
 
 class NautobotIPAddress(IPAddress):
