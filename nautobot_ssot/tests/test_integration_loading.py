@@ -11,6 +11,7 @@ import nautobot_ssot.jobs as ssot_jobs
 import nautobot_ssot.urls as ssot_urls
 from nautobot_ssot import navigation
 from nautobot_ssot.exceptions import JobException
+from nautobot_ssot.integrations.utils import each_enabled_integration_module
 
 
 class TestJobsAddIntegrations(TestCase):
@@ -72,3 +73,57 @@ class TestModuleAddIntegrations(TestCase):
                     self.assertEqual(len(getattr(module, list_attr)), original_len + 1)
                 finally:
                     del getattr(module, list_attr)[original_len:]
+
+
+class TestEachEnabledIntegrationModule(TestCase):
+    """Tests for telling a missing integration module apart from a missing dependency."""
+
+    def _load(self, side_effect):
+        with (
+            patch("nautobot_ssot.integrations.utils.each_enabled_integration", return_value=["fake"]),
+            patch("nautobot_ssot.integrations.utils.import_module", side_effect=side_effect),
+            self.assertLogs("nautobot.ssot", level="DEBUG") as logs,
+        ):
+            modules = list(each_enabled_integration_module("jobs"))
+        return modules, logs
+
+    def test_missing_module_is_skipped_quietly(self):
+        """An integration without the requested module is skipped with a debug message."""
+        error = ModuleNotFoundError("No module named 'nautobot_ssot.integrations.fake.jobs'")
+        error.name = "nautobot_ssot.integrations.fake.jobs"
+        modules, logs = self._load(error)
+        self.assertEqual(modules, [])
+        self.assertEqual([record.levelname for record in logs.records], ["DEBUG"])
+
+    def test_missing_dependency_is_reported(self):
+        """An integration whose module imports a package that is not installed is skipped with a warning."""
+        error = ModuleNotFoundError("No module named 'fakesdk'")
+        error.name = "fakesdk"
+        modules, logs = self._load(error)
+        self.assertEqual(modules, [])
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
+        self.assertIn("`fakesdk` package is not installed", logs.output[0])
+
+    def test_missing_integration_package_is_skipped_quietly(self):
+        """An integration whose package cannot be found is skipped with a debug message."""
+        error = ModuleNotFoundError("No module named 'nautobot_ssot.integrations.fake'")
+        error.name = "nautobot_ssot.integrations.fake"
+        modules, logs = self._load(error)
+        self.assertEqual(modules, [])
+        self.assertEqual([record.levelname for record in logs.records], ["DEBUG"])
+
+    def test_missing_dependency_without_a_name_is_reported(self):
+        """A missing dependency whose name is unknown is reported with the error message."""
+        modules, logs = self._load(ModuleNotFoundError("No module named 'fakesdk'"))
+        self.assertEqual(modules, [])
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
+        self.assertIn("module could not be loaded: No module named 'fakesdk'.", logs.output[0])
+
+    def test_module_is_yielded(self):
+        """A module that imports is yielded."""
+        module = MagicMock()
+        with (
+            patch("nautobot_ssot.integrations.utils.each_enabled_integration", return_value=["fake"]),
+            patch("nautobot_ssot.integrations.utils.import_module", return_value=module),
+        ):
+            self.assertEqual(list(each_enabled_integration_module("jobs")), [module])

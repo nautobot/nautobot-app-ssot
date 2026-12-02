@@ -1,0 +1,1 @@
+Fixed enabled integrations whose dependencies are not installed being skipped with only a debug message. A warning that names the missing package is now logged.
