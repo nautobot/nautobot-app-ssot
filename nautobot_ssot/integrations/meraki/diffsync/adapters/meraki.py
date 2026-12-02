@@ -81,9 +81,26 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
 
         return self.conn.network_map[network_id]["name"]
 
-    def load_networks(self):
-        """Load networks from Meraki dashboard into DiffSync models."""
+    def get_org_devices(self) -> list:
+        """Retrieve all devices in the Organization using the Job's API paging settings."""
+        return self.conn.get_org_devices(total_pages=self.api_total_pages, page_size=self.api_page_size)
+
+    def load_networks(self, devices: list[dict] | None = None):
+        """Load networks that contain Devices from the Meraki dashboard into DiffSync models.
+
+        Networks without any named Devices are skipped so that no empty Locations are created. Devices without a
+        name are not loaded, so they do not count.
+
+        Args:
+            devices (list[dict], optional): Devices in the Organization. Retrieved from Meraki when not given.
+        """
+        if devices is None:
+            devices = self.get_org_devices()
+        networks_with_devices = {dev.get("networkId") for dev in devices if dev.get("name")}
         for net in self.conn.get_org_networks():
+            if net["id"] not in networks_with_devices:
+                self.job.logger.debug(f"Network {net['name']} has no named Devices, skipping.")
+                continue
             network_name = net["name"]
             parent_name = None
             if self.job.network_loctype.parent and self.job.parent_location:
@@ -109,12 +126,15 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                 },
             )
 
-    def load_devices(self):  # pylint: disable=too-many-branches
-        """Load devices from Meraki dashboard into DiffSync models."""
-        self.device_map = {
-            dev["name"]: dev
-            for dev in self.conn.get_org_devices(total_pages=self.api_total_pages, page_size=self.api_page_size)
-        }
+    def load_devices(self, devices: list[dict] | None = None):  # pylint: disable=too-many-branches
+        """Load devices from Meraki dashboard into DiffSync models.
+
+        Args:
+            devices (list[dict], optional): Devices in the Organization. Retrieved from Meraki when not given.
+        """
+        if devices is None:
+            devices = self.get_org_devices()
+        self.device_map = {dev["name"]: dev for dev in devices}
         statuses = self.conn.get_org_device_statuses(total_pages=self.api_total_pages, page_size=self.api_page_size)
         status = "Offline"
         org_switchports = self.conn.get_org_switchports(total_pages=self.api_total_pages)
@@ -879,9 +899,10 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         """Load data from Meraki into DiffSync models."""
         if self.conn.validate_organization_exists():
             # Check If has been defined default location to use for imported objects.
+            devices = self.get_org_devices()
             if not self.job.location:
-                self.load_networks()
-            self.load_devices()
+                self.load_networks(devices=devices)
+            self.load_devices(devices=devices)
         else:
             self.job.logger.error("Specified organization ID not found in Meraki dashboard.")
             raise JobException("Incorrect Organization ID specified.")

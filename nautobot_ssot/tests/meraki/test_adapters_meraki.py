@@ -116,6 +116,37 @@ class TestMerakiAdapterTestCase(TestCase):
         networks = self.meraki.get_all("network")
         self.assertEqual(len(networks), 0)
 
+    def test_load_networks_skips_networks_without_devices(self):
+        """Networks without any Devices are not loaded, so empty Locations are not created."""
+        empty_network = {"id": "N_EMPTY", "name": "Empty", "timeZone": "UTC", "notes": "", "tags": []}
+        self.meraki_client.get_org_networks.return_value = [*fix.GET_ORG_NETWORKS_SENT_FIXTURE, empty_network]
+        self.meraki.load_networks()
+        self.assertEqual(
+            {f"{net['name']}__None" for net in fix.GET_ORG_NETWORKS_SENT_FIXTURE},
+            {net.get_unique_id() for net in self.meraki.get_all("network")},
+        )
+        self.job.logger.debug.assert_any_call("Network Empty has no named Devices, skipping.")
+
+    def test_load_networks_skips_networks_with_only_unnamed_devices(self):
+        """A network whose only Device has no name is not loaded, because that Device is not loaded either."""
+        unnamed_network = {"id": "N_UNNAMED", "name": "Unnamed", "timeZone": "UTC", "notes": "", "tags": []}
+        self.meraki_client.get_org_networks.return_value = [unnamed_network]
+        self.meraki.load_networks(devices=[{"name": "", "serial": "ABCD-EF12-3456", "networkId": "N_UNNAMED"}])
+        self.assertEqual(len(self.meraki.get_all("network")), 0)
+
+    def test_load_networks_with_given_devices(self):
+        """The Devices passed in decide which networks are loaded."""
+        self.meraki.load_networks(devices=[])
+        self.assertEqual(len(self.meraki.get_all("network")), 0)
+
+    def test_load_retrieves_devices_once(self):
+        """load() retrieves the Organization's Devices once and uses them for both networks and Devices."""
+        self.meraki_client.get_org_devices.reset_mock()
+        meraki = MerakiAdapter(job=self.job, sync=None, client=self.meraki_client)
+        meraki.load()
+        self.meraki_client.get_org_devices.assert_called_once()
+        self.assertEqual(len(meraki.get_all("network")), len(fix.GET_ORG_NETWORKS_SENT_FIXTURE))
+
     def test_load_networks_with_parent_loctype_and_location(self):
         """Test loading of Meraki networks when network_loctype has a parent."""
         region_loctype = LocationType.objects.get_or_create(name="Region")[0]
@@ -226,6 +257,13 @@ class TestMerakiAdapterTestCase(TestCase):
         self.job.logger.warning.calls[0].contains(
             message="Device serial ABCD-EF12-3456 is missing hostname so will be skipped."
         )
+
+    def test_load_devices_with_given_devices(self):
+        """Devices passed in are loaded without retrieving the Organization's Devices again."""
+        self.meraki_client.get_org_devices.reset_mock()
+        self.meraki.load_devices(devices=[{"name": "", "serial": "ABCD-EF12-3456"}])
+        self.meraki_client.get_org_devices.assert_not_called()
+        self.assertEqual(len(self.meraki.get_all("device")), 0)
 
     def test_duplicate_device_loading_error(self):
         """Validate error thrown when duplicate device attempts to be loaded."""

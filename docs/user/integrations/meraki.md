@@ -16,6 +16,8 @@ From Cisco Meraki into Nautobot, it synchronizes the following objects:
 
 `*` As of SSoT 3.2.0 the LocationType for Networks can be defined in the Job form.
 
+Networks that have no named Devices are not synchronized, so no empty Locations are created for them. Locations created for such networks by earlier syncs are kept.
+
 ## Usage
 
 Once the app is installed and configured, you will be able to perform an inventory ingestion from Meraki into Nautobot. From the Nautobot SSoT Dashboard view (`/plugins/ssot/`), Meraki will show as a Data Source.
