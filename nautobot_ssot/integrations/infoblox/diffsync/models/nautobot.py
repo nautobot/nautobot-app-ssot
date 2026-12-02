@@ -5,6 +5,7 @@ import functools
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import transaction
+from django.db.models import ProtectedError
 from django.utils.text import slugify
 from nautobot.extras.choices import CustomFieldTypeChoices
 from nautobot.extras.models import CustomField as OrmCF
@@ -312,6 +313,23 @@ class NautobotNetwork(Network):
                         del_vlan.delete()
         _pf.validated_save()
         return super().update(attrs)
+
+    def delete(self):
+        """Delete Prefix object in Nautobot."""
+        if NautobotDeletableModelChoices.PREFIX not in self.adapter.config.nautobot_deletable_models:
+            return super().delete()
+
+        _prefix = OrmPrefix.objects.get(id=self.pk)
+        try:
+            _prefix.delete()
+        except ProtectedError as err:
+            # A Prefix with no parent can't be deleted while it still holds IP Addresses or IP Address Ranges.
+            self.adapter.job.logger.warning(
+                f"Unable to delete Prefix {self.network} in {self.namespace}. {err.args[0].rstrip(': .')}."
+            )
+            return None
+        self.adapter.prefix_map.pop((self.namespace, self.network), None)
+        return super().delete()
 
 
 class NautobotIPAddress(IPAddress):

@@ -55,6 +55,12 @@ By default, an Extensibility Attribute named `site`, `facility`, or `location` i
 
 If your Infoblox instance stores the Location under a different attribute name, set the **Infoblox Location Extensibility Attribute** (`infoblox_location_ext_attr`) option on the SSoT config. When set, **only** that attribute name is matched to a Location, and the built-in `site`/`facility`/`location` names become ordinary Custom Fields. Leave the option blank to keep the default `site`/`facility`/`location` behavior.
 
+## Deleting Objects in Nautobot
+
+A sync from Infoblox only deletes objects in Nautobot whose type is selected in **Nautobot - deletable models** (`nautobot_deletable_models`). It is empty by default, so nothing is deleted.
+
+When **Prefix** is selected, any Prefix within the sync filters that is no longer in Infoblox is deleted. This includes Prefixes that were created in Nautobot rather than synced from Infoblox. The Prefix's child Prefixes, IP Addresses and IP Address Ranges move to its parent Prefix. If the Prefix has no parent and still holds IP Addresses or IP Address Ranges, Nautobot does not allow it to be deleted, so the sync keeps it and logs a warning.
+
 ## Screenshots
 
 ![Infoblox SSoT Status](../../images/infoblox-ssot-status.png)
