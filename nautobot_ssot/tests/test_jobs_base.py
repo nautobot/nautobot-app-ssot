@@ -1,7 +1,9 @@
 """Unit tests for helpers and base-class stubs in nautobot_ssot.jobs.base."""
 
+import json
 import logging
 import threading
+from decimal import Decimal
 from unittest.mock import MagicMock
 
 from nautobot.apps.testing import TestCase
@@ -106,6 +108,28 @@ class TestDataSyncBaseJobStubs(TestCase):
         self.job.source_adapter.sync_to.assert_called_once_with(
             self.job.target_adapter, flags=self.job.diffsync_flags, diff=self.job.diff
         )
+
+    def test_calculate_diff_logs_summary_as_json(self):
+        """The diff summary is logged as JSON so that log tooling can parse it."""
+        summary = {"create": 2, "update": 1, "delete": 0, "no-change": 5, "skip": 0}
+        self.job.source_adapter = MagicMock()
+        self.job.source_adapter.diff_to.return_value.summary.return_value = summary
+        self.job.target_adapter = MagicMock()
+        self.job.sync = MagicMock()
+        self.job.logger = MagicMock()
+        self.job.calculate_diff()
+        self.assertEqual(json.loads(self.job.logger.info.call_args.args[0]), summary)
+
+    def test_calculate_diff_logs_values_json_cannot_encode_as_strings(self):
+        """A summary value that JSON cannot encode is logged as a string instead of failing the sync."""
+        self.job.source_adapter = MagicMock()
+        self.job.source_adapter.diff_to.return_value.summary.return_value = {"create": Decimal("2")}
+        self.job.target_adapter = MagicMock()
+        self.job.sync = MagicMock()
+        self.job.logger = MagicMock()
+        self.job.calculate_diff()
+        self.assertEqual(json.loads(self.job.logger.info.call_args.args[0]), {"create": "2"})
+        self.job.source_adapter.diff_to.return_value.summary.assert_called_once_with()
 
     def test_lookup_object_returns_none(self):
         """The base lookup_object helper returns None."""
