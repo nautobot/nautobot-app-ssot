@@ -1,5 +1,6 @@
 """View test cases for nautobot_ssot."""
 
+import re
 from datetime import datetime
 from unittest import skip
 from unittest.mock import MagicMock
@@ -126,6 +127,19 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
         url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": self.sync.pk})
         response = self.client.get(url)
         self.assertHttpStatus(response, 200)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_sync_diff_tab_collapse_targets_panel_body(self):
+        self.add_permissions("nautobot_ssot.view_sync")
+
+        url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": self.sync.pk})
+        content = self.client.get(url).content.decode()
+        targets = re.findall(r'data-bs-toggle="collapse" panel-id="([^"]+)"', content)
+        self.assertTrue(targets)
+        for target in targets:
+            with self.subTest(target=target):
+                self.assertEqual(len(re.findall(rf'\sid="{re.escape(target)}"', content)), 1)
+                self.assertIn(f'<div class="collapse show" id="{target}">', content)
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
     def test_sync_logentries_tab(self):
