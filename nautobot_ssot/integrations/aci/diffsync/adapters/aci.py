@@ -373,11 +373,7 @@ class AciAdapter(Adapter):
                         )
                         self.add(new_interface)
                     for _interface in device_specs["interfaces"]:
-                        if_list = [intf for intf in device_specs["interfaces"] if intf["name"] == _interface]
-                        if if_list:
-                            intf_type = if_list[0]["type"]
-                        else:
-                            intf_type = "other"
+                        intf_type = _interface.get("type") or "other"
                         if re.match("^Eth[0-9]|^mgmt[0-9]", _interface["name"]):
                             new_interface = self.interface(
                                 name=_interface["name"],
