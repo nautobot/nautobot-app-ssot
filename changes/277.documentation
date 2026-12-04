@@ -1,0 +1,1 @@
+Changed the modeling guide to list model fields with `_meta.get_fields()` instead of `dir()`.

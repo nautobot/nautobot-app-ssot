@@ -59,6 +59,33 @@ All APIC specific settings have been updated to use the Controller and related E
 
 The `aci_apics` setting from the `nautobot_config.py` file is no longer used. Any configuration found for the APICs that were defined in `aci_apics` will need to be manually input into the Nautobot UI to create the required ExternalIntegration and Controller objects.
 
+### Connecting to an APIC
+
+Each APIC cluster is described by a Nautobot [Controller](https://docs.nautobot.com/projects/core/en/stable/development/core/controllers/), which points at an [External Integration](https://docs.nautobot.com/projects/core/en/stable/user-guide/platform-functionality/externalintegration/) holding the connection details. Create the objects below in this order.
+
+1. Create two [Secrets](https://docs.nautobot.com/projects/core/en/stable/user-guide/platform-functionality/secret/), one for the APIC username and one for the password, using any secrets provider you have installed.
+2. Create a Secrets Group and add both Secrets to it:
+
+    | Access Type | Secret Type | Secret              |
+    | ----------- | ----------- | ------------------- |
+    | HTTP(S)     | Username    | The username Secret |
+    | HTTP(S)     | Password    | The password Secret |
+
+3. Create an External Integration:
+
+    | Field         | Value                                                                                                      |
+    | ------------- | ---------------------------------------------------------------------------------------------------------- |
+    | Remote URL    | Base URL of the APIC, for example `https://apic1.example.com`.                                             |
+    | Verify SSL    | Whether to verify the APIC's certificate.                                                                  |
+    | Secrets Group | The Secrets Group from step 2.                                                                             |
+    | Extra Config  | `{"tenant_prefix": "DC1"}`. The prefix is added to the names of Tenants imported from this APIC. If it is left out, `ACI` is used. |
+
+4. Create a Controller with a name, a Status, the Location where the fabric lives, and the External Integration from step 3. The Location is used for imported Devices when the job is run without a Location.
+
+When the job runs, it finds or creates a Controller Managed Device Group named "<Controller name\> Managed Devices" for the Controller.
+
+To run a sync, open the **Cisco ACI Data Source** job, select the Controller as the **ACI APIC**, and optionally select a **Device(s) Location** to place the imported Devices somewhere other than the Controller's Location.
+
 ## Nautobot Objects Affected by Settings
 
 The Job form has been updated to allow specifying a Location for the imported objects. If that is left unspecified then the Location associated to the specified Controller will be used.
