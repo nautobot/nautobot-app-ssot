@@ -1,0 +1,1 @@
+Fixed Bootstrap saving text-file Secrets with a "variable" parameter instead of "path".

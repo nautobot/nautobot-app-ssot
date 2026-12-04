@@ -8,9 +8,11 @@ import yaml
 from diffsync import Adapter
 from diffsync.exceptions import ObjectAlreadyExists, ObjectNotFound
 from django.conf import settings
+from django.core.exceptions import NON_FIELD_ERRORS
 from nautobot.extras.choices import CustomFieldFilterLogicChoices, JobExecutionType
 from nautobot.extras.datasources.git import ensure_git_repository
 from nautobot.extras.models import GitRepository
+from nautobot.extras.registry import registry
 
 from nautobot_ssot.integrations.bootstrap.constants import DEFAULT_COLOR
 from nautobot_ssot.integrations.bootstrap.diffsync.models.bootstrap import (  # noqa: F401
@@ -758,12 +760,25 @@ class BootstrapAdapter(Adapter, LabelMixin):
             self.job.logger.debug(f"Loading Bootstrap Secret: {bs_secret}")
 
         bs_secret = self.load_branch_values(item_type="secret", original_item=bs_secret)
-        if bs_secret["provider"] == "environment-variable":
-            params = {"variable": bs_secret["parameters"]["variable"]}
-        elif bs_secret["provider"] == "text-file":
-            params = {"variable": bs_secret["parameters"]["path"]}
-        else:
-            self.job.logger.warning(f"Secret: {bs_secret} is not formatted correctly in the yaml file.")
+        provider = registry["secrets_providers"].get(bs_secret.get("provider"))
+        if provider is None:
+            self.job.logger.warning(
+                f"Secret {bs_secret.get('name')} uses secrets provider {bs_secret.get('provider')}, "
+                "which is not installed in Nautobot; skipping it."
+            )
+            return
+        # Blank parameters are dropped, so `path:` left empty for an environment-variable secret is not stored.
+        params = {key: value for key, value in (bs_secret.get("parameters") or {}).items() if value not in (None, "")}
+        parameters_form = provider.ParametersForm(params)
+        if not parameters_form.is_valid():
+            errors = "; ".join(
+                " ".join(messages) if field == NON_FIELD_ERRORS else f"{field}: {' '.join(messages)}"
+                for field, messages in parameters_form.errors.items()
+            )
+            self.job.logger.warning(
+                f"Secret {bs_secret.get('name')} has invalid parameters for secrets provider "
+                f"{bs_secret.get('provider')} ({errors}); skipping it."
+            )
             return
 
         try:

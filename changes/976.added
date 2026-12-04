@@ -1,0 +1,1 @@
+Added support for any secrets provider installed in Nautobot, including providers from other apps, to Bootstrap Secrets.
