@@ -1,4 +1,4 @@
-# pylint: disable=duplicate-code
+# pylint: disable=duplicate-code,protected-access
 """Test cases for vSphere DiffSync models and their update attribute."""
 
 from unittest.mock import MagicMock
