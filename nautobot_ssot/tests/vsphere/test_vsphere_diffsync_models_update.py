@@ -1,4 +1,4 @@
-# pylint: disable=duplicate-code
+# pylint: disable=duplicate-code,protected-access
 """Test cases for vSphere DiffSync models and their update attribute."""
 
 from unittest.mock import MagicMock
@@ -17,6 +17,7 @@ from nautobot.virtualization.models import (
     VMInterface,
 )
 
+from nautobot_ssot.integrations.metadata_utils import get_managed_tags, mark_tags_as_managed
 from nautobot_ssot.integrations.vsphere.diffsync.adapters.adapter_nautobot import (
     NBAdapter,
 )
@@ -24,6 +25,7 @@ from nautobot_ssot.integrations.vsphere.diffsync.adapters.adapter_vsphere import
     VsphereDiffSync,
 )
 from nautobot_ssot.integrations.vsphere.diffsync.models import ClusterGroupModel
+from nautobot_ssot.integrations.vsphere.diffsync.models.vsphere import MANAGED_TAG_INTEGRATION, VirtualMachineModel
 from nautobot_ssot.tests.vsphere.utilities import _get_virtual_machine_dict, _get_virtual_machine_interface_dict
 
 from .vsphere_fixtures import create_default_vsphere_config
@@ -121,6 +123,74 @@ class TestVSphereDiffSyncModelsUpdate(TestCase):
         self.assertEqual(nb_vm.disk, 100)
         self.assertEqual(nb_vm.cluster.name, "TestCluster")
         # self.assertEqual(1, 2)
+
+    def test_vm_update_keeps_tags_added_in_nautobot(self):
+        nb_clustergroup, _ = ClusterGroup.objects.get_or_create(name="TestClusterGroup")
+        nb_clustertype, _ = ClusterType.objects.get_or_create(name="VMWare vSphere")
+        nb_cluster = Cluster.objects.create(
+            name="TestCluster",
+            cluster_group=nb_clustergroup,
+            cluster_type=nb_clustertype,
+        )
+        nb_vm = VirtualMachine.objects.create(
+            name="TestVM",
+            status=self.active_status,
+            vcpus=1,
+            memory=1,
+            disk=1,
+            cluster=nb_cluster,
+        )
+        user_tag = Tag.objects.create(name="Added_In_Nautobot")
+        removed_tag = Tag.objects.create(name="Removed_In_vSphere")
+        for tag in (self.ssot_tag, self.operating_system_tag, user_tag, removed_tag):
+            tag.content_types.add(ContentType.objects.get_for_model(VirtualMachine))
+        nb_vm.tags.set([self.ssot_tag, user_tag, removed_tag])
+        mark_tags_as_managed([self.ssot_tag, removed_tag], MANAGED_TAG_INTEGRATION)
+
+        for tag_name in ("Linux__Operating_System", "SSoT Synced from vSphere"):
+            self.vsphere_adapter.add(self.vsphere_adapter.tag(name=tag_name))
+        self.vsphere_adapter.add(
+            self.vsphere_adapter.virtual_machine(
+                **_get_virtual_machine_dict(
+                    {
+                        "name": "TestVM",
+                        "vcpus": 1,
+                        "memory": 1,
+                        "disk": 1,
+                        "tags": [{"name": "Linux__Operating_System"}, {"name": "SSoT Synced from vSphere"}],
+                    }
+                )
+            )
+        )
+
+        nb_adapter = NBAdapter(config=self.config, cluster_filters=None)
+        nb_adapter.job = MagicMock()
+        nb_adapter.load()
+        loaded_vm = nb_adapter.get("virtual_machine", {"name": "TestVM", "cluster__name": "TestCluster"})
+        self.assertEqual(
+            sorted(tag["name"] for tag in loaded_vm.tags), ["Removed_In_vSphere", "SSoT Synced from vSphere"]
+        )
+        self.vsphere_adapter.sync_to(nb_adapter)
+
+        nb_vm.refresh_from_db()
+        self.assertEqual(
+            sorted(nb_vm.tags.values_list("name", flat=True)),
+            ["Added_In_Nautobot", "Linux__Operating_System", "SSoT Synced from vSphere"],
+        )
+        self.assertIn(self.operating_system_tag, get_managed_tags(MANAGED_TAG_INTEGRATION))
+        self.assertNotIn(user_tag, get_managed_tags(MANAGED_TAG_INTEGRATION))
+
+    def test_vm_update_skips_tags_missing_from_nautobot(self):
+        nb_clustertype, _ = ClusterType.objects.get_or_create(name="VMWare vSphere")
+        nb_cluster = Cluster.objects.create(name="TestCluster", cluster_type=nb_clustertype)
+        nb_vm = VirtualMachine.objects.create(name="TestVM", status=self.active_status, cluster=nb_cluster)
+        adapter = MagicMock()
+
+        VirtualMachineModel._update_obj_with_parameters(nb_vm, {"tags": [{"name": "Not_In_Nautobot"}]}, adapter)
+
+        adapter.job.logger.warning.assert_called_once()
+        self.assertIn("Not_In_Nautobot", adapter.job.logger.warning.call_args.args[0])
+        self.assertEqual(list(nb_vm.tags.values_list("name", flat=True)), ["SSoT Synced from vSphere"])
 
     def test_vminterface_update(self):
         nb_clustergroup, _ = ClusterGroup.objects.get_or_create(name="TestClusterGroup")

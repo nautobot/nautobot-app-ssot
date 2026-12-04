@@ -1,0 +1,1 @@
+Fixed the vSphere sync removing tags that were added to Virtual Machines in Nautobot.

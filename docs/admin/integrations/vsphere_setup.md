@@ -119,7 +119,15 @@ To maintain parity between the two systems, this SSoT sync creates Nautobot tags
 
 The vSphere sync never deletes Nautobot tags. Tags that exist in Nautobot but not in vSphere, including tags created by other integrations or by users, are left in place. When **Sync vSphere VM Tags** is disabled, only the `SSoT Synced from vSphere` tag is considered during the sync.
 
-Because Nautobot does not record which tags were created by the vSphere sync, a tag that was created from vSphere and later removed from vSphere is also left in Nautobot. Delete these tags manually if they are no longer needed.
+A tag that was created from vSphere and later removed from vSphere is also left in Nautobot. Delete these tags manually if they are no longer needed.
+
+### Virtual Machine Tags
+
+When the sync assigns a tag to a Virtual Machine, it marks that tag with the `Managed by vSphere SSoT` metadata. On later syncs, only marked tags are removed from a Virtual Machine when vSphere no longer reports them. Tags added to a Virtual Machine in Nautobot by users or other apps are kept.
+
+The marker belongs to the tag, not to a single Virtual Machine. If a tag that vSphere assigns to some Virtual Machines is also added by hand to another Virtual Machine, the sync removes it from that Virtual Machine.
+
+After upgrading, the first sync updates each tagged Virtual Machine once so that its vSphere tags get marked. Tags that were removed in vSphere before the upgrade are not marked, so they stay on the Virtual Machine until removed by hand.
 
 ## Custom Fields, Statuses and Tags
 
