@@ -1,0 +1,1 @@
+Removed the unused `software_version` and `software_image_file` keys from the Bootstrap `bootstrap_models_to_sync` settings in the development environment.
