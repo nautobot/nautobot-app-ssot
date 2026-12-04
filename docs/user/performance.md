@@ -196,6 +196,27 @@ The essence of this is that you should make liberal use of `select_related` to j
 !!! note
     Check out the [Django documentation](https://docs.djangoproject.com/en/3.2/topics/db/optimization/) for a more comprehensive source on optimizing database access.
 
+### Caching Repeated Lookups
+
+Jobs often look up the same few objects over and over, such as a Status, a Location Type or a Manufacturer. `ORMCache` in `nautobot_ssot.utils.cache` keeps each object after the first lookup, so later lookups with the same parameters do not query the database again.
+
+```python
+from nautobot.extras.models import Status
+
+from nautobot_ssot.utils.cache import ORMCache
+
+cache = ORMCache()
+active = cache.get_from_orm(Status, {"name": "Active"})  # queries the database
+active = cache.get_from_orm(Status, {"name": "Active"})  # returned from the cache
+cache.hits("extras.status")  # 1
+```
+
+`get_from_orm()` uses `Model.objects.get()`, so it raises `DoesNotExist` or `MultipleObjectsReturned` when the parameters do not match exactly one object. Failed lookups are not cached.
+
+The contrib `NautobotAdapter` already creates one as `self.cache` and uses it to resolve foreign keys and relationships. Your own adapter methods can use it too, and `NautobotModel` CRUD methods can reach it through `self.adapter.cache`.
+
+The cache is not updated when objects change. Create a new `ORMCache` for each sync, and call `cache.invalidate_cache()` after deleting or renaming objects that might already be cached.
+
 ### Optimizing worker stdout IO
 
 If after optimizing your database access you are still facing performance issues, you should check out the [analyzing job performance](#analyzing-job-performance) section of the docs. Should you find that a certain `io.write` appears high up in the ranking, you are probably facing an issue where your job is writing to stdout so quickly that your worker node/process cannot drain its buffer quickly enough. To deal with this, tone down on what you are logging to stdout inside your job. This could be any of the following things (non-exhaustive, check out your worker logs):

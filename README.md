@@ -24,24 +24,26 @@ The Nautobot SSoT app builds atop the [DiffSync](https://github.com/networktocod
 
 ### Integrations
 
-This Nautobot application framework includes the following integrations:
+This Nautobot application framework includes the following integrations. A Data Source job syncs data from the system into Nautobot, and a Data Target job syncs data from Nautobot into the system.
 
-- Cisco ACI
-- Bootstrap
-- Cisco SD-WAN
-- Citrix ADM
-- Arista CloudVision
-- Device42
-- Cisco DNA Center
-- Infoblox
-- IPFabric
-- Itential
-- LibreNMS
-- Cisco Meraki
-- ServiceNow
-- Slurpit
-- SolarWinds
-- vSphere
+| Integration        | Into Nautobot (Data Source) | Out of Nautobot (Data Target) |
+| ------------------ | :-------------------------: | :---------------------------: |
+| Cisco ACI          |             Yes             |               No              |
+| Bootstrap          |             Yes             |               No              |
+| Cisco SD-WAN       |             Yes             |               No              |
+| Citrix ADM         |             Yes             |               No              |
+| Arista CloudVision |             Yes             |              Yes              |
+| Device42           |             Yes             |               No              |
+| Cisco DNA Center   |             Yes             |               No              |
+| Infoblox           |             Yes             |              Yes              |
+| IPFabric           |             Yes             |               No              |
+| Itential           |              No             |              Yes              |
+| LibreNMS           |             Yes             |              Yes              |
+| Cisco Meraki       |             Yes             |               No              |
+| ServiceNow         |              No             |              Yes              |
+| Slurpit            |             Yes             |               No              |
+| SolarWinds         |             Yes             |               No              |
+| vSphere            |             Yes             |               No              |
 
 Read more about integrations [here](https://docs.nautobot.com/projects/ssot/en/latest/user/integrations). To enable and configure integrations follow the instructions from [the install guide](https://docs.nautobot.com/projects/ssot/en/latest/admin/install/#integrations-configuration).
 
