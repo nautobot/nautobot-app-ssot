@@ -8,7 +8,9 @@ from nautobot.ipam.models import IPAddress
 from nautobot.virtualization.models import VirtualMachine
 
 from nautobot_ssot.contrib import NautobotAdapter
+from nautobot_ssot.integrations.metadata_utils import get_managed_tags
 from nautobot_ssot.integrations.vsphere.diffsync.models.vsphere import (
+    MANAGED_TAG_INTEGRATION,
     ClusterGroupModel,
     ClusterModel,
     IPAddressModel,
@@ -39,6 +41,19 @@ class NBAdapter(NautobotAdapter):
         self.config = config
         self.cluster_filters = cluster_filters
         self._primary_ips = []
+        self._managed_tag_names = None
+
+    def _handle_to_many_relationship(self, database_object, diffsync_model, parameter_name):
+        """Load only the Virtual Machine Tags that this integration manages.
+
+        Tags added in Nautobot by users or other apps are left out of the diff, so the sync doesn't remove them.
+        """
+        related_objects = super()._handle_to_many_relationship(database_object, diffsync_model, parameter_name)
+        if diffsync_model is not VirtualMachineModel or parameter_name != "tags":
+            return related_objects
+        if self._managed_tag_names is None:
+            self._managed_tag_names = set(get_managed_tags(MANAGED_TAG_INTEGRATION).values_list("name", flat=True))
+        return [tag for tag in related_objects if tag["name"] in self._managed_tag_names]
 
     def load_param_mac_address(self, parameter_name, database_object):
         """Force mac address to string when loading it into the diffsync store."""

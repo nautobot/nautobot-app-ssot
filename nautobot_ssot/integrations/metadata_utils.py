@@ -2,11 +2,12 @@
 
 import logging
 from datetime import datetime
-from typing import Optional
+from typing import Iterable, Optional
 
 from diffsync import Adapter
 from django.contrib.contenttypes.models import ContentType
 from nautobot.extras.models.metadata import MetadataType, MetadataTypeDataTypeChoices, ObjectMetadata
+from nautobot.extras.models.tags import Tag
 
 logger = logging.getLogger("nautobot.ssot")
 
@@ -105,3 +106,71 @@ def add_or_update_metadata_on_object(
     if adapter.job.debug:
         adapter.job.logger.debug(f"Metadata {last_sync_type} added to {obj}.")
     return metadata
+
+
+def get_managed_tag_metadata_type(integration: str) -> MetadataType:
+    """Return the MetadataType that marks Tags managed by an integration, creating it if needed.
+
+    Integrations that sync Tags onto objects use this marker to tell their own Tags apart from Tags added
+    by users or other apps. Only marked Tags are removed from an object when the source no longer reports them.
+
+    Args:
+        integration (str): Name of the integration, for example "vSphere".
+
+    Returns:
+        MetadataType: Boolean MetadataType enabled for Tags.
+    """
+    metadata_type, _ = MetadataType.objects.get_or_create(
+        name=f"Managed by {integration} SSoT",
+        defaults={
+            "description": f"Set on Tags that the {integration} SSoT integration adds to and removes from objects.",
+            "data_type": MetadataTypeDataTypeChoices.TYPE_BOOLEAN,
+        },
+    )
+    metadata_type.content_types.add(ContentType.objects.get_for_model(Tag))
+    return metadata_type
+
+
+def get_managed_tags(integration: str):
+    """Return a queryset of the Tags marked as managed by an integration.
+
+    Args:
+        integration (str): Name of the integration, for example "vSphere".
+
+    Returns:
+        QuerySet: Tags that carry the integration's managed-tag metadata.
+    """
+    return Tag.objects.filter(associated_object_metadata__metadata_type=get_managed_tag_metadata_type(integration))
+
+
+def mark_tags_as_managed(tags: Iterable[Tag], integration: str) -> None:
+    """Add the integration's managed-tag metadata to each Tag that doesn't have it yet.
+
+    Args:
+        tags (Iterable[Tag]): Tags to mark.
+        integration (str): Name of the integration, for example "vSphere".
+    """
+    metadata_type = get_managed_tag_metadata_type(integration)
+    for tag in tags:
+        if not tag.associated_object_metadata.filter(metadata_type=metadata_type).exists():
+            ObjectMetadata(
+                assigned_object=tag, metadata_type=metadata_type, scoped_fields=[], value=True
+            ).validated_save()
+
+
+def set_managed_tags(obj: object, tags: Iterable[Tag], integration: str) -> None:
+    """Set the integration's Tags on an object without touching Tags it doesn't manage.
+
+    Tags in `tags` are added to the object and marked as managed. Managed Tags on the object that are not in
+    `tags` are removed. Any other Tag on the object is left alone.
+
+    Args:
+        obj (object): Nautobot object with a `tags` field.
+        tags (Iterable[Tag]): Tags the source system reports for the object.
+        integration (str): Name of the integration, for example "vSphere".
+    """
+    tags = list(tags)
+    mark_tags_as_managed(tags, integration)
+    stale = obj.tags.filter(pk__in=get_managed_tags(integration)).exclude(pk__in=[tag.pk for tag in tags])
+    obj.tags.remove(*stale)
+    obj.tags.add(*tags)
