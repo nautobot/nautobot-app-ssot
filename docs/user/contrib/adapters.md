@@ -54,6 +54,7 @@ After loading an object, the adapter recurses into its children, so a single `lo
 
 !!! note
     The adapter uses an internal `ORMCache` to avoid repeatedly querying the database for the same related objects during a sync. You generally do not need to interact with it directly.
+    To share one cache between adapters, pass it in with `cache=`, for example `MyAdapter(job=self, sync=self.sync, cache=ORMCache())`.
 
 ## Overriding how a parameter is loaded
 

@@ -1,0 +1,1 @@
+Fixed `NautobotAdapter` raising a TypeError when a `cache` was passed in.
