@@ -45,8 +45,8 @@ class NautobotAdapter(Adapter, BaseNautobotAdapter):  # pylint: disable=too-many
         """Instantiate this class, but do not load data immediately from the local system.
 
         Args:
-            job: The job running the sync.
-            sync: The Sync object for this run, if any.
+            job (DataSyncBaseJob): The job running the sync.
+            sync (Sync): The Sync object for this run, if any.
             cache (ORMCache): Cache to use for ORM lookups. A new one is created if this is not given.
         """
         super().__init__(*args, **kwargs)
