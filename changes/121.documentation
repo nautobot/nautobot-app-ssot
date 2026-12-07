@@ -1,0 +1,1 @@
+Documented using `ORMCache` to cache repeated database lookups in jobs.
