@@ -8,7 +8,7 @@ No integration fits every environment as it ships. Sites are named differently, 
 
 ## Load the Same Scope on Both Sides
 
-The diff compares everything the source adapter loaded with everything the target adapter loaded. An object that only one side loaded is treated as a create or a delete. If the remote adapter loads the devices at one site but the Nautobot adapter loads every device, the sync deletes the devices at every other site.
+The diff compares everything the source adapter loaded with everything the target adapter loaded. An object that the source loaded but the target did not is created, and an object that the target loaded but the source did not is deleted. For example, take a sync from a remote system into Nautobot where the remote adapter only loads the devices at Site A. If the Nautobot adapter loads every device in Nautobot, the devices at Site B and Site C are only on the Nautobot side of the diff, so the sync deletes them from Nautobot. The Nautobot adapter needs to load only the devices at Site A as well.
 
 So whatever narrows the data on one side has to narrow it the same way on the other:
 
