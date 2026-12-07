@@ -64,6 +64,8 @@ Testing standards include the following expectations:
 - Pull requests that reduce overall test coverage may be requested to add additional tests before approval.
 - Tests are expected to pass locally and in CI before a pull request is merged.
 
+See [Testing Integrations](testing.md) for how the integration tests are structured and how to test without a live remote system.
+
 ### Backporting to Older Releases
 
 If you are backporting any fixes to a prior major or minor version of this app, please open an issue, comment on an existing issue, or post in the [Network to Code Slack](https://networktocode.slack.com/) (channel `#nautobot`).
