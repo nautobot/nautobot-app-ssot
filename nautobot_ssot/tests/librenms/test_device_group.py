@@ -22,6 +22,7 @@ DEVICES_BY_ID = {device["device_id"]: device for device in DEVICE_FIXTURE_RECV["
 
 
 def get_device_response(device_id):
+    """Return the LibreNMS API response for a single device."""
     return {"status": "ok", "devices": [DEVICES_BY_ID[device_id]], "count": 1}
 
 
@@ -70,6 +71,7 @@ class TestLibreNMSAdapterDeviceGroup(TestCase):
         self.client.get_librenms_locations.return_value = LOCATION_FIXURE_RECV
 
     def load(self, device_group=None):
+        """Load the LibreNMS adapter with an optional device group."""
         adapter = LibrenmsAdapter(job=self.job, sync=None, librenms_api=self.client, device_group=device_group)
         with patch.object(adapter, "load_device") as load_device:
             adapter.load()
@@ -122,6 +124,7 @@ class TestLibrenmsDataSourceDeviceGroup(TestCase):
     }
 
     def run_job(self, **kwargs):
+        """Run the LibreNMS job with mocked adapters and return it."""
         job = LibrenmsDataSource()
         with patch("nautobot_ssot.integrations.librenms.jobs.DataSource.run"):
             job.run(**self.run_kwargs, **kwargs)
@@ -190,6 +193,7 @@ class TestDeviceGroupDeletionScope(TestCase):
         device.save()
 
     def diff_summary(self, device_group):
+        """Return the diff summary for a run with the given device group."""
         job = LibrenmsDataSource()
         with patch("nautobot_ssot.integrations.librenms.jobs.DataSource.run"):
             job.run(
