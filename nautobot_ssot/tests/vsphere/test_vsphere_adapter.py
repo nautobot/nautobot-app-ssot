@@ -7,6 +7,7 @@ from unittest.mock import Mock
 from nautobot_ssot.integrations.vsphere.diffsync.adapters.adapter_vsphere import (
     VsphereDiffSync,
 )
+from nautobot_ssot.utils.name_filter import NameFilter
 
 from .vsphere_fixtures import create_default_vsphere_config, json_fixture, real_path
 
@@ -166,6 +167,43 @@ class TestVsphereAdapter(unittest.TestCase):
             if "Duplicate Virtual Machine name 'DuplicateNamedVM'" in call_args.args[0]
         ]
         self.assertEqual(len(warning_calls), 1)
+
+    def test_load_virtualmachines_skips_vms_outside_name_filter(self):
+        self.vsphere_adapter.vm_name_filter = NameFilter(exclude=r"^VMware")
+        self.vsphere_adapter.client.get_vms_from_cluster.return_value = self.resp_with_json(
+            f"{FIXTURES}/get_vms_from_cluster.json"
+        )
+        self.vsphere_adapter.client.get_vm_details.return_value = self.resp_with_json(
+            f"{FIXTURES}/vm_details_nautobot.json"
+        )
+        self.vsphere_adapter.client.get_vm_interfaces.return_value = self.resp_with_json(
+            f"{FIXTURES}/get_vm_interfaces_1.json"
+        )
+        cluster_json_info = json_fixture(f"{FIXTURES}/get_clusters.json")["value"][0]
+        diffsync_cluster = self.vsphere_adapter.get_or_instantiate(
+            self.vsphere_adapter.cluster,
+            {"name": "HeshLawCluster", "cluster_type__name": "VMWare vSphere"},
+        )
+
+        self.vsphere_adapter.load_virtualmachines(cluster_json_info, diffsync_cluster)
+
+        self.assertEqual([vm.name for vm in self.vsphere_adapter.get_all("virtual_machine")], ["Nautobot"])
+        self.vsphere_adapter.client.get_vm_details.assert_called_once_with("vm-1015")
+
+    def test_load_standalone_vms_skips_vms_outside_name_filter(self):
+        self.vsphere_adapter.vm_name_filter = NameFilter(include=r"^Nautobot$")
+        self.vsphere_adapter.client.get_vms.return_value = self.resp_with_json(f"{FIXTURES}/get_vms.json")
+        self.vsphere_adapter.client.get_vm_details.return_value = self.resp_with_json(
+            f"{FIXTURES}/vm_details_nautobot.json"
+        )
+        self.vsphere_adapter.client.get_vm_interfaces.return_value = self.resp_with_json(
+            f"{FIXTURES}/get_vm_interfaces_1.json"
+        )
+
+        self.vsphere_adapter.load_standalone_vms()
+
+        self.assertEqual([vm.name for vm in self.vsphere_adapter.get_all("virtual_machine")], ["Nautobot"])
+        self.vsphere_adapter.client.get_vm_details.assert_called_once_with("vm-1015")
 
     def test_load_vm_interfaces(self):
         vm_detail_json = json_fixture(f"{FIXTURES}/vm_details_nautobot.json")["value"]

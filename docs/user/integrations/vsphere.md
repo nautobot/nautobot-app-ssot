@@ -27,9 +27,14 @@ From the vSphere sync detail page, you can click the `Sync Now` button which wil
 - `Debug` - When this is checked, you will be provided with more verbose log messages in the job output.
 - `Config` - The appropriate config instance created for the vSphere sync. Instructions for creating a config instance can be found [here](../../admin/integrations/vsphere_setup.md#prerequisites)
 - `Cluster Filters` - This allows you to choose to sync only specific clusters when running the job. All child objects are loaded under each cluster, such as virtual machines, VM interfaces, and IP addresses.
+- `Include Virtual Machines` - A regular expression. Only Virtual Machines whose name matches it are synced. It can match anywhere in the name, so use `^` and `$` to match the whole name.
+- `Exclude Virtual Machines` - A regular expression. Virtual Machines whose name matches it are not synced, even if they match `Include Virtual Machines`. For example, `^vCLS-` skips the vSphere Cluster Services VMs.
 - `Task Queue` - If you are running multiple queues in your environment, you can choose which queue to assign this sync job to.
 
 ![Job View](../../images/vsphere_job.png)
+
+Both name filters are applied to the Virtual Machines loaded from vSphere and to the ones loaded from Nautobot. A Virtual Machine that is filtered out is left as it is in Nautobot. It is not updated, and it is not deleted because it is missing from the sync. Its interfaces are left alone as well. IP Addresses are not deleted by this integration, so the filter doesn't change how they are handled.
+
 
 Running the job will redirect you to the `Nautobot Job Result` view where you'll get real time logs while the job runs.
 
