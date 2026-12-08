@@ -32,6 +32,15 @@ from nautobot_ssot.integrations.aci.diffsync.models.base import (
 logger = logging.getLogger(__name__)
 
 
+def _get_fabric_device(adapter, name):
+    """Return the Device with this name that carries the fabric's tag.
+
+    Devices are matched by tag, the same way the Nautobot adapter loads them, so a Device moved to another
+    Location under the site (for example, to place it in a Rack) is still found.
+    """
+    return OrmDevice.objects.get(name=name, tags=adapter.site_tag)
+
+
 class NautobotTenant(Tenant):
     """Nautobot implementation of the Tenant Model."""
 
@@ -204,15 +213,7 @@ class NautobotDevice(Device):
 
     def update(self, attrs):
         """Update Device object in Nautobot."""
-        _device = OrmDevice.objects.get(
-            name=self.name,
-            location=Location.objects.get(
-                name=self.site,
-                location_type=self.adapter.job.device_site.location_type
-                if self.adapter.job.device_site
-                else self.adapter.job.apic.location.location_type,
-            ),
-        )
+        _device = _get_fabric_device(self.adapter, self.name)
         if attrs.get("serial"):
             _device.serial = attrs["serial"]
         if attrs.get("device_type"):
@@ -236,15 +237,7 @@ class NautobotDevice(Device):
         """Delete Device object in Nautobot."""
         self.adapter.job.logger.warning(f"Device {self.name} will be deleted.")
         super().delete()
-        _device = OrmDevice.objects.get(
-            name=self.name,
-            location=Location.objects.get(
-                name=self.site,
-                location_type=self.adapter.job.device_site.location_type
-                if self.adapter.job.device_site
-                else self.adapter.job.apic.location.location_type,
-            ),
-        )
+        _device = _get_fabric_device(self.adapter, self.name)
         self.adapter.objects_to_delete["device"].append(_device)  # pylint: disable=protected-access
         return self
 
@@ -295,15 +288,7 @@ class NautobotInterface(Interface):
         """Create Interface object in Nautobot."""
         _interface = OrmInterface(
             name=ids["name"],
-            device=OrmDevice.objects.get(
-                name=ids["device"],
-                location=Location.objects.get(
-                    name=ids["site"],
-                    location_type=adapter.job.device_site.location_type
-                    if adapter.job.device_site
-                    else adapter.job.apic.location.location_type,
-                ),
-            ),
+            device=_get_fabric_device(adapter, ids["device"]),
             description=attrs["description"],
             status=Status.objects.get(name="Active") if attrs["state"] == "up" else Status.objects.get(name="Failed"),
             type=attrs["type"],
@@ -324,15 +309,7 @@ class NautobotInterface(Interface):
         """Update Interface object in Nautobot."""
         _interface = OrmInterface.objects.get(
             name=self.name,
-            device=OrmDevice.objects.get(
-                name=self.device,
-                location=Location.objects.get(
-                    name=self.site,
-                    location_type=self.adapter.job.device_site.location_type
-                    if self.adapter.job.device_site
-                    else self.adapter.job.apic.location.location_type,
-                ),
-            ),
+            device=_get_fabric_device(self.adapter, self.device),
         )
         if attrs.get("description"):
             _interface.description = attrs["description"]
@@ -359,15 +336,7 @@ class NautobotInterface(Interface):
         """Delete Interface object in Nautobot."""
         self.adapter.job.logger.warning(f"Interface {self.name} will be deleted.")
         try:
-            device = OrmDevice.objects.get(
-                name=self.device,
-                location=Location.objects.get(
-                    name=self.site,
-                    location_type=self.adapter.job.device_site.location_type
-                    if self.adapter.job.device_site
-                    else self.adapter.job.apic.location.location_type,
-                ),
-            )
+            device = _get_fabric_device(self.adapter, self.device)
         except OrmDevice.DoesNotExist:
             self.adapter.job.logger.warning(
                 f"Device {self.device} does not exist, skipping deletion of interface {self.name}"
@@ -389,9 +358,7 @@ class NautobotIPAddress(IPAddress):
         intf = None
         if attrs["device"] and attrs["interface"]:
             try:
-                intf = OrmInterface.objects.get(
-                    name=_interface, device__name=_device, device__location__name=ids["site"]
-                )
+                intf = OrmInterface.objects.get(name=_interface, device__name=_device, device__tags=adapter.site_tag)
             except OrmInterface.DoesNotExist:
                 adapter.job.logger.warning(f"{_device} missing interface {_interface} to assign {ids['address']}")
         if ids["tenant"]:
@@ -432,15 +399,7 @@ class NautobotIPAddress(IPAddress):
         _ipaddress.validated_save()
         # Update device with newly created address in the "Primary IPv4 field"
         if attrs["device"]:
-            device = OrmDevice.objects.get(
-                name=_device,
-                location=Location.objects.get(
-                    name=ids["site"],
-                    location_type=adapter.job.device_site.location_type
-                    if adapter.job.device_site
-                    else adapter.job.apic.location.location_type,
-                ),
-            )
+            device = _get_fabric_device(adapter, _device)
             device.primary_ip4 = OrmIPAddress.objects.get(address=ids["address"])
             device.save()
         return super().create(ids=ids, adapter=adapter, attrs=attrs)
@@ -458,7 +417,7 @@ class NautobotIPAddress(IPAddress):
             intf = OrmInterface.objects.get(
                 name=attrs["interface"],
                 device__name=attrs["device"],
-                device__location__name=self.site,
+                device__tags=self.adapter.site_tag,
             )
             mapping = IPAddressToInterface.objects.create(ip_address=_ipaddress, interface=intf)
             mapping.validated_save()

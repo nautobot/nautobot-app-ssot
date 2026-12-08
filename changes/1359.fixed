@@ -1,0 +1,1 @@
+Fixed the Cisco ACI sync trying to create a Device again after the Device was moved to another Location under its site, such as to place it in a Rack.
