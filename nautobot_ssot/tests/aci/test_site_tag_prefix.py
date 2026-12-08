@@ -30,6 +30,8 @@ MODEL_NAMES = ("tenant", "vrf", "device", "interface", "prefix", "ip_address")
 
 
 class TestGetSiteTagName(SimpleTestCase):
+    """Test building the site Tag name from the prefix setting."""
+
     def test_returns_site_name_when_prefix_unset(self):
         with patch.dict(PLUGIN_CFG, {"site_tag_prefix": ""}):
             self.assertEqual(get_site_tag_name(SITE), SITE)
@@ -50,6 +52,8 @@ class TestGetSiteTagName(SimpleTestCase):
 
 @patch.dict(PLUGIN_CFG, {"ignore_tenants": [], "comments": "", "manufacturer_name": "Cisco"})
 class TestAciAdapterSiteTag(SimpleTestCase):
+    """Test the site Tag name used by the ACI adapter."""
+
     def _load(self):
         client = MagicMock(site=SITE)
         client.get_tenants.return_value = [{"name": "t1", "description": "", "annotation": ""}]
@@ -120,6 +124,8 @@ class TestAciAdapterSiteTag(SimpleTestCase):
 
 @patch.dict(PLUGIN_CFG, {"tag": "ACI", "tag_up": "UP", "tag_down": "DOWN"})
 class TestNautobotAdapterSiteTag(TestCase):
+    """Test the site Tag name used by the Nautobot adapter."""
+
     def setUp(self):
         super().setUp()
         self.site_tag = Tag.objects.create(name=SITE)
@@ -191,6 +197,8 @@ class TestNautobotAdapterSiteTag(TestCase):
 
 
 class TestAciCreateTagSignal(TestCase):
+    """Test the site Tags created by the aci_create_tag signal."""
+
     def _run(self, prefix):
         settings = {
             "tag": "ACI",
