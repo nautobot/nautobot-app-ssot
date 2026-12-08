@@ -26,6 +26,8 @@ def get_device_response(device_id):
 
 
 class TestLibreNMSApiDeviceGroup(TestCase):
+    """Test the LibreNMS API calls for device groups."""
+
     def setUp(self):
         super().setUp()
         self.api = LibreNMSApi(url="https://librenms.example.com", token="token")
@@ -44,6 +46,8 @@ class TestLibreNMSApiDeviceGroup(TestCase):
 
 
 class TestLibreNMSAdapterDeviceGroup(TestCase):
+    """Test loading only the Devices in a device group."""
+
     databases = ("default", "job_logs")
 
     def setUp(self):
@@ -98,6 +102,8 @@ class TestLibreNMSAdapterDeviceGroup(TestCase):
 
 
 class TestLibrenmsDataSourceDeviceGroup(TestCase):
+    """Test the Device Group variable on the LibreNMS job."""
+
     databases = ("default", "job_logs")
 
     run_kwargs = {
@@ -155,6 +161,8 @@ class TestLibrenmsDataSourceDeviceGroup(TestCase):
 
 
 class TestDeviceGroupDeletionScope(TestCase):
+    """Test that Devices outside the device group are not deleted."""
+
     databases = ("default", "job_logs")
 
     @classmethod
