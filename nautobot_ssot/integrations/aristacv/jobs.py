@@ -49,6 +49,7 @@ class CloudVisionDataSource(DataSource, Job):  # pylint: disable=abstract-method
             "New Device Default Role Color": config.from_cloudvision_default_device_role_color,
             "Apply Import Tag": str(config.apply_import_tag),
             "Import Active": str(config.import_active),
+            "Arista Platform": config.platform_name,
             # Password and Token are intentionally omitted!
         }
 

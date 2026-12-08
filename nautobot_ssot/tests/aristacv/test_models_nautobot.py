@@ -443,3 +443,67 @@ class TestNautobotDeviceUpdate(TestCase):  # pylint: disable=too-many-instance-a
 
         self.device.refresh_from_db()
         self.assertEqual(self.device.status.name, "Offline")
+
+
+@override_settings(
+    PLUGINS_CONFIG={
+        "nautobot_ssot": {
+            "aristacv_cvaas_url": "https://www.arista.io",
+            "aristacv_cvp_user": "admin",
+            "aristacv_from_cloudvision_default_site": "PlatformSite",
+            "aristacv_from_cloudvision_default_device_role": "Edge Router",
+            "aristacv_platform_name": "Arista EOS",
+        },
+    },
+)
+class TestNautobotDevicePlatformName(TestCase):
+    databases = ("default", "job_logs")
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        populate_status_choices()
+        cls.adapter = MagicMock(spec=Adapter)
+        cls.adapter.job = MagicMock()
+        cls.adapter.job.debug = False
+        cls.adapter.job.app_config = get_config()
+        cls.status_active = Status.objects.get(name="Active")
+        arista_manu = Manufacturer.objects.get_or_create(name="Arista")[0]
+        cls.platform = Platform.objects.get_or_create(name="Arista EOS", manufacturer=arista_manu)[0]
+        cls.device_type = DeviceType.objects.get_or_create(model="DCS-7050SX-64", manufacturer=arista_manu)[0]
+        device_ct = ContentType.objects.get_for_model(OrmDevice)
+        cls.role = Role.objects.get_or_create(name="Edge Router", color="ff0000")[0]
+        cls.role.content_types.add(device_ct)
+        location_type = LocationType.objects.get_or_create(name="Site")[0]
+        location_type.content_types.add(device_ct)
+        cls.location = Location.objects.create(
+            name="PlatformSite",
+            location_type=location_type,
+            status=cls.status_active,
+        )
+
+    def test_create_uses_configured_platform(self):
+        attrs = {"device_model": "DCS-7050SX-64", "serial": "XYZ789", "status": "Active", "version": None}
+        NautobotDevice.create(adapter=self.adapter, ids={"name": "switch-03"}, attrs=attrs)
+        device = OrmDevice.objects.get(name="switch-03")
+        self.assertEqual(device.platform, self.platform)
+
+    def test_update_assigns_configured_platform_when_missing(self):
+        device = OrmDevice.objects.create(
+            name="switch-04",
+            status=self.status_active,
+            device_type=self.device_type,
+            role=self.role,
+            location=self.location,
+        )
+        model = NautobotDevice(
+            name=device.name,
+            device_model=self.device_type.model,
+            serial="",
+            status="Active",
+            uuid=device.id,
+        )
+        model.adapter = self.adapter
+        model.update({"serial": "XYZ790"})
+        device.refresh_from_db()
+        self.assertEqual(device.platform, self.platform)

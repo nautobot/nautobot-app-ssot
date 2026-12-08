@@ -130,6 +130,7 @@ def get_config() -> CloudVisionAppConfig:
         "create_controller": is_truthy(
             app_settings.get("aristacv_create_controller", constants.DEFAULT_CREATE_CONTROLLER)
         ),
+        "platform_name": app_settings.get("aristacv_platform_name") or constants.ARISTA_PLATFORM,
     }
 
     if config["is_on_premise"]:

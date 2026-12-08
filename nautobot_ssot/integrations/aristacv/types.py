@@ -26,3 +26,4 @@ class CloudVisionAppConfig(NamedTuple):
     role_mappings: dict
     controller_site: str
     create_controller: bool
+    platform_name: str

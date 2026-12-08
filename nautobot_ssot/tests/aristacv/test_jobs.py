@@ -139,6 +139,20 @@ class CloudVisionDataSourceJobTest(TestCase):
         self.assertEqual(config_information["New Device Default Role Color"], "ff0000")
         self.assertEqual(config_information["Apply Import Tag"], "True")
         self.assertEqual(config_information["Import Active"], "True")
+        self.assertEqual(config_information["Arista Platform"], "arista.eos.eos")
+
+    @override_settings(
+        PLUGINS_CONFIG={
+            "nautobot_ssot": {
+                "aristacv_cvaas_url": "https://www.arista.io",
+                "aristacv_cvp_user": "admin",
+                "aristacv_platform_name": "Arista EOS",
+            },
+        },
+    )
+    def test_config_information_platform_name_override(self):
+        config_information = jobs.CloudVisionDataSource.config_information()
+        self.assertEqual(config_information["Arista Platform"], "Arista EOS")
 
     @override_settings(
         PLUGINS_CONFIG={
