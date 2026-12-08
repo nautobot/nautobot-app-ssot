@@ -61,6 +61,7 @@ class NautobotSSOTAppConfig(NautobotAppConfig):
         "aci_ignore_tenants": [],
         "aci_comments": "",
         "aci_site": "",
+        "aci_site_tag_prefix": "",
         "aristacv_apply_import_tag": False,
         "aristacv_controller_site": "",
         "aristacv_create_controller": False,

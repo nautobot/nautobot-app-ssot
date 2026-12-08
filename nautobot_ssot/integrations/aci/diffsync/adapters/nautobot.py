@@ -26,6 +26,7 @@ from nautobot_ssot.integrations.aci.diffsync.models import (
     NautobotTenant,
     NautobotVrf,
 )
+from nautobot_ssot.integrations.aci.diffsync.utils import get_site_tag_name
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ class NautobotAdapter(Adapter):
         self.job = job
         self.sync = sync
         self.site = site_name
-        self.site_tag = Tag.objects.get_or_create(name=self.site)[0]
+        self.site_tag = Tag.objects.get_or_create(name=get_site_tag_name(self.site))[0]
         # Per-instance so that deletions queued by one sync are never carried into another.
         self.objects_to_delete = defaultdict(list)
 
@@ -110,7 +111,7 @@ class NautobotAdapter(Adapter):
                 name=nbtenant.name,
                 description=nbtenant.description,
                 comments=nbtenant.comments,
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
                 msite_tag=nbtenant.tags.filter(name="ACI_MULTISITE").exists(),
             )
             self.add(_tenant)
@@ -123,7 +124,7 @@ class NautobotAdapter(Adapter):
                 namespace=nbvrf.namespace.name,
                 tenant=nbvrf.tenant.name,
                 description=nbvrf.description if not None else "",
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
             )
             self.add(_vrf)
 
@@ -179,7 +180,7 @@ class NautobotAdapter(Adapter):
                 gbic_model=nbinterface.custom_field_data.get("gbic_model", ""),
                 state=state,
                 type=nbinterface.type,
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
             )
             self.add(_interface)
 
@@ -205,7 +206,7 @@ class NautobotAdapter(Adapter):
                 site=nbdevice.location.name,
                 node_id=nbdevice.custom_field_data["aci_node_id"],
                 pod_id=nbdevice.custom_field_data["aci_pod_id"],
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
                 controller_group=(
                     nbdevice.controller_managed_device_group.name if nbdevice.controller_managed_device_group else ""
                 ),
@@ -236,7 +237,7 @@ class NautobotAdapter(Adapter):
                 device=device_name,
                 interface=interface_name,
                 site=self.site,
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
             )
             self.add(_ipaddress)
 
@@ -262,7 +263,7 @@ class NautobotAdapter(Adapter):
                 tenant=nbprefix.tenant.name if nbprefix.tenant else None,
                 vrf=vrf,
                 vrf_tenant=vrf_tenant,
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
             )
             self.add(_prefix)
 

@@ -28,6 +28,7 @@ Integration behavior can be controlled with the following settings:
 | aci_manufacturer_name* | _String_ | Manufacturer name. Specifically existing, or a new <br>one with this name will be created. |
 | aci_ignore_tenants* | _List[String]_ | List of ACI Tenants that should not be synchronized<br>from APIC. |
 | aci_comments* | _String_ | Comment added to synchronized objects. |
+| aci_site_tag_prefix | _String_ | Prefix added to the name of the site Tag. Defaults to <br>no prefix. See [Site Tag](#site-tag). |
 
 Below is an example snippet from `nautobot_config.py` that demonstrates how to enable and configure Cisco ACI integration:
 
@@ -49,9 +50,20 @@ PLUGINS_CONFIG = {
         "aci_ignore_tenants": ["common", "mgmt", "infra"],
         # The below value will appear in the Comments field on objects created in Nautobot
         "aci_comments": "Created by ACI SSoT Integration",
+        # Optional prefix for the site Tag. "ACI-" gives a Tag named "ACI-Site1".
+        "aci_site_tag_prefix": "ACI-",
     }
 }
 ```
+
+### Site Tag
+
+The sync tags the Tenants, VRFs, Devices, Interfaces, Prefixes and IP Addresses it creates with a Tag named after the Location the job runs against, called the site Tag. The sync uses this Tag to find the objects it manages, so it can update or delete any of these objects that carries the Tag, even if the sync did not create it.
+
+If you already use the Location name as a Tag for your own objects, set `aci_site_tag_prefix` so the sync uses a separate Tag. For example, with `"aci_site_tag_prefix": "ACI-"` and a Location named `Site1`, the sync uses the Tag `ACI-Site1`. When the setting is empty or not set, the Tag name is the Location name.
+
+!!! warning
+    Objects already synced keep the Tag they were created with. After you set or change `aci_site_tag_prefix`, the next sync only looks for objects with the new Tag name, so it does not find the existing ones. It does not update or delete them, and it tries to create them again, which fails with errors for objects that already exist. Before the next sync, rename the existing site Tag in Nautobot to the new name, for example `Site1` to `ACI-Site1`. If your own objects also use the old Tag, create the new Tag instead. Add it to the synced objects that carry the old Tag: the Tenants, VRFs, Devices, Prefixes and IP Addresses that also carry the `aci_tag` Tag, and the Interfaces of those Devices. Then remove the old Tag from them.
 
 ### Per-APIC settings
 

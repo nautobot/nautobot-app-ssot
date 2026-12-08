@@ -154,6 +154,8 @@ PLUGINS_CONFIG = {
         "aci_ignore_tenants": os.getenv("NAUTOBOT_SSOT_ACI_IGNORE_TENANTS", "").split(","),
         # The below value will appear in the Comments field on objects created in Nautobot
         "aci_comments": os.getenv("NAUTOBOT_SSOT_ACI_COMMENTS"),
+        # Optional prefix for the per-site Tag, for example "ACI-" gives "ACI-Site1".
+        "aci_site_tag_prefix": os.getenv("NAUTOBOT_SSOT_ACI_SITE_TAG_PREFIX", ""),
         "aristacv_apply_import_tag": is_truthy(os.getenv("NAUTOBOT_ARISTACV_IMPORT_TAG", "false")),
         "aristacv_controller_site": os.getenv("NAUTOBOT_ARISTACV_CONTROLLER_SITE", ""),
         "aristacv_create_controller": is_truthy(os.getenv("NAUTOBOT_ARISTACV_CREATE_CONTROLLER", "false")),

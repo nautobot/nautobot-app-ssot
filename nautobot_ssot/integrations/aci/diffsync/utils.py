@@ -6,7 +6,21 @@ import re
 
 import yaml
 
+from nautobot_ssot.integrations.aci.constant import PLUGIN_CFG
+
 logger = logging.getLogger(__name__)
+
+
+def get_site_tag_name(site: str) -> str:
+    """Return the name of the Tag that marks objects synced for a site.
+
+    Args:
+        site (str): Name of the site.
+
+    Returns:
+        str: The site name with the `aci_site_tag_prefix` setting prepended, if set.
+    """
+    return f"{PLUGIN_CFG.get('site_tag_prefix') or ''}{site}"
 
 
 def pod_from_dn(dn):
