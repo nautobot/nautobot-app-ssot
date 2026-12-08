@@ -8,6 +8,8 @@ from nautobot_ssot.integrations.aristacv.signals import post_migrate_create_plat
 
 
 class TestPostMigrateCreatePlatform(TestCase):
+    """Test the platform created by the post_migrate signal."""
+
     @classmethod
     def setUpTestData(cls):
         cls.arista_manu = Manufacturer.objects.get_or_create(name="Arista")[0]

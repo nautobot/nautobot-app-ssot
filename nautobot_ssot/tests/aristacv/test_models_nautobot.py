@@ -457,6 +457,8 @@ class TestNautobotDeviceUpdate(TestCase):  # pylint: disable=too-many-instance-a
     },
 )
 class TestNautobotDevicePlatformName(TestCase):
+    """Test that NautobotDevice uses the configured platform name."""
+
     databases = ("default", "job_logs")
 
     @classmethod
