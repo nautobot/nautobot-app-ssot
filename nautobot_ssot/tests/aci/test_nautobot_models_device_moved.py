@@ -46,7 +46,6 @@ class TestNautobotDeviceMovedToRack(TestCase):
         device_type = DeviceType.objects.create(
             model="N9K-C93180YC-EX", manufacturer=Manufacturer.objects.get_or_create(name="Cisco")[0]
         )
-        self.site_tag = Tag.objects.get_or_create(name=SITE)[0]
         for name in (SITE, "ACI", "ACI_UP", "ACI_DOWN"):
             Tag.objects.get_or_create(name=name)[0].content_types.add(
                 ContentType.objects.get_for_model(Device),
