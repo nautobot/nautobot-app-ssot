@@ -143,6 +143,18 @@ class JobBehaviorTestCase(_JobTestSetupMixin, TestCase):  # pylint: disable=too-
             self.assertFalse(isolated_job.sync.dry_run)
             mock_execute_sync.assert_called()
 
+    def test_run_records_durations_from_perf_counter(self):
+        readings = [100.0, 102.5, 103.0, 106.0, 110.25]
+        with (
+            patch.object(DataSyncBaseJob, "execute_sync"),
+            patch("nautobot_ssot.jobs.base.perf_counter", side_effect=readings),
+        ):
+            self.job.run(dryrun=False, memory_profiling=False)
+        self.assertEqual(self.job.sync.source_load_time, datetime.timedelta(seconds=2.5))
+        self.assertEqual(self.job.sync.target_load_time, datetime.timedelta(seconds=0.5))
+        self.assertEqual(self.job.sync.diff_time, datetime.timedelta(seconds=3))
+        self.assertEqual(self.job.sync.sync_time, datetime.timedelta(seconds=4.25))
+
     def test_job_dryrun_true(self):
         """Test the job is ran in dryrun mode."""
         with patch.object(DataSyncBaseJob, "execute_sync") as mock_execute_sync:
