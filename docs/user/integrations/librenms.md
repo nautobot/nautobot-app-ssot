@@ -197,6 +197,12 @@ The LibreNMS SSoT integration is built as part of the [Nautobot Single Source of
 
     A Device that already has a Secrets Group is never overwritten, so a group assigned by hand or by another job survives later syncs. This also means Devices created before this field existed are only backfilled when the sync updates them for some other reason; to fix them all at once, filter the Devices list view and use the bulk edit button to set Secrets Group.
 
+- device_group: Optional name or numeric ID of a LibreNMS device group. When set, the job asks LibreNMS for the group's members and fetches each Device by ID, so only those Devices are loaded. This lets you run the job with an API account that can only see that group. Leave it blank to load every Device the API account can see.
+
+    With sync_locations enabled, only the Locations used by the group's Devices are loaded.
+
+    A run limited to a device group never deletes Devices or Locations from Nautobot, because anything outside the group is missing from the LibreNMS data on purpose. Updates and creates still happen as usual. To remove Devices that were deleted from LibreNMS, run the job without a device group.
+
 From LibreNMS into Nautobot, the app synchronizes devices, and Locations. Here is a table showing the data mappings when syncing from LibreNMS to Nautobot.
 
 | LibreNMS objects        | Nautobot objects             |
