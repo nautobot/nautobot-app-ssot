@@ -113,6 +113,7 @@ class TestNautobotAdapter(TestCase):  # pylint: disable=too-many-instance-attrib
         helper_vm = VirtualMachine.objects.create(
             name="helper-appliance", cluster=self.test_cluster, status=self.status
         )
+        helper_vm.tags.set([self.ssot_tag])
         VMInterface.objects.create(name="eth0", virtual_machine=helper_vm, status=self.status)
         adapter = NBAdapter(
             job=MagicMock(),
