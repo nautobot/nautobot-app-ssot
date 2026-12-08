@@ -319,6 +319,9 @@ class SyncUIViewSet(
                         weight=300,
                         section=SectionChoices.FULL_WIDTH,
                         label="Diff",
+                        # The default body id is the slugified label, "diff", which is also the tab's id.
+                        # Collapsing the panel would then hide the whole tab instead of the panel body.
+                        body_id="diff-panel",
                         object_field="diff",
                         render_as=ObjectTextPanel.RenderOptions.PLAINTEXT,
                         render_placeholder=True,
