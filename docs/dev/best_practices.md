@@ -47,22 +47,24 @@ Nautobot objects such as Tags, Device Types and Manufacturers are shared with us
 
 ## Passing Data from the Job to the Adapters
 
-Don't override `run()` unless the Job defines its own variables. When it does, read them from `kwargs`, store them on the Job, and then call `super().run()`. The base `run()` calls `load_source_adapter()` and `load_target_adapter()`, which can then read the stored values or pass them to the adapters:
+Don't override `run()` unless the Job defines its own variables. When it does, read them from `kwargs`, store them on the Job under a different name from the variable, and then call `super().run()`. The base `run()` calls `load_source_adapter()` and `load_target_adapter()`, which can then read the stored values or pass them to the adapters:
 
 ```python
 class MyIPAMDataSource(DataSource):
     site_filter = StringVar(required=False)
 
     def run(self, *args, **kwargs):
-        self.site_filter = kwargs.get("site_filter")
+        self.site_filter_value = kwargs.get("site_filter")
         super().run(*args, **kwargs)
 
     def load_source_adapter(self):
-        self.source_adapter = MyIPAMAdapter(job=self, sync=self.sync, site_filter=self.site_filter)
+        self.source_adapter = MyIPAMAdapter(job=self, sync=self.sync, site_filter=self.site_filter_value)
         self.source_adapter.load()
 ```
 
-Use `self.job.logger` in adapters and models so messages appear in the Job's log.
+The class attribute `site_filter` is a `StringVar`, while the value passed to `run()` is a plain string. Storing the string back on `self.site_filter` would replace the `StringVar` with a `str`, and type checkers reject that. A separate name such as `site_filter_value` avoids it.
+
+Use `self.job.logger` in adapters so messages appear in the Job's log. Models don't have a `job` attribute, so use `self.adapter.job.logger` in `update()` and `delete()`, and `adapter.job.logger` in the `create()` classmethod.
 
 ### Type Hints for the Job in an Adapter
 
