@@ -136,37 +136,42 @@ class TestNautobotAdapterSiteTag(TestCase):
         for tag in (self.site_tag, self.prefixed_tag):
             tag.content_types.add(*content_types)
 
-        status = Status.objects.get_or_create(name="Active")[0]
-        status.content_types.add(*content_types)
+        self.status = Status.objects.get_or_create(name="Active")[0]
+        self.status.content_types.add(*content_types)
         location_type = LocationType.objects.get_or_create(name="Site")[0]
         location_type.content_types.add(ContentType.objects.get_for_model(Device))
-        location = Location.objects.create(name=SITE, location_type=location_type, status=status)
-        role = Role.objects.create(name="leaf")
-        role.content_types.add(ContentType.objects.get_for_model(Device))
-        device_type = DeviceType.objects.create(
+        self.location = Location.objects.create(name=SITE, location_type=location_type, status=self.status)
+        self.role = Role.objects.create(name="leaf")
+        self.role.content_types.add(ContentType.objects.get_for_model(Device))
+        self.device_type = DeviceType.objects.create(
             model="N9K-C93180YC-EX", manufacturer=Manufacturer.objects.get_or_create(name="Cisco")[0]
         )
-        namespace = Namespace.objects.create(name="ns1")
+        self.namespace = Namespace.objects.create(name="ns1")
+        self._create_tagged_objects(self.site_tag, third_octet=1)
+        self._create_tagged_objects(self.prefixed_tag, third_octet=2)
 
-        for tag in (self.site_tag, self.prefixed_tag):
-            name = tag.name
-            tenant = Tenant.objects.create(name=f"tenant-{name}")
-            vrf = VRF.objects.create(name=f"vrf-{name}", namespace=namespace, tenant=tenant)
-            device = Device.objects.create(
-                name=f"leaf-{name}", device_type=device_type, role=role, location=location, status=status
-            )
-            device.custom_field_data.update({"aci_node_id": 101, "aci_pod_id": 1})
-            device.save()
-            interface = Interface.objects.create(
-                device=device, name="Ethernet1/1", type="10gbase-x-sfpp", status=status
-            )
-            third_octet = 1 if tag == self.site_tag else 2
-            prefix = Prefix.objects.create(prefix=f"10.0.{third_octet}.0/24", namespace=namespace, status=status)
-            ip_address = IPAddress.objects.create(
-                address=f"10.0.{third_octet}.1/24", namespace=namespace, status=status
-            )
-            for obj in (tenant, vrf, device, interface, prefix, ip_address):
-                obj.tags.add(tag)
+    def _create_tagged_objects(self, tag, third_octet):
+        name = tag.name
+        tenant = Tenant.objects.create(name=f"tenant-{name}")
+        vrf = VRF.objects.create(name=f"vrf-{name}", namespace=self.namespace, tenant=tenant)
+        device = Device.objects.create(
+            name=f"leaf-{name}",
+            device_type=self.device_type,
+            role=self.role,
+            location=self.location,
+            status=self.status,
+        )
+        device.custom_field_data.update({"aci_node_id": 101, "aci_pod_id": 1})
+        device.save()
+        interface = Interface.objects.create(
+            device=device, name="Ethernet1/1", type="10gbase-x-sfpp", status=self.status
+        )
+        prefix = Prefix.objects.create(prefix=f"10.0.{third_octet}.0/24", namespace=self.namespace, status=self.status)
+        ip_address = IPAddress.objects.create(
+            address=f"10.0.{third_octet}.1/24", namespace=self.namespace, status=self.status
+        )
+        for obj in (tenant, vrf, device, interface, prefix, ip_address):
+            obj.tags.add(tag)
 
     def _load(self):
         adapter = NautobotAdapter(job=MagicMock(), sync=None, site_name=SITE)
