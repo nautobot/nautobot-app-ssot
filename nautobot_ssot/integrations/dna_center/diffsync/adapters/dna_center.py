@@ -8,6 +8,7 @@ from diffsync import Adapter
 from diffsync.exceptions import ObjectNotFound
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from nautobot.dcim.models import Location
 from nautobot.tenancy.models import Tenant
 from netutils.ip import ipaddress_interface, netmask_to_cidr
 from netutils.lib_mapper import DNA_CENTER_LIB_MAPPER
@@ -41,7 +42,16 @@ class DnaCenterAdapter(Adapter):
 
     top_level = ["area", "building", "device", "prefix", "ipaddress", "ip_on_intf"]
 
-    def __init__(self, *args, job, sync=None, client: DnaCenterClient, tenant: Tenant, **kwargs):
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        *args,
+        job,
+        sync=None,
+        client: DnaCenterClient,
+        tenant: Tenant,
+        location_override: Optional[Location] = None,
+        **kwargs,
+    ):
         """Initialize DNA Center.
 
         Args:
@@ -49,6 +59,8 @@ class DnaCenterAdapter(Adapter):
             sync (object, optional): DNA Center DiffSync. Defaults to None.
             client (DnaCenterClient): DNA Center API client connection object.
             tenant (Tenant): Tenant to attach to imported objects. Can be set to None for no Tenant to be attached.
+            location_override (Location, optional): Location to assign every Device to. Areas, Buildings, and Floors
+                aren't loaded when set. Defaults to None.
         """
         super().__init__(*args, **kwargs)
         self.job = job
@@ -59,6 +71,7 @@ class DnaCenterAdapter(Adapter):
         self.building_map = {}
         self.floors = []
         self.tenant = tenant
+        self.location_override = location_override
 
     def load_locations(self):
         """Load location data from DNA Center into DiffSync models."""
@@ -373,41 +386,11 @@ class DnaCenterAdapter(Adapter):
             dev_role = self.get_device_role(dev)
             dev_details = self.conn.get_device_detail(dev_id=dev["id"])
             loc_data = {}
-            if dev_details and dev_details.get("siteHierarchyGraphId"):
-                locations = dev_details["siteHierarchyGraphId"].lstrip("/").rstrip("/").split("/")
-                # remove Global if not importing Global
-                if not settings.PLUGINS_CONFIG["nautobot_ssot"].get("dna_center_import_global"):
-                    locations.pop(0)
-                loc_found = [loc in self.dnac_location_map for loc in locations]
-                if not all(loc_found):
-                    self.job.logger.error(
-                        f"Device {dev['hostname']} has unknown location in hierarchy so will not be imported."
-                    )
-                    dev["field_validation"] = {
-                        "reason": "Invalid location information found.",
-                        "device_details": dev_details,
-                        "location_data": loc_data,
-                    }
-                    self.failed_import_devices.append(dev)
+            if not self.location_override:
+                loc_data = self.get_device_location_data(dev, dev_details)
+                if loc_data is None:
                     continue
-                loc_data = self.conn.parse_site_hierarchy(
-                    location_map=self.dnac_location_map, site_hier=dev_details["siteHierarchyGraphId"]
-                )
-            if (
-                (dev_details and not dev_details.get("siteHierarchyGraphId"))
-                or loc_data.get("building") == "Unassigned"
-                or not loc_data.get("building")
-            ):
-                if self.job.debug:
-                    self.job.logger.warning(f"Device {dev['hostname']} is missing building so will not be imported.")
-                dev["field_validation"] = {
-                    "reason": "Missing building assignment.",
-                    "device_details": dev_details,
-                    "location_data": loc_data,
-                }
-                self.failed_import_devices.append(dev)
-                continue
-            self.load_device_location_tree(dev_details, loc_data)
+                self.load_device_location_tree(dev_details, loc_data)
             try:
                 if self.job.debug:
                     self.job.logger.info(
@@ -427,16 +410,7 @@ class DnaCenterAdapter(Adapter):
                     self.failed_import_devices.append(dev)
                     continue
             except ObjectNotFound:
-                location_ids = dev_details["siteHierarchyGraphId"].lstrip("/").rstrip("/").split("/")
-                floor_name = None
-                if loc_data.get("floor"):
-                    floor_name = self.dnac_location_map[location_ids[-1]]["name"]
-                    if loc_data["building"] not in loc_data["floor"]:
-                        bldg_name = self.dnac_location_map[location_ids[-1]]["parent"]
-                        floor_name = f"{bldg_name} - {floor_name}"
-                    location_ids.pop(-1)
-                building_name = self.dnac_location_map[location_ids[-1]]["name"]
-                area_name = self.dnac_location_map[location_ids[-1]]["parent"]
+                area_name, building_name, floor_name = self.get_device_location_names(dev_details, loc_data)
                 new_dev = self.device(
                     name=dev["hostname"],
                     status="Active" if dev.get("reachabilityStatus") != "Unreachable" else "Offline",
@@ -465,6 +439,78 @@ class DnaCenterAdapter(Adapter):
                         "location_data": loc_data,
                     }
                     self.failed_import_devices.append(dev)
+
+    def get_device_location_data(self, dev: dict, dev_details: dict) -> Optional[dict]:
+        """Validate the DNA Center site hierarchy for a Device and parse it.
+
+        Args:
+            dev (dict): Dictionary of information about Device from DNA Center.
+            dev_details (dict): Dictionary of Device details from DNA Center.
+
+        Returns:
+            Optional[dict]: Location data for the Device or None if the Device can't be imported.
+        """
+        loc_data = {}
+        if dev_details and dev_details.get("siteHierarchyGraphId"):
+            locations = dev_details["siteHierarchyGraphId"].lstrip("/").rstrip("/").split("/")
+            # remove Global if not importing Global
+            if not settings.PLUGINS_CONFIG["nautobot_ssot"].get("dna_center_import_global"):
+                locations.pop(0)
+            loc_found = [loc in self.dnac_location_map for loc in locations]
+            if not all(loc_found):
+                self.job.logger.error(
+                    f"Device {dev['hostname']} has unknown location in hierarchy so will not be imported."
+                )
+                dev["field_validation"] = {
+                    "reason": "Invalid location information found.",
+                    "device_details": dev_details,
+                    "location_data": loc_data,
+                }
+                self.failed_import_devices.append(dev)
+                return None
+            loc_data = self.conn.parse_site_hierarchy(
+                location_map=self.dnac_location_map, site_hier=dev_details["siteHierarchyGraphId"]
+            )
+        if (
+            (dev_details and not dev_details.get("siteHierarchyGraphId"))
+            or loc_data.get("building") == "Unassigned"
+            or not loc_data.get("building")
+        ):
+            if self.job.debug:
+                self.job.logger.warning(f"Device {dev['hostname']} is missing building so will not be imported.")
+            dev["field_validation"] = {
+                "reason": "Missing building assignment.",
+                "device_details": dev_details,
+                "location_data": loc_data,
+            }
+            self.failed_import_devices.append(dev)
+            return None
+        return loc_data
+
+    def get_device_location_names(self, dev_details: dict, loc_data: dict) -> tuple:
+        """Get the area, building, and floor names to assign to a Device.
+
+        Args:
+            dev_details (dict): Dictionary of Device details from DNA Center.
+            loc_data (dict): Location data for the Device.
+
+        Returns:
+            tuple: Area name, building name, and floor name. Floor name is None when there is no floor.
+        """
+        if self.location_override:
+            parent = self.location_override.parent
+            return parent.name if parent else "", self.location_override.name, None
+        location_ids = dev_details["siteHierarchyGraphId"].lstrip("/").rstrip("/").split("/")
+        floor_name = None
+        if loc_data.get("floor"):
+            floor_name = self.dnac_location_map[location_ids[-1]]["name"]
+            if loc_data["building"] not in loc_data["floor"]:
+                bldg_name = self.dnac_location_map[location_ids[-1]]["parent"]
+                floor_name = f"{bldg_name} - {floor_name}"
+            location_ids.pop(-1)
+        building_name = self.dnac_location_map[location_ids[-1]]["name"]
+        area_name = self.dnac_location_map[location_ids[-1]]["parent"]
+        return area_name, building_name, floor_name
 
     def load_device_location_tree(self, dev_details: dict, loc_data: dict):
         """Load Device locations into DiffSync models for Floor, Building, and Areas.
@@ -671,7 +717,12 @@ class DnaCenterAdapter(Adapter):
         )
         self.add(global_prefix)
 
-        self.load_locations()
+        if self.location_override:
+            self.job.logger.info(
+                f"Assigning all Devices to {self.location_override.name} so Areas, Buildings, and Floors won't be loaded."
+            )
+        else:
+            self.load_locations()
         self.load_devices()
         if PLUGIN_CFG.get("dna_center_show_failures"):
             if self.failed_import_devices:
