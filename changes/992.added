@@ -1,0 +1,1 @@
+Added an optional External Integration field to the ServiceNow Job, which supplies the instance, credentials and TLS settings instead of the ServiceNow app configuration.

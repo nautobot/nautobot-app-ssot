@@ -17,6 +17,9 @@ Integration behavior can be controlled with the following settings:
 - `instance`: The ServiceNow instance to connect to. Use the instance name for an instance at `<instance>.service-now.com`. For an instance on another domain, use its full host name, such as `example.servicenowservices.com`, with a port if it needs one (`example.servicenowservices.com:8443`).
 - `username`: Username to access this instance
 - `password`: Password to access this instance
+- `client_id`: OAuth client ID, for [OAuth authentication](#authentication)
+- `client_secret`: OAuth client secret, for [OAuth authentication](#authentication)
+- `api_key`: REST API key, for [API key authentication](#authentication)
 
 There is also the option of omitting these settings from `PLUGINS_CONFIG` and instead defining them through the UI at `/plugins/ssot-servicenow/config/` (reachable by navigating to **Plugins > Installed Plugins** then clicking the "gear" icon next to the *Nautobot SSoT ServiceNow* entry) using Nautobot's standard UI and [secrets](https://nautobot.readthedocs.io/en/stable/core-functionality/secrets/) functionality.
 
@@ -39,6 +42,47 @@ PLUGINS_CONFIG = {
 
 !!! note
     All integration settings are defined in the block above as an example. Only some will be needed as described below.
+
+## Authentication
+
+The integration chooses how to sign in to ServiceNow from the credentials it finds. Provide only the credentials for the method you want:
+
+| Method | Credentials | `PLUGINS_CONFIG` keys | Secrets Group secrets (access type **REST**) |
+|---|---|---|---|
+| API key | API key | `servicenow_api_key` | **Token** |
+| OAuth, password grant | Client ID, client secret, username and password | `servicenow_client_id`, `servicenow_client_secret`, `servicenow_username`, `servicenow_password` | **Key** (client ID), **Secret** (client secret), **Username**, **Password** |
+| OAuth, client credentials grant | Client ID and client secret | `servicenow_client_id`, `servicenow_client_secret` | **Key** (client ID), **Secret** (client secret) |
+| Username and password | Username and password | `servicenow_username`, `servicenow_password` | **Username**, **Password** |
+
+If credentials for more than one method are present, the first matching row in the table above is used. Each credential is read from `PLUGINS_CONFIG` if it is set there, and otherwise from the Secrets Group. The Job's details view shows which method is in use.
+
+!!! warning
+    If you already use a username and password, and the Secrets Group also holds a REST **Token**, **Key** or **Secret** for another purpose, the integration switches to that method. Keep the ServiceNow credentials in a Secrets Group of their own.
+
+### OAuth
+
+Both grants get an access token from `https://<instance>/oauth_token.do`. In ServiceNow, create an OAuth API endpoint for external clients under **System OAuth > Application Registry** and use its client ID and client secret.
+
+- **Password grant:** the token is issued for the given ServiceNow user. ServiceNow also issues a refresh token, which the integration uses to renew the access token during long syncs.
+- **Client credentials grant:** no ServiceNow user password is needed. ServiceNow disables this grant by default. To enable it, an administrator must create the `glide.oauth.inbound.client.credential.grant_type.enabled` system property and set it to `true`. They must also set an **OAuth Application User** on the OAuth application, so that ServiceNow knows which user's roles apply. This grant issues no refresh token, so the integration requests a new access token whenever the current one expires.
+
+See ServiceNow's [Client Credentials](https://docs.servicenow.com/bundle/xanadu-platform-security/page/integrate/authentication/concept/client-credentials.html) documentation for details.
+
+If ServiceNow refuses to issue a token, the Job fails before loading any data, with ServiceNow's error in the Job log.
+
+### API key
+
+The API key is sent in the `x-sn-apikey` request header. In ServiceNow, this needs the **API Key and HMAC Authentication** plugin. It also needs an API key authentication profile that uses the `x-sn-apikey` header, a REST API Access Policy that applies the profile to the Table API, and a REST API key record for the user the integration acts as. See ServiceNow's [Configure API key](https://www.servicenow.com/docs/bundle/yokohama-platform-security/page/integrate/authentication/task/configure-api-key.html) documentation.
+
+## Using an External Integration
+
+Instead of the settings above, the **Nautobot ⟹ ServiceNow** Job can connect through a Nautobot [External Integration](https://docs.nautobot.com/projects/core/en/stable/user-guide/platform-functionality/externalintegration/). Select it in the Job's **External Integration** field. When one is selected:
+
+- Its **Remote URL** is the ServiceNow instance, such as `https://example.servicenowservices.com`.
+- The credentials come from its **Secrets Group**, using the secret types in the [Authentication](#authentication) table.
+- **Verify SSL** and **CA File Path** control TLS certificate verification.
+
+The External Integration's timeout, HTTP method, headers and extra config are not used. When the field is left empty, the Job uses the `PLUGINS_CONFIG` settings and the ServiceNow configuration page, as before. Using several External Integrations lets one Nautobot sync to more than one ServiceNow instance.
 
 ## Duplicates
 

@@ -3,8 +3,11 @@
 import logging
 
 import requests  # pylint: disable=wrong-import-order
+from oauthlib.oauth2 import BackendApplicationClient, LegacyApplicationClient, OAuth2Error, TokenExpiredError
+from requests.auth import HTTPBasicAuth
+from requests_oauthlib import OAuth2Session
 
-from nautobot_ssot.integrations.servicenow.exceptions import AmbiguousReferenceError
+from nautobot_ssot.integrations.servicenow.exceptions import AmbiguousReferenceError, ServiceNowAuthenticationError
 
 # from pysnow import Client
 from nautobot_ssot.integrations.servicenow.third_party.pysnow import Client
@@ -14,12 +17,93 @@ from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import 
 
 logger = logging.getLogger(__name__)
 
+AUTH_BASIC = "basic"
+AUTH_OAUTH_PASSWORD = "oauth_password"  # noqa: S105  # names an auth method, not a password
+AUTH_OAUTH_CLIENT_CREDENTIALS = "oauth_client_credentials"
+AUTH_API_KEY = "api_key"
+
+AUTH_METHOD_LABELS = {
+    AUTH_BASIC: "Username and password",
+    AUTH_OAUTH_PASSWORD: "OAuth (password grant)",
+    AUTH_OAUTH_CLIENT_CREDENTIALS: "OAuth (client credentials grant)",
+    AUTH_API_KEY: "API key",
+}
+
+API_KEY_HEADER = "x-sn-apikey"
+
+
+def select_auth_method(username=None, password=None, client_id=None, client_secret=None, api_key=None):
+    """Pick the authentication method from the credentials that are present.
+
+    An API key wins; a client ID and secret mean OAuth, using the password grant when a username and password
+    are also given and the client credentials grant otherwise; a username and password alone mean basic auth.
+
+    Raises:
+        ServiceNowAuthenticationError: If the credentials do not add up to any method.
+    """
+    if api_key:
+        return AUTH_API_KEY
+    if client_id or client_secret:
+        if not (client_id and client_secret):
+            raise ServiceNowAuthenticationError("OAuth needs both a client ID and a client secret.")
+        return AUTH_OAUTH_PASSWORD if (username and password) else AUTH_OAUTH_CLIENT_CREDENTIALS
+    if username and password:
+        return AUTH_BASIC
+    raise ServiceNowAuthenticationError(
+        "No ServiceNow credentials found. Provide an API key, an OAuth client ID and secret, "
+        "or a username and password."
+    )
+
+
+class ClientCredentialsSession(OAuth2Session):
+    """OAuth2 session for the client credentials grant, which fetches a new token when the current one expires.
+
+    The client credentials grant issues no refresh token, so the usual automatic refresh does not apply, and a
+    sync that outlives the token would otherwise fail part way through.
+    """
+
+    def __init__(self, client_id, client_secret):
+        """Create the session; call `fetch_access_token()` once the token URL is known."""
+        super().__init__(client=BackendApplicationClient(client_id=client_id))
+        self._client_secret = client_secret
+        self.token_url = None
+
+    def fetch_access_token(self):
+        """Request a new access token from `self.token_url`."""
+        return self.fetch_token(
+            self.token_url,
+            client_id=self.client_id,
+            client_secret=self._client_secret,
+            include_client_id=True,
+        )
+
+    def request(self, method, url, *args, **kwargs):  # pylint: disable=arguments-differ
+        """Send the request, fetching a new token first if the current one has expired."""
+        try:
+            return super().request(method, url, *args, **kwargs)
+        except TokenExpiredError:
+            self.fetch_access_token()
+            return super().request(method, url, *args, **kwargs)
+
 
 class ServiceNowClient(Client):
     """Extend the pysnow Client with additional use-case-specific functionality."""
 
-    def __init__(self, instance=None, username=None, password=None, worker=None):
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        instance=None,
+        username=None,
+        password=None,
+        worker=None,
+        *,
+        client_id=None,
+        client_secret=None,
+        api_key=None,
+        verify=True,
+    ):
         """Create a ServiceNowClient with the appropriate environment parameters.
+
+        The authentication method is chosen from the credentials given; see `select_auth_method()`.
 
         Args:
             instance (str): Either a ServiceNow instance name, used as `<instance>.service-now.com`, or the full
@@ -27,15 +111,66 @@ class ServiceNowClient(Client):
             username (str): Username to authenticate with.
             password (str): Password to authenticate with.
             worker (Job): Job to log through, if any.
+            client_id (str): OAuth client ID.
+            client_secret (str): OAuth client secret.
+            api_key (str): ServiceNow REST API key, sent in the `x-sn-apikey` header.
+            verify (bool or str): TLS verification, as `requests` takes it: a boolean, or the path of a CA bundle.
+
+        Raises:
+            ServiceNowAuthenticationError: If the credentials are incomplete, or ServiceNow refuses to issue a token.
         """
-        super().__init__(**self._connection_target(instance), user=username, password=password)
+        self.auth_method = select_auth_method(username, password, client_id, client_secret, api_key)
+        if self.auth_method == AUTH_OAUTH_PASSWORD:
+            session = OAuth2Session(client=LegacyApplicationClient(client_id=client_id))
+        elif self.auth_method == AUTH_OAUTH_CLIENT_CREDENTIALS:
+            session = ClientCredentialsSession(client_id, client_secret)
+        else:
+            session = requests.Session()
+            if self.auth_method == AUTH_API_KEY:
+                session.headers[API_KEY_HEADER] = api_key
+            else:
+                session.auth = HTTPBasicAuth(username, password)
+        session.verify = verify
+
+        super().__init__(**self._connection_target(instance), session=session)
 
         self.worker = worker
+
+        if self.auth_method == AUTH_OAUTH_PASSWORD:
+            token_url = f"{self.base_url}/oauth_token.do"
+            # The password grant issues a refresh token, so let the session renew the access token by itself.
+            session.auto_refresh_url = token_url
+            session.auto_refresh_kwargs = {"client_id": client_id, "client_secret": client_secret}
+            session.token_updater = lambda token: None
+            self._request_token(
+                session.fetch_token,
+                token_url,
+                username=username,
+                password=password,
+                client_id=client_id,
+                client_secret=client_secret,
+                include_client_id=True,
+            )
+        elif self.auth_method == AUTH_OAUTH_CLIENT_CREDENTIALS:
+            session.token_url = f"{self.base_url}/oauth_token.do"
+            self._request_token(session.fetch_access_token)
 
         # When getting records from ServiceNow, for reference fields, only return the sys_id value of the reference,
         # rather than returning a dict of {"link": "https://<instance>.service-now.com/...", "value": <sys_id>}
         # We don't need the link for our purposes, and including it makes it harder to preserve idempotence.
         self.parameters.exclude_reference_link = True
+
+    def _request_token(self, fetch, *args, **kwargs):
+        """Get the first OAuth access token, turning any failure into a `ServiceNowAuthenticationError`.
+
+        Failing here, before anything is loaded, keeps a bad client secret from looking like an empty ServiceNow.
+        """
+        try:
+            fetch(*args, **kwargs)
+        except (OAuth2Error, requests.exceptions.RequestException) as exc:
+            raise ServiceNowAuthenticationError(
+                f"ServiceNow did not issue an OAuth access token from {self.base_url}/oauth_token.do: {exc}"
+            ) from exc
 
     @staticmethod
     def _connection_target(instance):
