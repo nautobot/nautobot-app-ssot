@@ -1,0 +1,1 @@
+Added the `save_diff` Job attribute to let SSoT jobs skip storing the consolidated diff on the Sync record.

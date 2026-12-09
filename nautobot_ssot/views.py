@@ -129,12 +129,23 @@ class StatisticsObjectPanel(ObjectFieldsPanel):
         return super().render_value(key, value, context)
 
 
+def job_skips_diff(sync):
+    """Return True if the job behind this sync is set not to store its diff."""
+    job_model = sync.job_result.job_model if sync.job_result else None
+    job_class = job_model.job_class if job_model else None
+    return job_class is not None and not getattr(job_class, "save_diff", True)
+
+
 class DiffPanel(ObjectTextPanel):
     """Custom ObjectTextPanel to support the rendering of sync diffs."""
+
+    NOT_SAVED_MESSAGE = "This job does not store the sync diff. See the Sync Logs tab for the changes to each object."
 
     def get_value(self, context):
         """Render the value for the diff."""
         obj = get_obj_from_context(context, "object")
+        if not obj.diff and job_skips_diff(obj):
+            return format_html("<p>{}</p>", self.NOT_SAVED_MESSAGE)
         request = context.get("request")
         if request is not None:
             return render_diff_paginated(obj.diff, request)
