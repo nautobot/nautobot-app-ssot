@@ -14,6 +14,7 @@ from requests.auth import HTTPBasicAuth
 
 from nautobot_ssot.integrations.servicenow import servicenow
 from nautobot_ssot.integrations.servicenow.exceptions import ServiceNowAuthenticationError
+from nautobot_ssot.integrations.servicenow.jobs import ServiceNowDataTarget
 from nautobot_ssot.integrations.servicenow.servicenow import ServiceNowClient, select_auth_method
 from nautobot_ssot.integrations.servicenow.utils import get_servicenow_parameters
 
@@ -49,6 +50,20 @@ class SelectAuthMethodTestCase(TestCase):
         for credentials, expected in cases:
             with self.subTest(credentials=sorted(credentials)):
                 self.assertEqual(select_auth_method(**credentials), expected)
+
+    def test_credentials_the_chosen_method_does_not_use_are_reported(self):
+        self.assertEqual(
+            servicenow.unused_credentials(
+                servicenow.AUTH_API_KEY, api_key="k", username="u", password="p", client_id="", client_secret=None
+            ),
+            ["password", "username"],
+        )
+        self.assertEqual(
+            servicenow.unused_credentials(
+                servicenow.AUTH_OAUTH_PASSWORD, client_id="c", client_secret="s", username="u", password="p"
+            ),
+            [],
+        )
 
     def test_incomplete_credentials_are_rejected(self):
         for credentials in (
@@ -114,6 +129,41 @@ class ServiceNowClientAuthTestCase(TestCase):
         self.assertEqual([request.method for request in mocker.request_history], ["POST", "POST", "GET"])
         self.assertEqual(mocker.request_history[-1].headers["Authorization"], "Bearer access-2")
 
+    def test_oauth_password_grant_renews_an_expired_token_with_the_refresh_token(self):
+        with requests_mock.Mocker() as mocker:
+            mocker.post(
+                TOKEN_URL,
+                [{"json": token("access-1", refresh_token="refresh-1")}, {"json": token("access-2", "refresh-2")}],
+            )
+            mocker.get(TABLE_URL, json={"result": []})
+            client = ServiceNowClient(
+                instance="dev12345", username="user", password="pass", client_id="cid", client_secret="csecret"
+            )
+            client.session.token = {**client.session.token, "expires_at": time.time() - 60}
+            client.session.get(TABLE_URL)
+
+        sent = parse_qs(mocker.request_history[1].text)
+        self.assertEqual(sent["grant_type"], ["refresh_token"])
+        self.assertEqual(sent["refresh_token"], ["refresh-1"])
+        self.assertEqual(mocker.request_history[-1].headers["Authorization"], "Bearer access-2")
+
+    @mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": "/etc/ssl/environment-ca.pem"})
+    def test_tls_setting_applies_even_when_a_ca_bundle_is_set_in_the_environment(self):
+        for verify in (False, "/etc/ssl/servicenow-ca.pem"):
+            with self.subTest(verify=verify), requests_mock.Mocker() as mocker:
+                mocker.post(TOKEN_URL, json=token("access-1"))
+                mocker.get(TABLE_URL, json={"result": []})
+                client = ServiceNowClient(instance="dev12345", client_id="cid", client_secret="csecret", verify=verify)
+                client.session.get(TABLE_URL)
+                self.assertEqual([request.verify for request in mocker.request_history], [verify, verify])
+
+    @mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": "/etc/ssl/environment-ca.pem"})
+    def test_default_tls_verification_still_uses_the_environment_ca_bundle(self):
+        with requests_mock.Mocker() as mocker:
+            mocker.get(TABLE_URL, json={"result": []})
+            ServiceNowClient(instance="dev12345", api_key="secret-key").session.get(TABLE_URL)
+        self.assertEqual(mocker.request_history[0].verify, "/etc/ssl/environment-ca.pem")
+
     def test_refused_token_fails_before_anything_is_loaded(self):
         with requests_mock.Mocker() as mocker:
             mocker.post(TOKEN_URL, status_code=401, json={"error": "access_denied", "error_description": "bad secret"})
@@ -165,6 +215,44 @@ class GetServiceNowParametersTestCase(TestCase):
             name="ServiceNow lab", remote_url="https://lab.servicenowservices.com", verify_ssl=False
         )
         self.assertIs(get_servicenow_parameters(integration)["verify"], False)
+
+    def test_secret_that_cannot_be_read_fails_instead_of_changing_the_method(self):
+        integration = ExternalIntegration.objects.create(
+            name="ServiceNow broken key",
+            remote_url="https://example.servicenowservices.com",
+            secrets_group=self._secrets_group(
+                "ServiceNow broken", **{SecretsGroupSecretTypeChoices.TYPE_TOKEN: "SNOW_VARIABLE_THAT_IS_NOT_SET"}
+            ),
+        )
+        with self.assertRaises(ServiceNowAuthenticationError) as context:
+            get_servicenow_parameters(integration)
+        self.assertIn("token secret", str(context.exception))
+
+    @mock.patch("nautobot_ssot.integrations.servicenow.jobs.ServiceNowDiffSync")
+    @mock.patch("nautobot_ssot.integrations.servicenow.jobs.ServiceNowClient")
+    def test_job_connects_with_the_selected_external_integration(self, client_class, _adapter_class):
+        integration = ExternalIntegration.objects.create(
+            name="ServiceNow prod",
+            remote_url="https://example.servicenowservices.com",
+            verify_ssl=False,
+            secrets_group=self._secrets_group(
+                "ServiceNow OAuth",
+                **{
+                    SecretsGroupSecretTypeChoices.TYPE_KEY: "SNOW_CLIENT_ID",
+                    SecretsGroupSecretTypeChoices.TYPE_SECRET: "SNOW_CLIENT_SECRET",
+                },
+            ),
+        )
+        client_class.return_value.auth_method = servicenow.AUTH_OAUTH_CLIENT_CREDENTIALS
+        job = ServiceNowDataTarget()
+        job.external_integration, job.sync, job.site_filter = integration, None, None
+        job.logger = mock.MagicMock()
+        job.load_target_adapter()
+
+        kwargs = client_class.call_args.kwargs
+        self.assertEqual(kwargs["instance"], "https://example.servicenowservices.com")
+        self.assertEqual((kwargs["client_id"], kwargs["client_secret"]), ("cid", "csecret"))
+        self.assertIs(kwargs["verify"], False)
 
     @override_settings(
         PLUGINS_CONFIG={

@@ -1,1 +1,1 @@
-Added OAuth authentication to the ServiceNow integration, using either the password grant or the client credentials grant, with credentials from PLUGINS_CONFIG or a Secrets Group.
+Added OAuth 2.0 authentication (password and client credentials grants) to the ServiceNow integration, with credentials from `PLUGINS_CONFIG` or a Secrets Group.

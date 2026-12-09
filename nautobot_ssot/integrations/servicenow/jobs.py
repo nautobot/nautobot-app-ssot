@@ -13,7 +13,7 @@ from nautobot_ssot.jobs.base import DataMapping, DataTarget
 from .diffsync.adapter_nautobot import NautobotDiffSync
 from .diffsync.adapter_servicenow import ServiceNowDiffSync
 from .exceptions import ServiceNowAuthenticationError
-from .servicenow import AUTH_METHOD_LABELS, ServiceNowClient, select_auth_method
+from .servicenow import AUTH_METHOD_LABELS, ServiceNowClient, select_auth_method, unused_credentials
 from .utils import get_servicenow_parameters
 
 name = "SSoT - ServiceNow"  # pylint: disable=invalid-name
@@ -65,8 +65,9 @@ class ServiceNowDataTarget(DataTarget, Job):  # pylint: disable=abstract-method,
     @classmethod
     def config_information(cls):
         """Dictionary describing the configuration of this DataTarget."""
-        configs = get_servicenow_parameters()
+        configs = {}
         try:
+            configs = get_servicenow_parameters()
             auth_method = AUTH_METHOD_LABELS[
                 select_auth_method(
                     configs.get("username"),
@@ -80,7 +81,7 @@ class ServiceNowDataTarget(DataTarget, Job):  # pylint: disable=abstract-method,
             auth_method = str(exc)
         return {
             "ServiceNow instance": configs.get("instance"),
-            "Authentication": auth_method,
+            "Authentication (app configuration)": auth_method,
             "Username": configs.get("username"),
             # Passwords, client secrets and API keys are intentionally omitted!
         }
@@ -105,6 +106,16 @@ class ServiceNowDataTarget(DataTarget, Job):  # pylint: disable=abstract-method,
             verify=configs.get("verify", True),
         )
         self.logger.info("Connecting to ServiceNow with %s.", AUTH_METHOD_LABELS[snc.auth_method])
+        ignored = unused_credentials(
+            snc.auth_method,
+            **{name: configs.get(name) for name in ("username", "password", "client_id", "client_secret", "api_key")},
+        )
+        if ignored:
+            self.logger.warning(
+                "Ignoring the ServiceNow %s credential(s), because %s takes precedence.",
+                ", ".join(ignored),
+                AUTH_METHOD_LABELS[snc.auth_method],
+            )
 
         self.logger.info("Loading current data from ServiceNow...")
         self.target_adapter = ServiceNowDiffSync(client=snc, job=self, sync=self.sync, site_filter=self.site_filter)

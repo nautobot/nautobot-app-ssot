@@ -1,14 +1,11 @@
 """Utility/helper functions for nautobot-ssot-servicenow."""
 
-import logging
-
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from nautobot.extras.choices import SecretsGroupAccessTypeChoices, SecretsGroupSecretTypeChoices
 
+from .exceptions import ServiceNowAuthenticationError
 from .models import SSOTServiceNowConfig
-
-logger = logging.getLogger(__name__)
 
 # Each credential, the `PLUGINS_CONFIG` key that can supply it, and the REST secret type that holds it in a
 # SecretsGroup. Only the credentials of the chosen authentication method need to be present.
@@ -22,7 +19,12 @@ CREDENTIALS = (
 
 
 def _get_secret(secrets_group, secret_type, obj):
-    """Read one REST secret from `secrets_group`, or return "" if the group has no secret of that type."""
+    """Read one REST secret from `secrets_group`, or return "" if the group has no secret of that type.
+
+    Raises:
+        ServiceNowAuthenticationError: If the group has a secret of that type but its value cannot be read.
+            Treating it as absent would let the authentication method change without notice.
+    """
     if secrets_group is None:
         return ""
     try:
@@ -30,8 +32,9 @@ def _get_secret(secrets_group, secret_type, obj):
     except ObjectDoesNotExist:
         return ""
     except Exception as exc:  # pylint: disable=broad-except
-        logger.error("Unable to retrieve the ServiceNow %s secret: %s", secret_type, exc)
-        return ""
+        raise ServiceNowAuthenticationError(
+            f"Unable to read the REST {secret_type} secret from Secrets Group {secrets_group}: {exc}"
+        ) from exc
 
 
 def get_servicenow_parameters(external_integration=None):

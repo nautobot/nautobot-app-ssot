@@ -36,6 +36,9 @@ PLUGINS_CONFIG = {
         "servicenow_instance": os.getenv("SERVICENOW_INSTANCE", ""),
         "servicenow_password": os.getenv("SERVICENOW_PASSWORD", ""),
         "servicenow_username": os.getenv("SERVICENOW_USERNAME", ""),
+        "servicenow_client_id": os.getenv("SERVICENOW_CLIENT_ID", ""),
+        "servicenow_client_secret": os.getenv("SERVICENOW_CLIENT_SECRET", ""),
+        "servicenow_api_key": os.getenv("SERVICENOW_API_KEY", ""),
     }
 }
 ```
@@ -54,7 +57,7 @@ The integration chooses how to sign in to ServiceNow from the credentials it fin
 | OAuth, client credentials grant | Client ID and client secret | `servicenow_client_id`, `servicenow_client_secret` | **Key** (client ID), **Secret** (client secret) |
 | Username and password | Username and password | `servicenow_username`, `servicenow_password` | **Username**, **Password** |
 
-If credentials for more than one method are present, the first matching row in the table above is used. Each credential is read from `PLUGINS_CONFIG` if it is set there, and otherwise from the Secrets Group. The Job's details view shows which method is in use.
+If credentials for more than one method are present, the first matching row in the table above is used. Each credential is read from `PLUGINS_CONFIG` if it is set there, and otherwise from the Secrets Group. The Job's details view shows which method the app configuration selects. Each Job run logs the method it uses, and logs a warning naming any credentials it ignores.
 
 !!! warning
     If you already use a username and password, and the Secrets Group also holds a REST **Token**, **Key** or **Secret** for another purpose, the integration switches to that method. Keep the ServiceNow credentials in a Secrets Group of their own.
@@ -68,7 +71,7 @@ Both grants get an access token from `https://<instance>/oauth_token.do`. In Ser
 
 See ServiceNow's [Client Credentials](https://docs.servicenow.com/bundle/xanadu-platform-security/page/integrate/authentication/concept/client-credentials.html) documentation for details.
 
-If ServiceNow refuses to issue a token, the Job fails before loading any data, with ServiceNow's error in the Job log.
+If ServiceNow refuses to issue a token, the Job fails before it reads from or writes to ServiceNow, with ServiceNow's error in the Job log. If a secret exists in the Secrets Group but its value cannot be read, the Job also fails, rather than falling back to another method.
 
 ### API key
 
@@ -80,7 +83,7 @@ Instead of the settings above, the **Nautobot ⟹ ServiceNow** Job can connect t
 
 - Its **Remote URL** is the ServiceNow instance, such as `https://example.servicenowservices.com`.
 - The credentials come from its **Secrets Group**, using the secret types in the [Authentication](#authentication) table.
-- **Verify SSL** and **CA File Path** control TLS certificate verification.
+- **Verify SSL** and **CA File Path** control TLS certificate verification. They apply even when the `REQUESTS_CA_BUNDLE` or `CURL_CA_BUNDLE` environment variable is set.
 
 The External Integration's timeout, HTTP method, headers and extra config are not used. When the field is left empty, the Job uses the `PLUGINS_CONFIG` settings and the ServiceNow configuration page, as before. Using several External Integrations lets one Nautobot sync to more than one ServiceNow instance.
 

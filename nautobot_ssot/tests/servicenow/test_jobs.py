@@ -70,7 +70,7 @@ class ServiceNowDataTargetJobTestCase(TestCase):
             config_information,
             {
                 "ServiceNow instance": "dev12345",
-                "Authentication": (
+                "Authentication (app configuration)": (
                     "No ServiceNow credentials found. Provide an API key, an OAuth client ID and secret, "
                     "or a username and password."
                 ),
@@ -125,7 +125,7 @@ class ServiceNowDataTargetJobTestCase(TestCase):
             config_information,
             {
                 "ServiceNow instance": "dev98765",
-                "Authentication": "Username and password",
+                "Authentication (app configuration)": "Username and password",
                 "Username": "someuser",
                 # password should NOT be present!
             },

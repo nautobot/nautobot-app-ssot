@@ -55,7 +55,44 @@ def select_auth_method(username=None, password=None, client_id=None, client_secr
     )
 
 
-class ClientCredentialsSession(OAuth2Session):
+# The credentials each method uses; any others that are present are ignored.
+CREDENTIALS_USED = {
+    AUTH_API_KEY: {"api_key"},
+    AUTH_OAUTH_PASSWORD: {"client_id", "client_secret", "username", "password"},
+    AUTH_OAUTH_CLIENT_CREDENTIALS: {"client_id", "client_secret"},
+    AUTH_BASIC: {"username", "password"},
+}
+
+
+def unused_credentials(auth_method, **credentials):
+    """Return the names of the credentials that are present but not used by `auth_method`, sorted."""
+    return sorted(name for name, value in credentials.items() if value and name not in CREDENTIALS_USED[auth_method])
+
+
+class VerifyEachRequestMixin:
+    """Send the session's TLS verification setting with every request.
+
+    `requests` lets the `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` environment variables override `Session.verify`
+    unless the request sets `verify` itself, and pysnow never does. Without this, a CA file path or a disabled
+    verification setting would be ignored on any worker where one of those variables is set.
+    """
+
+    def request(self, method, url, *args, **kwargs):
+        """Send the request with `verify` set to the session's setting, unless the caller gave one."""
+        if kwargs.get("verify") is None:
+            kwargs["verify"] = self.verify
+        return super().request(method, url, *args, **kwargs)
+
+
+class ServiceNowSession(VerifyEachRequestMixin, requests.Session):
+    """Session for basic and API key authentication."""
+
+
+class ServiceNowOAuth2Session(VerifyEachRequestMixin, OAuth2Session):
+    """OAuth2 session for the password grant, which renews its token with the refresh token."""
+
+
+class ClientCredentialsSession(ServiceNowOAuth2Session):
     """OAuth2 session for the client credentials grant, which fetches a new token when the current one expires.
 
     The client credentials grant issues no refresh token, so the usual automatic refresh does not apply, and a
@@ -121,11 +158,11 @@ class ServiceNowClient(Client):
         """
         self.auth_method = select_auth_method(username, password, client_id, client_secret, api_key)
         if self.auth_method == AUTH_OAUTH_PASSWORD:
-            session = OAuth2Session(client=LegacyApplicationClient(client_id=client_id))
+            session = ServiceNowOAuth2Session(client=LegacyApplicationClient(client_id=client_id))
         elif self.auth_method == AUTH_OAUTH_CLIENT_CREDENTIALS:
             session = ClientCredentialsSession(client_id, client_secret)
         else:
-            session = requests.Session()
+            session = ServiceNowSession()
             if self.auth_method == AUTH_API_KEY:
                 session.headers[API_KEY_HEADER] = api_key
             else:
