@@ -10,7 +10,8 @@ import tracemalloc
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import timedelta
+from time import perf_counter
 from typing import Iterable, Optional
 
 import structlog
@@ -32,6 +33,22 @@ from nautobot_ssot.choices import SyncLogEntryActionChoices
 from nautobot_ssot.contrib.adapter import NautobotAdapter
 from nautobot_ssot.contrib.component_creation import SkipAutoComponentCreation
 from nautobot_ssot.models import BaseModel, Sync, SyncLogEntry
+
+
+def elapsed(start: float, end: float) -> timedelta:
+    """Return the time between two `time.perf_counter()` readings.
+
+    `perf_counter()` is used for durations instead of `datetime.now()` because it is not affected by changes to the
+    system clock, and unlike `time.process_time()` it counts time spent waiting on remote systems and the database.
+
+    Args:
+        start (float): The earlier `perf_counter()` reading.
+        end (float): The later `perf_counter()` reading.
+
+    Returns:
+        timedelta: The time between the two readings.
+    """
+    return timedelta(seconds=end - start)
 
 
 def _maybe_suppress_auto_component_creation(func):
@@ -447,7 +464,7 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         if memory_profiling:
             tracemalloc.start()
 
-        start_time = datetime.now()
+        start_time = perf_counter()
 
         # Initialize variables for timing
         adapter_load_end_time = None
@@ -457,8 +474,7 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             self.logger.info("Loading source and target adapters in parallel...")
             try:
                 _, _, source_duration, target_duration = self._load_adapters_parallel()
-                # Record the actual end time as a datetime for calculating diff_time later
-                adapter_load_end_time = datetime.now()
+                adapter_load_end_time = perf_counter()
                 # In parallel mode, both adapters run concurrently, so the total time
                 # is the maximum of the two individual durations
                 # Store the same value (total parallel time) for both to match test expectations
@@ -483,8 +499,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             # Sequential loading (original behavior)
             self.logger.info("Loading current data from source adapter...")
             self.load_source_adapter()
-            load_source_adapter_time = datetime.now()
-            self.sync.source_load_time = load_source_adapter_time - start_time
+            load_source_adapter_time = perf_counter()
+            self.sync.source_load_time = elapsed(start_time, load_source_adapter_time)
             self.sync.save()
             self.logger.info(
                 "Source Load Time from %s: %s",
@@ -496,9 +512,9 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
 
             self.logger.info("Loading current data from target adapter...")
             self.load_target_adapter()
-            load_target_adapter_time = datetime.now()
+            load_target_adapter_time = perf_counter()
             adapter_load_end_time = load_target_adapter_time
-            self.sync.target_load_time = load_target_adapter_time - load_source_adapter_time
+            self.sync.target_load_time = elapsed(load_source_adapter_time, load_target_adapter_time)
             self.sync.save()
             self.logger.info(
                 "Target Load Time from %s: %s",
@@ -521,8 +537,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
 
         self.logger.info("Calculating diffs...")
         self.calculate_diff()
-        calculate_diff_time = datetime.now()
-        self.sync.diff_time = calculate_diff_time - adapter_load_end_time
+        calculate_diff_time = perf_counter()
+        self.sync.diff_time = elapsed(adapter_load_end_time, calculate_diff_time)
         self.sync.save()
         self.logger.info("Diff Calculation Time: %s", self.sync.diff_time)
         if memory_profiling:
@@ -533,8 +549,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         else:
             self.logger.info("Syncing from %s to %s...", self.source_adapter, self.target_adapter)
             self.execute_sync()
-            execute_sync_time = datetime.now()
-            self.sync.sync_time = execute_sync_time - calculate_diff_time
+            execute_sync_time = perf_counter()
+            self.sync.sync_time = elapsed(calculate_diff_time, execute_sync_time)
             self.sync.save()
             self.logger.info("Sync complete")
             self.logger.info("Sync Time: %s", self.sync.sync_time)
@@ -742,7 +758,7 @@ class ThreadedAdapterLoader:  # pylint: disable=too-many-instance-attributes
     job_result: JobResult = field(repr=False)
 
     # Defaults to None, but want it to show in repr
-    duration: datetime = None
+    duration: timedelta = None
 
     # Logging
     log_level: int = field(default=logging.DEBUG)
@@ -827,7 +843,7 @@ class ThreadedAdapterLoader:  # pylint: disable=too-many-instance-attributes
         self.set_loggers()
 
         # Track timing for adapter loading
-        start_time = datetime.now()
+        start_time = perf_counter()
         method_name = f"load_{self.adapter}_adapter"
 
         try:
@@ -837,8 +853,7 @@ class ThreadedAdapterLoader:  # pylint: disable=too-many-instance-attributes
             adapter = getattr(self.job, f"{self.adapter}_adapter")
         finally:
             # Calculate duration (even if an error occurred)
-            end_time = datetime.now()
-            self.duration = end_time - start_time
+            self.duration = elapsed(start_time, perf_counter())
             # Remove handlers and close connections
             self.restore_job_logging()
             connections.close_all()

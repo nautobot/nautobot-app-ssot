@@ -1,0 +1,1 @@
+Changed the load, diff and sync times recorded on each Sync to be measured with `time.perf_counter()` instead of `datetime.now()`, so changes to the system clock during a run no longer skew them.
