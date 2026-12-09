@@ -208,3 +208,31 @@ class TestNautobotUtils(TestCase):
     )
     def test_get_config_platform_name_override(self):
         self.assertEqual(nautobot.get_config().platform_name, "Arista EOS")
+
+
+class TestVerifyPlatform(TestCase):
+    """Test the verify_platform method."""
+
+    @classmethod
+    def setUpTestData(cls):
+        """Configure shared test vars."""
+        cls.arista_manu = Manufacturer.objects.get_or_create(name="Arista")[0]
+
+    def test_verify_platform_creates_platform(self):
+        """Test the verify_platform method creates a missing Platform with the Arista defaults."""
+        result = nautobot.verify_platform("New EOS")
+        self.assertEqual(result.name, "New EOS")
+        self.assertEqual(result.manufacturer, self.arista_manu)
+        self.assertEqual(result.napalm_driver, "eos")
+        self.assertEqual(result.network_driver, "arista_eos")
+
+    def test_verify_platform_keeps_existing_values(self):
+        """Test the verify_platform method only fills in blank fields on an existing Platform."""
+        other_manu = Manufacturer.objects.create(name="Other")
+        existing = Platform.objects.create(name="Custom EOS", manufacturer=other_manu, network_driver="custom_eos")
+        result = nautobot.verify_platform("Custom EOS")
+        existing.refresh_from_db()
+        self.assertEqual(result, existing)
+        self.assertEqual(existing.manufacturer, other_manu)
+        self.assertEqual(existing.network_driver, "custom_eos")
+        self.assertEqual(existing.napalm_driver, "eos")

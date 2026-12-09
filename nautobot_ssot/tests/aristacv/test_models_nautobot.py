@@ -490,6 +490,14 @@ class TestNautobotDevicePlatformName(TestCase):
         device = OrmDevice.objects.get(name="switch-03")
         self.assertEqual(device.platform, self.platform)
 
+    def test_create_creates_missing_platform(self):
+        Platform.objects.filter(name="Arista EOS").delete()
+        attrs = {"device_model": "DCS-7050SX-64", "serial": "XYZ791", "status": "Active", "version": None}
+        NautobotDevice.create(adapter=self.adapter, ids={"name": "switch-05"}, attrs=attrs)
+        device = OrmDevice.objects.get(name="switch-05")
+        self.assertEqual(device.platform.name, "Arista EOS")
+        self.assertEqual(device.platform.network_driver, "arista_eos")
+
     def test_update_assigns_configured_platform_when_missing(self):
         device = OrmDevice.objects.create(
             name="switch-04",

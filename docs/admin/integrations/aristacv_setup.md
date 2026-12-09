@@ -39,7 +39,7 @@ When syncing from CloudVision, integration will create new Arista devices that d
 
 > When these variables are not defined in the app settings, the integration will use the default values mentioned.
 
-Devices synced from CloudVision are assigned to an Arista Platform. The integration creates or updates this Platform after migrations run, setting its manufacturer to Arista, its NAPALM driver to `eos` and its network driver to `arista_eos`. If you already have a Platform for Arista EOS devices, such as one named `Arista EOS`, set this variable to its name so the integration uses it instead of creating a new one.
+Devices synced from CloudVision are assigned to an Arista Platform. The integration creates this Platform after migrations run, or during the sync if it's missing, with its manufacturer set to Arista, its NAPALM driver set to `eos` and its network driver set to `arista_eos`. If the Platform already exists, only the fields that are blank get these values. If you already have a Platform for Arista EOS devices, such as one named `Arista EOS`, set this variable to its name so the integration uses it instead of creating a new one.
 
 | Configuration Variable | Type   | Usage                                                             | Default        |
 | ---------------------- | ------ | ----------------------------------------------------------------- | -------------- |

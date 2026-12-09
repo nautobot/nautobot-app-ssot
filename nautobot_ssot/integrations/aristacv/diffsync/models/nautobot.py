@@ -71,7 +71,7 @@ class NautobotDevice(Device):
         if config.create_controller and "CloudVision" in ids["name"]:
             platform = OrmPlatform.objects.get(name=CLOUDVISION_PLATFORM)
         else:
-            platform = OrmPlatform.objects.get(name=config.platform_name)
+            platform = nautobot.verify_platform(config.platform_name)
 
         device_type_object = nautobot.verify_device_type_object(attrs["device_model"])
         software_version_object = (
@@ -104,7 +104,7 @@ class NautobotDevice(Device):
         dev = OrmDevice.objects.get(id=self.uuid)
         if not dev.platform:
             if dev.name != "CloudVision":
-                dev.platform = OrmPlatform.objects.get(name=self.adapter.job.app_config.platform_name)
+                dev.platform = nautobot.verify_platform(self.adapter.job.app_config.platform_name)
             else:
                 dev.platform = OrmPlatform.objects.get(name=CLOUDVISION_PLATFORM)
         if "device_model" in attrs:
