@@ -1,0 +1,1 @@
+Added the `Include Virtual Machines` and `Exclude Virtual Machines` options to the vSphere job to choose which Virtual Machines are synced by name.

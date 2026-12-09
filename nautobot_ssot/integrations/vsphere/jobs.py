@@ -8,7 +8,7 @@
 from diffsync.enum import DiffSyncFlags
 from django.templatetags.static import static
 from django.urls import reverse
-from nautobot.apps.jobs import MultiObjectVar, ObjectVar
+from nautobot.apps.jobs import MultiObjectVar, ObjectVar, StringVar
 from nautobot.extras.choices import (
     SecretsGroupAccessTypeChoices,
     SecretsGroupSecretTypeChoices,
@@ -23,6 +23,7 @@ from nautobot_ssot.integrations.vsphere.diffsync.adapters import (
 from nautobot_ssot.integrations.vsphere.models import SSOTvSphereConfig
 from nautobot_ssot.integrations.vsphere.utilities import VsphereClient, VsphereConfig
 from nautobot_ssot.jobs.base import DataMapping, DataSource
+from nautobot_ssot.utils.name_filter import NameFilter
 
 name = "SSoT - Virtualization"  # pylint: disable=invalid-name
 
@@ -71,11 +72,22 @@ class VsphereDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
         required=False,
         description="Only sync Virtual Machines from the selected Clusters.",
     )
+    vm_include_pattern = StringVar(
+        label="Include Virtual Machines",
+        required=False,
+        description="Regular expression. Only sync Virtual Machines whose name matches it.",
+    )
+    vm_exclude_pattern = StringVar(
+        label="Exclude Virtual Machines",
+        required=False,
+        description="Regular expression. Don't sync Virtual Machines whose name matches it.",
+    )
 
     def __init__(self):
         """Initialize vSphereDataSource."""
         super().__init__()
         self.diffsync_flags = DiffSyncFlags.CONTINUE_ON_FAILURE
+        self.vm_name_filter = NameFilter()
 
     class Meta:
         """Metadata about this Job."""
@@ -135,6 +147,7 @@ class VsphereDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
             client=client,
             config=self.config,
             cluster_filters=self.cluster_filters,
+            vm_name_filter=self.vm_name_filter,
         )
         self.logger.debug("Loading data from vSphere...")
         self.source_adapter.load()
@@ -147,6 +160,7 @@ class VsphereDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
             sync=self.sync,
             config=self.config,
             cluster_filters=self.cluster_filters,
+            vm_name_filter=self.vm_name_filter,
         )
 
         self.logger.info("Loading current data from Nautobot...")
@@ -158,13 +172,14 @@ class VsphereDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
         self.debug = kwargs.get("debug")
         self.memory_profiling = kwargs.get("memory_profiling")
         self.cluster_filters = kwargs.get("cluster_filters")
+        self.vm_name_filter = NameFilter(kwargs.get("vm_include_pattern"), kwargs.get("vm_exclude_pattern"))
         self.config = kwargs.get("config")
         self.parallel_loading = kwargs.get("parallel_loading")
         super().run(*args, **kwargs)
         if not self.config.enable_sync_to_nautobot:
             self.logger.error("Can't run sync to Nautobot, provided config does not have it enabled.")
             raise ValueError("Config not enabled for sync to Nautobot.")
-        options = f"`Debug`: {self.debug}, `Dry Run`: {self.dryrun}, `Sync Tagged Only`: {self.config.sync_tagged_only}, `Cluster Filter`: {','.join([cluster.name for cluster in self.cluster_filters])}"  # NOQA
+        options = f"`Debug`: {self.debug}, `Dry Run`: {self.dryrun}, `Sync Tagged Only`: {self.config.sync_tagged_only}, `Cluster Filter`: {','.join([cluster.name for cluster in self.cluster_filters])}, `VM Name Filter`: {self.vm_name_filter}"  # NOQA
         self.logger.info(f"Starting job with the following options: {options}")
         super().run(*args, **kwargs)
 

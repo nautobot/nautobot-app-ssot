@@ -1,12 +1,17 @@
 """Test vSphere Jobs."""
 
 from copy import deepcopy
+from unittest.mock import MagicMock, patch
 
 from django.conf import settings
 from django.urls import reverse
 from nautobot.apps.testing import TestCase
+from nautobot.virtualization.models import Cluster
 
 from nautobot_ssot.integrations.vsphere import jobs
+from nautobot_ssot.utils.name_filter import NameFilter
+
+from .vsphere_fixtures import create_default_vsphere_config
 
 CONFIG = settings.PLUGINS_CONFIG.get("nautobot_ssot", {})
 BACKUP_CONFIG = deepcopy(CONFIG)
@@ -53,3 +58,52 @@ class VsphereJobTest(TestCase):
         self.assertIsNone(mappings[4].source_url)
         self.assertEqual("IP Addresses", mappings[4].target_name)
         self.assertEqual(reverse("ipam:ipaddress_list"), mappings[4].target_url)
+
+
+class VsphereJobNameFilterTest(TestCase):
+    """Test that the Job passes the VM name filter to both adapters."""
+
+    def setUp(self):
+        self.job = jobs.VsphereDataSource()
+        self.job.config = create_default_vsphere_config()
+        self.job.cluster_filters = None
+        self.job.debug = False
+
+    def test_name_filter_is_empty_by_default(self):
+        self.assertFalse(self.job.vm_name_filter)
+
+    @patch("nautobot_ssot.integrations.vsphere.jobs.DataSource.run")
+    def test_run_builds_name_filter_from_patterns(self, mock_run):
+        self.job.run(
+            config=self.job.config,
+            cluster_filters=Cluster.objects.none(),
+            vm_include_pattern=r"^web-",
+            vm_exclude_pattern=r"-test$",
+            dryrun=True,
+            debug=False,
+        )
+        self.assertTrue(mock_run.called)
+        self.assertTrue(self.job.vm_name_filter.matches("web-01"))
+        self.assertFalse(self.job.vm_name_filter.matches("web-01-test"))
+        self.assertFalse(self.job.vm_name_filter.matches("db-01"))
+
+    @patch("nautobot_ssot.integrations.vsphere.jobs.DataSource.run")
+    def test_run_rejects_invalid_pattern(self, mock_run):
+        with self.assertRaisesRegex(ValueError, "Invalid include pattern"):
+            self.job.run(config=self.job.config, cluster_filters=Cluster.objects.none(), vm_include_pattern="web-(")
+        mock_run.assert_not_called()
+
+    @patch("nautobot_ssot.integrations.vsphere.jobs.VsphereDiffSync")
+    @patch("nautobot_ssot.integrations.vsphere.jobs.VsphereClient")
+    @patch("nautobot_ssot.integrations.vsphere.jobs._get_vsphere_client_config", MagicMock())
+    def test_load_source_adapter_passes_name_filter(self, mock_client, mock_adapter):
+        mock_client.return_value.is_authenticated = True
+        self.job.vm_name_filter = NameFilter(include="web")
+        self.job.load_source_adapter()
+        self.assertIs(mock_adapter.call_args.kwargs["vm_name_filter"], self.job.vm_name_filter)
+
+    @patch("nautobot_ssot.integrations.vsphere.jobs.NBAdapter")
+    def test_load_target_adapter_passes_name_filter(self, mock_adapter):
+        self.job.vm_name_filter = NameFilter(include="web")
+        self.job.load_target_adapter()
+        self.assertIs(mock_adapter.call_args.kwargs["vm_name_filter"], self.job.vm_name_filter)

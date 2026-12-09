@@ -19,6 +19,7 @@ from nautobot_ssot.integrations.vsphere.diffsync.models.vsphere import (
     VirtualMachineModel,
     VMInterfaceModel,
 )
+from nautobot_ssot.utils.name_filter import NameFilter
 
 
 class NBAdapter(NautobotAdapter):
@@ -35,11 +36,12 @@ class NBAdapter(NautobotAdapter):
     interface = VMInterfaceModel
     ip_address = IPAddressModel
 
-    def __init__(self, *args, job=None, sync=None, config, cluster_filters, **kwargs):
+    def __init__(self, *args, job=None, sync=None, config, cluster_filters, vm_name_filter=None, **kwargs):
         """Initialize the adapter."""
         super().__init__(*args, job=job, sync=sync, **kwargs)
         self.config = config
         self.cluster_filters = cluster_filters
+        self.vm_name_filter = vm_name_filter or NameFilter()
         self._primary_ips = []
         self._managed_tag_names = None
 
@@ -88,4 +90,6 @@ class NBAdapter(NautobotAdapter):
         """Overriding _load_objects so we can pass in the config object to the models."""
         parameter_names = self._get_parameter_names(diffsync_model)
         for database_object in diffsync_model._get_queryset(self.config, self.cluster_filters):
+            if diffsync_model is VirtualMachineModel and not self.vm_name_filter.matches(database_object.name):
+                continue
             self._load_single_object(database_object, diffsync_model, parameter_names)
