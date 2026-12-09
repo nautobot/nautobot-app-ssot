@@ -62,6 +62,7 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
     def load(self):
         """Load data via pysnow."""
         self.mapping_data = self.load_yaml_datafile("mappings.yaml")
+        self.normalize_table_queries(self.mapping_data)
 
         for modelname, entry in self.mapping_data.items():
             if modelname == "location" and self.site_filter is not None:
@@ -159,6 +160,20 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
         template = env.get_template(filename)
         populated = template.render(config)
         return yaml.safe_load(populated)
+
+    @staticmethod
+    def normalize_table_queries(mapping_data):
+        """Render boolean `table_query` values as ServiceNow stores them, `true`/`false`.
+
+        YAML reads `manufacturer: true` as a Python `True`, which the query would otherwise send as `True`.
+        """
+        for entry in mapping_data.values():
+            table_query = entry.get("table_query")
+            if table_query:
+                entry["table_query"] = {
+                    column: models.normalize_sn_value(value) if isinstance(value, bool) else value
+                    for column, value in table_query.items()
+                }
 
     @staticmethod
     def fields_for_mappings(mappings):

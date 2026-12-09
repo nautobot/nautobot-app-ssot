@@ -639,7 +639,7 @@ class ServiceNowDiffSyncTestCase(TestCase):
         snds = ServiceNowDiffSync(job=job, sync=None, client=mock_snow_client)
 
         snds.load()
-        self.assertEqual(mock_snow_client.query_params["core_company"], [{"manufacturer": True}])
+        self.assertEqual(mock_snow_client.query_params["core_company"], [{"manufacturer": "true"}])
         self.assertEqual(mock_snow_client.field_params["core_company"], [["manufacturer", "name", "sys_id"]])
 
 
@@ -849,6 +849,24 @@ class ServiceNowClientReferenceTestCase(TestCase):
         client.worker = MagicMock()
         client.get_by_query(self.TABLE, self.QUERY)
         client.worker.logger.warning.assert_called_once()
+
+
+class NormalizeTableQueriesTestCase(TestCase):
+    """Test that `table_query` values are sent the way ServiceNow stores them."""
+
+    def test_booleans_become_lowercase_strings_and_other_values_are_kept(self):
+        mapping_data = {
+            "company": {
+                "table": "core_company",
+                "table_query": {"manufacturer": True, "active": False, "name": "Acme"},
+            },
+            "location": {"table": "cmn_location"},
+        }
+        ServiceNowDiffSync.normalize_table_queries(mapping_data)
+        self.assertEqual(
+            mapping_data["company"]["table_query"], {"manufacturer": "true", "active": "false", "name": "Acme"}
+        )
+        self.assertNotIn("table_query", mapping_data["location"])
 
 
 class FieldsForMappingsTestCase(TestCase):

@@ -3,6 +3,7 @@
 import uuid
 from typing import List, Optional, Union
 
+import requests
 from diffsync import DiffSyncModel
 from diffsync.enum import DiffSyncStatus
 from diffsync.exceptions import ObjectNotCreated, ObjectNotDeleted, ObjectNotUpdated
@@ -27,6 +28,26 @@ def normalize_sn_value(value):
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
+
+
+def describe_http_error(error):
+    """Summarize a ServiceNow HTTP error, including the reason ServiceNow gives in the response body.
+
+    ServiceNow answers 403 both for missing permissions ("Insufficient rights") and for a business rule that
+    aborted the write ("Operation Failed"), so the body is needed to tell them apart.
+    """
+    response = getattr(error, "response", None)
+    if response is None:
+        return str(error)
+    summary = f"HTTP {response.status_code}"
+    try:
+        details = response.json().get("error") or {}
+    except ValueError:
+        details = {}
+    if not isinstance(details, dict):
+        details = {"message": str(details)}
+    reason = ": ".join(str(part) for part in (details.get("message"), details.get("detail")) if part)
+    return f"{summary} ({reason})" if reason else summary
 
 
 def record_matches(record, criteria):
@@ -168,8 +189,13 @@ class ServiceNowCRUDMixin:
         except ServiceNowReferenceError as error:
             adapter.record_unresolved_reference(error)
             raise ObjectNotCreated(str(error)) from error
-        result = sn_resource.create(payload=sn_record)
-        object_id = result.one().get("sys_id")
+        try:
+            result = sn_resource.create(payload=sn_record)
+            object_id = result.one().get("sys_id")
+        except requests.exceptions.HTTPError as error:
+            message = f"ServiceNow refused to create {cls.get_type()} {ids}: {describe_http_error(error)}"
+            adapter.job.logger.error(message)
+            raise ObjectNotCreated(message) from error
         if not object_id:
             adapter.job.logger.warning(
                 f"Failed to create {cls.get_type()} with identifiers {ids} and attributes {attrs}"
@@ -223,15 +249,21 @@ class ServiceNowCRUDMixin:
 
         try:
             result = sn_resource.update(query=query, payload=sn_record)
+            updated_record = result.one()
         except pysnow.exceptions.MultipleResults as error:
             message = (
-                f"Unsure which record to update, as query {query} matched more than one item "
-                f"in table {entry['table']}"
+                f"Unsure which record to update, as query {query} matched more than one item in table {entry['table']}"
+            )
+            self.adapter.job.logger.error(message)
+            raise ObjectNotUpdated(message) from error
+        except requests.exceptions.HTTPError as error:
+            message = (
+                f"ServiceNow refused to update {self.get_type()} {self.get_identifiers()}: {describe_http_error(error)}"
             )
             self.adapter.job.logger.error(message)
             raise ObjectNotUpdated(message) from error
         if self.adapter.job.debug:
-            self.adapter.job.logger.debug(f"Result of update: {result.one()}")
+            self.adapter.job.logger.debug(f"Result of update: {updated_record}")
         for key, value in sn_record.items():
             if key not in result.one():
                 self.adapter.job.logger.warning(
@@ -267,13 +299,19 @@ class ServiceNowCRUDMixin:
             self.adapter.record_unresolved_reference(error)
             raise ObjectNotDeleted(str(error)) from error
 
-        _object = sn_resource.get(query=query)
         try:
+            _object = sn_resource.get(query=query)
             _object.one()
         except pysnow.exceptions.MultipleResults as error:
             message = (
-                f"Unsure which record to delete, as query {query} matched more than one item "
-                f"in table {entry['table']}"
+                f"Unsure which record to delete, as query {query} matched more than one item in table {entry['table']}"
+            )
+            self.adapter.job.logger.error(message)
+            raise ObjectNotDeleted(message) from error
+        except requests.exceptions.HTTPError as error:
+            message = (
+                f"ServiceNow refused to look up {self.get_type()} {self.get_identifiers()} for deletion: "
+                f"{describe_http_error(error)}"
             )
             self.adapter.job.logger.error(message)
             raise ObjectNotDeleted(message) from error
@@ -300,6 +338,30 @@ class Company(ServiceNowCRUDMixin, DiffSyncModel):
 
     sys_id: Optional[str] = None
     pk: Optional[uuid.UUID] = None
+
+    @classmethod
+    def create(cls, adapter, ids, attrs):
+        """Create a company, unless ServiceNow already has one with this name that the load filtered out.
+
+        Companies are loaded with the mapping's `table_query` (by default only those flagged as a manufacturer),
+        so an existing company outside that filter looks new. Creating it would duplicate the record, or be
+        refused by ServiceNow, on every sync; reporting it instead tells the operator what to change.
+        """
+        table = adapter.mapping_data[cls.get_type()]["table"]
+        existing = adapter.client.get_all_by_query(table, {"name": ids["name"]})
+        if existing:
+            flags = ", ".join(
+                sorted({normalize_sn_value(record.get("manufacturer")) or "unset" for record in existing})
+            )
+            message = (
+                f"Company {ids['name']!r} already exists in ServiceNow table {table} ({len(existing)} record(s), "
+                f"manufacturer={flags}), but was not loaded by the sync because it does not match the table query "
+                f"{adapter.table_query_for(table)}. Change the existing record in ServiceNow so it matches (for "
+                "example, flag it as a manufacturer); the sync will then use it instead of creating a duplicate."
+            )
+            adapter.job.logger.error(message)
+            raise ObjectNotCreated(message)
+        return super().create(adapter, ids=ids, attrs=attrs)
 
 
 class ProductModel(ServiceNowCRUDMixin, DiffSyncModel):
