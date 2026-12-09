@@ -41,9 +41,10 @@ def describe_http_error(error):
         return str(error)
     summary = f"HTTP {response.status_code}"
     try:
-        details = response.json().get("error") or {}
+        body = response.json()
     except ValueError:
-        details = {}
+        body = {}
+    details = (body.get("error") if isinstance(body, dict) else None) or {}
     if not isinstance(details, dict):
         details = {"message": str(details)}
     reason = ": ".join(str(part) for part in (details.get("message"), details.get("detail")) if part)

@@ -510,6 +510,13 @@ class HTTPErrorTestCase(TestCase):
             models.Device(name="switch1", adapter=adapter, sys_id="abc123").update({"asset_tag": "NEW-TAG"})
         self.assertIn("HTTP 403 (Insufficient rights)", str(context.exception))
 
+    def test_refused_put_fails_the_object(self):
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.update.return_value.one.side_effect = http_error(403, BUSINESS_RULE_ABORT)
+        with self.assertRaises(ObjectNotUpdated) as context:
+            models.Device(name="switch1", adapter=adapter, sys_id="abc123").update({"asset_tag": "NEW-TAG"})
+        self.assertIn("HTTP 403 (Operation Failed: Error during insert of core_company)", str(context.exception))
+
     def test_refused_delete_lookup_fails_the_object_and_queues_nothing(self):
         adapter = build_adapter(device_entry())
         adapter.client.resource.return_value.get.return_value.one.side_effect = http_error(403, BUSINESS_RULE_ABORT)
@@ -517,8 +524,10 @@ class HTTPErrorTestCase(TestCase):
             models.Device(name="switch1", adapter=adapter, sys_id="abc123").delete()
         self.assertEqual(adapter.objects_to_delete["device"], [])
 
-    def test_error_without_a_json_body_is_still_described(self):
-        self.assertEqual(models.describe_http_error(http_error(500, b"<html>gateway</html>")), "HTTP 500")
+    def test_error_without_a_json_object_body_is_still_described(self):
+        for body in (b"<html>gateway</html>", b'["blocked"]'):
+            with self.subTest(body=body):
+                self.assertEqual(models.describe_http_error(http_error(500, body)), "HTTP 500")
 
 
 class CompanyCreateTestCase(TestCase):

@@ -6,6 +6,7 @@ import os
 from base64 import b64encode
 from collections import Counter, defaultdict
 
+import requests
 import yaml
 from diffsync import Adapter
 from diffsync.enum import DiffSyncFlags, DiffSyncStatus
@@ -442,7 +443,12 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
                 "company",
             ):
                 for sn_object in self.objects_to_delete[grouping]:
-                    sn_object.delete()
+                    try:
+                        sn_object.delete()
+                    except requests.exceptions.HTTPError as error:
+                        self.job.logger.error(
+                            f"ServiceNow refused to delete a {grouping} record: {models.describe_http_error(error)}"
+                        )
                 self.objects_to_delete[grouping] = []
 
         self.report_unresolved_references()
