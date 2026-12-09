@@ -360,14 +360,19 @@ class Company(ServiceNowCRUDMixin, DiffSyncModel):
                     "company in Nautobot or in ServiceNow so the names match exactly."
                 )
             else:
-                flags = ", ".join(
-                    sorted({normalize_sn_value(record.get("manufacturer")) or "unset" for record in existing})
+                current = "; ".join(
+                    f"{column}="
+                    + ", ".join(sorted({normalize_sn_value(record.get(column)) or "unset" for record in existing}))
+                    for column in table_query
+                )
+                required = ", ".join(
+                    f"{column} to {normalize_sn_value(value)}" for column, value in table_query.items()
                 )
                 message = (
-                    f"Company {ids['name']!r} already exists in ServiceNow table {table} as {found} "
-                    f"(manufacturer={flags}), but was not loaded by the sync because it does not match the table "
-                    f"query {table_query}. Change the existing record in ServiceNow so it matches (for example, "
-                    "flag it as a manufacturer); the sync will then use it instead of creating a duplicate."
+                    f"Company {ids['name']!r} already exists in ServiceNow table {table} as {found} ({current}), "
+                    f"but was not loaded by the sync because it does not match the table query {table_query}. "
+                    f"Change the existing record in ServiceNow so it matches (set {required}); the sync will then "
+                    "use it instead of creating a duplicate."
                 )
             adapter.job.logger.error(message)
             raise ObjectNotCreated(message)

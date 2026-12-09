@@ -447,7 +447,8 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
                         sn_object.delete()
                     except requests.exceptions.HTTPError as error:
                         self.job.logger.error(
-                            f"ServiceNow refused to delete a {grouping} record: {models.describe_http_error(error)}"
+                            f"ServiceNow refused to delete {grouping} record {sn_object['sys_id']}: "
+                            f"{models.describe_http_error(error)}"
                         )
                 self.objects_to_delete[grouping] = []
 

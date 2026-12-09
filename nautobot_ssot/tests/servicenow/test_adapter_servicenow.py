@@ -668,19 +668,18 @@ class ServiceNowDeleteQueueTestCase(TestCase):
         self.assertEqual(adapter.objects_to_delete["device"], [])
 
     def test_refused_delete_is_logged_and_the_remaining_deletions_still_run(self):
-        job = MagicMock()
-        adapter = ServiceNowDiffSync(client=MagicMock(), job=job)
+        adapter = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
         refused, interface, device = MagicMock(), MagicMock(), MagicMock()
-        response = requests.Response()
-        response.status_code = 403
-        response._content = b'{"error": {"message": "Insufficient rights"}}'  # pylint: disable=protected-access
+        response = MagicMock(status_code=403, **{"json.return_value": {"error": {"message": "Insufficient rights"}}})
         refused.delete.side_effect = requests.exceptions.HTTPError("403 Client Error", response=response)
+        refused.__getitem__.side_effect = {"sys_id": "int123"}.__getitem__
         adapter.objects_to_delete["interface"].extend([refused, interface])
         adapter.objects_to_delete["device"].append(device)
         adapter.sync_complete(source=MagicMock(), diff=MagicMock())
         interface.delete.assert_called_once()
         device.delete.assert_called_once()
-        self.assertIn("HTTP 403 (Insufficient rights)", job.logger.error.call_args.args[0])
+        error = adapter.job.logger.error.call_args.args[0]
+        self.assertIn("interface record int123: HTTP 403 (Insufficient rights)", error)
         self.assertEqual(adapter.objects_to_delete["interface"], [])
 
 
