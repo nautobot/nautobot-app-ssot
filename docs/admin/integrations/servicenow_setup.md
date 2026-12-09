@@ -18,7 +18,7 @@ Integration behavior can be controlled with the following settings:
 - `username`: Username to access this instance
 - `password`: Password to access this instance
 
-There is also the option of omitting these settings from `PLUGINS_CONFIG` and instead defining them through the UI at `/plugins/ssot-servicenow/config/` (reachable by navigating to **Plugins > Installed Plugins** then clicking the "gear" icon next to the *Nautobot SSoT ServiceNow* entry) using Nautobot's standard UI and [secrets](https://nautobot.readthedocs.io/en/stable/core-functionality/secrets/) functionality.
+There is also the option of omitting these settings from `PLUGINS_CONFIG` and instead defining them through the UI at `/plugins/ssot/servicenow/config/` (reachable by navigating to **Apps > Installed Apps**, clicking the "gear" icon next to the *Single Source of Truth* entry, then clicking the *ServiceNow Configuration Instance* link) using Nautobot's standard UI and [secrets](https://nautobot.readthedocs.io/en/stable/core-functionality/secrets/) functionality.
 
 > If you configure the integration's settings in `PLUGINS_CONFIG`, those values will take precedence over any configuration in the UI.
 

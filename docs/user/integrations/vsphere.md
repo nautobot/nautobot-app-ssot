@@ -29,7 +29,7 @@ From the vSphere sync detail page, you can click the `Sync Now` button which wil
 - `Cluster Filters` - This allows you to choose to sync only specific clusters when running the job. All child objects are loaded under each cluster, such as virtual machines, VM interfaces, and IP addresses.
 - `Include Virtual Machines` - A regular expression. Only Virtual Machines whose name matches it are synced. It can match anywhere in the name, so use `^` and `$` to match the whole name.
 - `Exclude Virtual Machines` - A regular expression. Virtual Machines whose name matches it are not synced, even if they match `Include Virtual Machines`. For example, `^vCLS-` skips the vSphere Cluster Services VMs.
-- `Task Queue` - If you are running multiple queues in your environment, you can choose which queue to assign this sync job to.
+- `Job queue` - If you are running multiple queues in your environment, you can choose which queue to assign this sync job to.
 
 ![Job View](../../images/vsphere_job.png)
 

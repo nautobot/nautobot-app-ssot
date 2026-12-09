@@ -31,7 +31,7 @@ The below list shows object types that are currently synchronized and how they m
 
 ## Usage
 
-You use the Nautobot app by navigating to **Plugins > Dashboard** in Nautobot.  Then click on **Cisco ACI Data Source**.
+You use the Nautobot app by navigating to **Apps > Single Source of Truth > Dashboard** in Nautobot.  Then click on **Cisco ACI Data Source**.
 
 ![Nautobot SSoT Dashboard](../../images/aci-nautobot-ssot-dashboard.png)
  

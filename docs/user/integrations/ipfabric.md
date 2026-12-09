@@ -6,7 +6,7 @@ SSoT IPFabric integration providing a simple way to synchronize data between [IP
 
 You can navigate to the SSoT Dashboard with the following steps:
 
-1. Click the **Plugins** menu and select **Dashboard** under *Single Source of Truth*.
+1. Click the **Apps** menu and select **Dashboard** under *Single Source of Truth*.
 
 ![SSoT Dashboard Nav Menu](../../images/ipfabric-nav-dashboard.png)
 
@@ -14,11 +14,11 @@ Now you should see the dashboard with information pertaining to **IP Fabric**.
 
 ![SSoT Dashboard](../../images/ipfabric-dashboard.png)
 
-We can see **IP Fabric** under **Data Sources** with some quick information such as the results of the latest synchronizations and the ability to launch the synchronization job.
+We can see **IPFabric ⟹ Nautobot** under **Data Sources** with some quick information such as the results of the latest synchronizations and the ability to launch the synchronization job.
 
 On the right-hand side, we're provided with additional information such as the source, target, start time, status, and the type of job.
 
-Let's go ahead and click on **IP Fabric** under **Data Sources**.
+Let's go ahead and click on **IPFabric ⟹ Nautobot** under **Data Sources**.
 
 ![IPFabric Data Source](../../images/ipfabric-datasource.png)
 
@@ -65,15 +65,13 @@ Deselecting an object type keeps it out of the sync in both directions, so exist
 
 Which types appear on the form, and which are pre-selected, can be set per installation. See [Choosing what to sync](../../admin/integrations/ipfabric_setup.md#choosing-what-to-sync).
 
-If interested to see the source code, click on **Source**.
-
 After a job is launched, you will be redirected to the job results page which will provide any logged messages during the synchronization.
 
 If you're interested in more details, click **SSoT Sync Details**.
 
 ![Job Results](../../images/ipfabric-job-results.png)
 
-You can then view the details of each object.
+You can then view the details of each object on the **Diff** tab.
 
 ![Sync Details](../../images/ipfabric-sync-details.png)
 

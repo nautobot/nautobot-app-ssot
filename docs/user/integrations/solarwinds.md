@@ -29,7 +29,7 @@ In order to utilize this integration you must first enable the Job. You can find
 
 ![Job List](../../images/solarwinds_job_list.png)
 
-To enable the Job you must click on the orange pencil icon to the right of the `SolarWinds to Nautobot` Job. You will be presented with the settings for the Job as shown below:
+To enable the Job, open the actions dropdown at the right of the `SolarWinds to Nautobot` Job row and select `Edit job`. You will be presented with the settings for the Job as shown below:
 
 ![Job Settings](../../images/solarwinds_job_settings.png)
 
@@ -108,4 +108,4 @@ Running this Job will redirect you to a `Nautobot Job Result` view.
 
 ![JobResult View](../../images/solarwinds_jobresult.png)
 
-Once the Job has finished you can click on the `SSoT Sync Details` button at the top right of the Job Result page to see detailed information about the data that was synchronized from SolarWinds and the outcome of the sync Job. There are also more logs to check if you run into issues, that can be found under Apps -> Logs.
+Once the Job has finished you can click on the `SSoT Sync Details` button at the top right of the Job Result page to see detailed information about the data that was synchronized from SolarWinds and the outcome of the sync Job. There are also more logs to check if you run into issues, that can be found under Apps -> Single Source of Truth -> Logs.

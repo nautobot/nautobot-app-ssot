@@ -24,7 +24,7 @@ Once the app is installed and configured, you will be able to perform an invento
 
 ![Dashboard View](../../images/meraki_dashboard.png)
 
-From the Dashboard, you can also view more information about the App by clicking on the `Meraki to Nautobot` link and see the Detail view. This view will show the mappings of Meraki objects to Nautobot objects, the sync history, and other configuration details for the App:
+From the Dashboard, you can also view more information about the App by clicking on the `Meraki => Nautobot` link and see the Detail view. This view will show the mappings of Meraki objects to Nautobot objects, the sync history, and other configuration details for the App:
 
 ![Detail View](../../images/meraki_detail-view.png)
 
@@ -32,7 +32,7 @@ In order to utilize this integration you must first enable the Job. You can find
 
 ![Job List](../../images/meraki_job_list.png)
 
-To enable the Job you must click on the orange pencil icon to the right of the `Meraki to Nautobot` Job. You will be presented with the settings for the Job as shown below:
+To enable the Job, open the actions dropdown at the right of the `Meraki => Nautobot` Job row and select `Edit job`. You will be presented with the settings for the Job as shown below:
 
 ![Job Settings](../../images/meraki_job_settings.png)
 
