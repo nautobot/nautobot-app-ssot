@@ -5,7 +5,7 @@ from django.templatetags.static import static
 from django.urls import reverse
 from nautobot.core.utils.lookup import get_route_for_model
 from nautobot.dcim.models import DeviceType
-from nautobot.extras.jobs import BooleanVar, Job
+from nautobot.extras.jobs import BooleanVar, Job, StringVar
 
 from nautobot_ssot.exceptions import MissingConfigSetting
 from nautobot_ssot.integrations.aristacv.diffsync.adapters.cloudvision import CloudvisionAdapter
@@ -13,14 +13,25 @@ from nautobot_ssot.integrations.aristacv.diffsync.adapters.nautobot import Nauto
 from nautobot_ssot.integrations.aristacv.utils.cloudvision import CloudvisionApi
 from nautobot_ssot.integrations.aristacv.utils.nautobot import get_config
 from nautobot_ssot.jobs.base import DataMapping, DataSource, DataTarget
+from nautobot_ssot.utils.name_filter import NameFilter
 
 name = "SSoT - Arista CloudVision"  # pylint: disable=invalid-name
 
 
-class CloudVisionDataSource(DataSource, Job):  # pylint: disable=abstract-method
+class CloudVisionDataSource(DataSource, Job):  # pylint: disable=abstract-method,too-many-instance-attributes
     """CloudVision SSoT Data Source."""
 
     debug = BooleanVar(description="Enable for more verbose debug logging")
+    device_include_pattern = StringVar(
+        label="Include Devices",
+        required=False,
+        description="Regular expression. Only sync devices whose hostname matches it.",
+    )
+    device_exclude_pattern = StringVar(
+        label="Exclude Devices",
+        required=False,
+        description="Regular expression. Don't sync devices whose hostname matches it.",
+    )
 
     class Meta:
         """Meta data for DataSource."""
@@ -79,6 +90,7 @@ class CloudVisionDataSource(DataSource, Job):  # pylint: disable=abstract-method
         """Initialize the CloudVision Data Target."""
         super().__init__(*args, **kwargs)
         self.app_config = get_config()
+        self.device_filter = NameFilter()
 
     def load_source_adapter(self):
         """Load data from CloudVision into DiffSync models."""
@@ -112,13 +124,13 @@ class CloudVisionDataSource(DataSource, Job):  # pylint: disable=abstract-method
             self.logger.info("Connecting to CloudVision")
         with CloudvisionApi(self.app_config) as client:
             self.logger.info("Loading data from CloudVision")
-            self.source_adapter = CloudvisionAdapter(job=self, conn=client)
+            self.source_adapter = CloudvisionAdapter(job=self, conn=client, device_filter=self.device_filter)
             self.source_adapter.load()
 
     def load_target_adapter(self):
         """Load data from Nautobot into DiffSync models."""
         self.logger.info("Loading data from Nautobot")
-        self.target_adapter = NautobotAdapter(job=self)
+        self.target_adapter = NautobotAdapter(job=self, device_filter=self.device_filter)
         self.target_adapter.load()
 
     def run(self, *args, **kwargs):
@@ -127,13 +139,26 @@ class CloudVisionDataSource(DataSource, Job):  # pylint: disable=abstract-method
         self.dryrun = kwargs.get("dryrun")
         self.memory_profiling = kwargs.get("memory_profiling")
         self.parallel_loading = kwargs.get("parallel_loading")
+        self.device_filter = NameFilter(kwargs.get("device_include_pattern"), kwargs.get("device_exclude_pattern"))
+        if self.device_filter:
+            self.logger.info("Only syncing devices that pass the hostname filter: %s", self.device_filter)
         super().run(*args, **kwargs)
 
 
-class CloudVisionDataTarget(DataTarget, Job):  # pylint: disable=abstract-method
+class CloudVisionDataTarget(DataTarget, Job):  # pylint: disable=abstract-method,too-many-instance-attributes
     """CloudVision SSoT Data Target."""
 
     debug = BooleanVar(description="Enable for more verbose debug logging")
+    device_include_pattern = StringVar(
+        label="Include Devices",
+        required=False,
+        description="Regular expression. Only sync devices whose hostname matches it.",
+    )
+    device_exclude_pattern = StringVar(
+        label="Exclude Devices",
+        required=False,
+        description="Regular expression. Don't sync devices whose hostname matches it.",
+    )
 
     class Meta:
         """Meta data for DataTarget."""
@@ -171,11 +196,12 @@ class CloudVisionDataTarget(DataTarget, Job):  # pylint: disable=abstract-method
         """Initialize the CloudVision Data Target."""
         super().__init__(*args, **kwargs)
         self.app_config = get_config()
+        self.device_filter = NameFilter()
 
     def load_source_adapter(self):
         """Load data from Nautobot into DiffSync models."""
         self.logger.info("Loading data from Nautobot")
-        self.source_adapter = NautobotAdapter(job=self)
+        self.source_adapter = NautobotAdapter(job=self, device_filter=self.device_filter)
         self.source_adapter.load()
 
     def load_target_adapter(self):
@@ -200,7 +226,7 @@ class CloudVisionDataTarget(DataTarget, Job):  # pylint: disable=abstract-method
             self.logger.info("Connecting to CloudVision")
         with CloudvisionApi(self.app_config) as client:
             self.logger.info("Loading data from CloudVision")
-            self.target_adapter = CloudvisionAdapter(job=self, conn=client)
+            self.target_adapter = CloudvisionAdapter(job=self, conn=client, device_filter=self.device_filter)
             self.target_adapter.load()
 
     def run(self, *args, **kwargs):
@@ -209,6 +235,9 @@ class CloudVisionDataTarget(DataTarget, Job):  # pylint: disable=abstract-method
         self.dryrun = kwargs.get("dryrun")
         self.memory_profiling = kwargs.get("memory_profiling")
         self.parallel_loading = kwargs.get("parallel_loading")
+        self.device_filter = NameFilter(kwargs.get("device_include_pattern"), kwargs.get("device_exclude_pattern"))
+        if self.device_filter:
+            self.logger.info("Only syncing devices that pass the hostname filter: %s", self.device_filter)
         super().run(*args, **kwargs)
 
 
