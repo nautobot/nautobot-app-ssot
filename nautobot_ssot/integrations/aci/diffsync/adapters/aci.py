@@ -23,7 +23,7 @@ from nautobot_ssot.integrations.aci.diffsync.models import (
     NautobotTenant,
     NautobotVrf,
 )
-from nautobot_ssot.integrations.aci.diffsync.utils import load_yamlfile
+from nautobot_ssot.integrations.aci.diffsync.utils import get_site_tag_name, load_yamlfile
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,7 @@ class AciAdapter(Adapter):
         self.sync = sync
         self.conn = client
         self.site = client.site
+        self.site_tag = get_site_tag_name(self.site)
         self.tenant_prefix = tenant_prefix
         self.nodes = self.conn.get_nodes()
         self.controllers = self.conn.get_controllers()
@@ -86,7 +87,7 @@ class AciAdapter(Adapter):
                     name=tenant_name,
                     description=_tenant["description"],
                     comments=PLUGIN_CFG.get("comments", ""),
-                    site_tag=self.site,
+                    site_tag=self.site_tag,
                     msite_tag=_msite_tag,
                 )
                 self.add(new_tenant)
@@ -103,7 +104,11 @@ class AciAdapter(Adapter):
             else:
                 namespace = vrf_tenant
             new_vrf = self.vrf(
-                name=vrf_name, namespace=namespace, tenant=vrf_tenant, description=vrf_description, site_tag=self.site
+                name=vrf_name,
+                namespace=namespace,
+                tenant=vrf_tenant,
+                description=vrf_description,
+                site_tag=self.site_tag,
             )
             if _vrf["tenant"] not in PLUGIN_CFG.get("ignore_tenants"):
                 self.add(new_vrf)
@@ -124,7 +129,7 @@ class AciAdapter(Adapter):
                 description="",
                 vrf=vrf if vrf else None,
                 vrf_tenant=vrf_tenant if vrf_tenant else None,
-                site_tag=self.site,
+                site_tag=self.site_tag,
             )
             self.add(new_pf)
 
@@ -159,7 +164,7 @@ class AciAdapter(Adapter):
                     tenant=mgmt_tenant,
                     namespace="Global",
                     site=self.site,
-                    site_tag=self.site,
+                    site_tag=self.site_tag,
                 )
                 # Using Try/Except to check for an existing loaded object
                 # If the object doesn't exist we can create it
@@ -198,7 +203,7 @@ class AciAdapter(Adapter):
                     tenant=mgmt_tenant,
                     namespace="Global",
                     site=self.site,
-                    site_tag=self.site,
+                    site_tag=self.site_tag,
                 )
                 self.add(new_ipaddress)
         # Bridge domain subnets
@@ -238,7 +243,7 @@ class AciAdapter(Adapter):
                             tenant=vrf_tenant or tenant_name,
                             namespace=_namespace,
                             site=self.site,
-                            site_tag=self.site,
+                            site_tag=self.site_tag,
                         )
                         # Using Try/Except to check for an existing loaded object
                         # If the object doesn't exist we can create it
@@ -278,7 +283,7 @@ class AciAdapter(Adapter):
                             tenant=vrf_tenant or tenant_name,
                             vrf=bd_value["vrf"] if bd_value.get("vrf") != "" else None,
                             vrf_tenant=vrf_tenant,
-                            site_tag=self.site,
+                            site_tag=self.site_tag,
                         )
                         if not bd_value["vrf"] or (bd_value["vrf"] and not vrf_tenant):
                             self.job.logger.warning(
@@ -325,7 +330,7 @@ class AciAdapter(Adapter):
                         device_type=device_specs["model"],
                         type=intf["type"],
                         mgmt_only=intf.get("mgmt_only", False),
-                        site_tag=self.site,
+                        site_tag=self.site_tag,
                     )
                     self.add(new_interfacetemplate)
             else:
@@ -369,7 +374,7 @@ class AciAdapter(Adapter):
                             gbic_model=interface["gbic_model"],
                             state=interface["state"],
                             type=intf_type,
-                            site_tag=self.site,
+                            site_tag=self.site_tag,
                         )
                         self.add(new_interface)
                     for _interface in device_specs["interfaces"]:
@@ -386,7 +391,7 @@ class AciAdapter(Adapter):
                                 gbic_model="",
                                 state="up",
                                 type=intf_type,
-                                site_tag=self.site,
+                                site_tag=self.site_tag,
                             )
                             self.add(new_interface)
             else:
@@ -433,7 +438,7 @@ class AciAdapter(Adapter):
                 node_id=int(key),
                 pod_id=value["pod_id"],
                 site=self.site,
-                site_tag=self.site,
+                site_tag=self.site_tag,
                 controller_group=(
                     self.job.apic.controller_managed_device_groups.first().name
                     if self.job.apic.controller_managed_device_groups.count() != 0
