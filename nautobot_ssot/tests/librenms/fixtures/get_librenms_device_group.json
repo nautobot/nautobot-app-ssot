@@ -1,0 +1,12 @@
+{
+    "status": "ok",
+    "devices": [
+        {
+            "device_id": 1
+        },
+        {
+            "device_id": 3
+        }
+    ],
+    "count": 2
+}
