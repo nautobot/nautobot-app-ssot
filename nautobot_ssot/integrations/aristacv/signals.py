@@ -126,7 +126,7 @@ def post_migrate_create_platform(apps=global_apps, **kwargs):
     Platform = apps.get_model("dcim", "Platform")
     Manufacturer = apps.get_model("dcim", "Manufacturer")
     Platform.objects.update_or_create(
-        name="arista.eos.eos",
+        name=get_config().platform_name,
         defaults={
             "napalm_driver": "eos",
             "network_driver": "arista_eos",

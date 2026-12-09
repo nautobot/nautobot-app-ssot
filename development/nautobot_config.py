@@ -176,6 +176,7 @@ PLUGINS_CONFIG = {
         "aristacv_from_cloudvision_default_site": "cloudvision_imported",
         "aristacv_hostname_patterns": [r"(?P<site>\w{2,3}\d+)-(?P<role>\w+)-\d+"],
         "aristacv_import_active": is_truthy(os.getenv("NAUTOBOT_ARISTACV_IMPORT_ACTIVE", "false")),
+        "aristacv_platform_name": os.getenv("NAUTOBOT_ARISTACV_PLATFORM_NAME", "arista.eos.eos"),
         "aristacv_role_mappings": {
             "bb": "backbone",
             "edge": "edge",

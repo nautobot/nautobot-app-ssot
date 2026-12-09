@@ -39,6 +39,12 @@ When syncing from CloudVision, integration will create new Arista devices that d
 
 > When these variables are not defined in the app settings, the integration will use the default values mentioned.
 
+Devices synced from CloudVision are assigned to an Arista Platform. The integration creates or updates this Platform after migrations run, setting its manufacturer to Arista, its NAPALM driver to `eos` and its network driver to `arista_eos`. If you already have a Platform for Arista EOS devices, such as one named `Arista EOS`, set this variable to its name so the integration uses it instead of creating a new one.
+
+| Configuration Variable | Type   | Usage                                                             | Default        |
+| ---------------------- | ------ | ----------------------------------------------------------------- | -------------- |
+| aristacv_platform_name | string | Name of the Platform assigned to devices synced from CloudVision. | arista.eos.eos |
+
 When an Arista device exists in Nautobot but not in CloudVision, this integration can either delete or leave the device in Nautobot. That behavior can be set with the following variable in the `nautobot_config.py` file.
 
 | Configuration Variable          | Type    | Usage                                                                                                                                                              | Default |
@@ -107,6 +113,7 @@ PLUGINS_CONFIG = {
         "aristacv_hostname_patterns": [""],
         "aristacv_site_mappings": {},
         "aristacv_role_mappings": {},
+        "aristacv_platform_name": os.getenv("NAUTOBOT_ARISTACV_PLATFORM_NAME", "arista.eos.eos"),
     }
 ```
 

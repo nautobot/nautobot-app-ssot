@@ -173,3 +173,38 @@ class TestNautobotUtils(TestCase):
         self.assertTrue(config.delete_ipaddresses_on_sync)
         self.assertTrue(config.delete_namespaces_on_sync)
         self.assertTrue(config.delete_prefixes_on_sync)
+
+    @override_settings(
+        PLUGINS_CONFIG={
+            "nautobot_ssot": {
+                "aristacv_cvaas_url": "https://www.arista.io",
+                "aristacv_cvp_user": "admin",
+            },
+        },
+    )
+    def test_get_config_platform_name_default(self):
+        self.assertEqual(nautobot.get_config().platform_name, ARISTA_PLATFORM)
+
+    @override_settings(
+        PLUGINS_CONFIG={
+            "nautobot_ssot": {
+                "aristacv_cvaas_url": "https://www.arista.io",
+                "aristacv_cvp_user": "admin",
+                "aristacv_platform_name": "",
+            },
+        },
+    )
+    def test_get_config_platform_name_empty_uses_default(self):
+        self.assertEqual(nautobot.get_config().platform_name, ARISTA_PLATFORM)
+
+    @override_settings(
+        PLUGINS_CONFIG={
+            "nautobot_ssot": {
+                "aristacv_cvaas_url": "https://www.arista.io",
+                "aristacv_cvp_user": "admin",
+                "aristacv_platform_name": "Arista EOS",
+            },
+        },
+    )
+    def test_get_config_platform_name_override(self):
+        self.assertEqual(nautobot.get_config().platform_name, "Arista EOS")
