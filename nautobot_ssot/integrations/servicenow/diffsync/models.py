@@ -351,15 +351,24 @@ class Company(ServiceNowCRUDMixin, DiffSyncModel):
         table = adapter.mapping_data[cls.get_type()]["table"]
         existing = adapter.client.get_all_by_query(table, {"name": ids["name"]})
         if existing:
-            flags = ", ".join(
-                sorted({normalize_sn_value(record.get("manufacturer")) or "unset" for record in existing})
-            )
-            message = (
-                f"Company {ids['name']!r} already exists in ServiceNow table {table} ({len(existing)} record(s), "
-                f"manufacturer={flags}), but was not loaded by the sync because it does not match the table query "
-                f"{adapter.table_query_for(table)}. Change the existing record in ServiceNow so it matches (for "
-                "example, flag it as a manufacturer); the sync will then use it instead of creating a duplicate."
-            )
+            table_query = adapter.table_query_for(table)
+            found = ", ".join(f"{record.get('name')!r} (sys_id {record.get('sys_id')})" for record in existing)
+            if any(record_matches(record, table_query) for record in existing):
+                message = (
+                    f"Company {ids['name']!r} matches existing ServiceNow record(s) {found} in table {table}, but "
+                    "the names differ (for example in letter case), so the sync could not pair them. Rename the "
+                    "company in Nautobot or in ServiceNow so the names match exactly."
+                )
+            else:
+                flags = ", ".join(
+                    sorted({normalize_sn_value(record.get("manufacturer")) or "unset" for record in existing})
+                )
+                message = (
+                    f"Company {ids['name']!r} already exists in ServiceNow table {table} as {found} "
+                    f"(manufacturer={flags}), but was not loaded by the sync because it does not match the table "
+                    f"query {table_query}. Change the existing record in ServiceNow so it matches (for example, "
+                    "flag it as a manufacturer); the sync will then use it instead of creating a duplicate."
+                )
             adapter.job.logger.error(message)
             raise ObjectNotCreated(message)
         return super().create(adapter, ids=ids, attrs=attrs)

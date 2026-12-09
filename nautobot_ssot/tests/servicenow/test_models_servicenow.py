@@ -554,8 +554,17 @@ class CompanyCreateTestCase(TestCase):
             models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
         adapter.client.resource.return_value.create.assert_not_called()
         adapter.client.get_all_by_query.assert_called_once_with("core_company", {"name": "Aruba"})
-        for expected in ("Aruba", "manufacturer=false", "flag it as a manufacturer"):
+        for expected in ("Aruba", "old123", "manufacturer=false", "flag it as a manufacturer"):
             self.assertIn(expected, str(context.exception))
+
+    def test_existing_company_named_differently_is_reported_as_a_name_mismatch(self):
+        adapter = self._adapter(existing=[{"sys_id": "old123", "name": "ARUBA", "manufacturer": "true"}])
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        adapter.client.resource.return_value.create.assert_not_called()
+        for expected in ("'ARUBA' (sys_id old123)", "names differ"):
+            self.assertIn(expected, str(context.exception))
+        self.assertNotIn("flag it as a manufacturer", str(context.exception))
 
     def test_new_company_is_created(self):
         adapter = self._adapter(existing=[])
