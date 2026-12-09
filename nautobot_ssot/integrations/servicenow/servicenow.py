@@ -31,6 +31,9 @@ AUTH_METHOD_LABELS = {
 
 API_KEY_HEADER = "x-sn-apikey"
 
+# Seconds to wait for ServiceNow's token endpoint, matching pysnow's timeout for table requests.
+TOKEN_REQUEST_TIMEOUT = 60
+
 
 def select_auth_method(username=None, password=None, client_id=None, client_secret=None, api_key=None):
     """Pick the authentication method from the credentials that are present.
@@ -89,38 +92,83 @@ class ServiceNowSession(VerifyEachRequestMixin, requests.Session):
 
 
 class ServiceNowOAuth2Session(VerifyEachRequestMixin, OAuth2Session):
-    """OAuth2 session for the password grant, which renews its token with the refresh token."""
+    """OAuth2 session that gets a new access token from `token_url` whenever the current one expires.
+
+    requests-oauthlib's own automatic refresh passes the arguments of the request being retried, such as
+    pysnow's query parameters, into the body of the refresh request, so renewal is done here instead.
+    """
+
+    def __init__(self, client, client_secret):
+        """Create the session; set `token_url` and call `fetch_access_token()` before sending requests."""
+        super().__init__(client=client)
+        self._client_secret = client_secret
+        self.token_url = None
+
+    def renew_access_token(self):
+        """Replace the expired access token."""
+        raise NotImplementedError
+
+    def request(self, method, url, *args, **kwargs):  # pylint: disable=arguments-differ
+        """Send the request, renewing the access token first if it has expired."""
+        try:
+            return super().request(method, url, *args, **kwargs)
+        except TokenExpiredError:
+            self.renew_access_token()
+            return super().request(method, url, *args, **kwargs)
+
+
+class PasswordGrantSession(ServiceNowOAuth2Session):
+    """OAuth2 session for the password grant, which renews its access token with the refresh token."""
+
+    def __init__(self, client_id, client_secret):
+        """Create the session for the given OAuth client."""
+        super().__init__(LegacyApplicationClient(client_id=client_id), client_secret)
+
+    def fetch_access_token(self, username, password):
+        """Request the first access token, and a refresh token, for `username`."""
+        return self.fetch_token(
+            self.token_url,
+            username=username,
+            password=password,
+            client_id=self.client_id,
+            client_secret=self._client_secret,
+            include_client_id=True,
+            timeout=TOKEN_REQUEST_TIMEOUT,
+        )
+
+    def renew_access_token(self):
+        """Get a new access token with the refresh token."""
+        self.refresh_token(
+            self.token_url,
+            client_id=self.client_id,
+            client_secret=self._client_secret,
+            timeout=TOKEN_REQUEST_TIMEOUT,
+        )
 
 
 class ClientCredentialsSession(ServiceNowOAuth2Session):
     """OAuth2 session for the client credentials grant, which fetches a new token when the current one expires.
 
-    The client credentials grant issues no refresh token, so the usual automatic refresh does not apply, and a
-    sync that outlives the token would otherwise fail part way through.
+    The client credentials grant issues no refresh token, so a sync that outlives the token needs a new one.
     """
 
     def __init__(self, client_id, client_secret):
-        """Create the session; call `fetch_access_token()` once the token URL is known."""
-        super().__init__(client=BackendApplicationClient(client_id=client_id))
-        self._client_secret = client_secret
-        self.token_url = None
+        """Create the session for the given OAuth client."""
+        super().__init__(BackendApplicationClient(client_id=client_id), client_secret)
 
     def fetch_access_token(self):
-        """Request a new access token from `self.token_url`."""
+        """Request a new access token from `token_url`."""
         return self.fetch_token(
             self.token_url,
             client_id=self.client_id,
             client_secret=self._client_secret,
             include_client_id=True,
+            timeout=TOKEN_REQUEST_TIMEOUT,
         )
 
-    def request(self, method, url, *args, **kwargs):  # pylint: disable=arguments-differ
-        """Send the request, fetching a new token first if the current one has expired."""
-        try:
-            return super().request(method, url, *args, **kwargs)
-        except TokenExpiredError:
-            self.fetch_access_token()
-            return super().request(method, url, *args, **kwargs)
+    def renew_access_token(self):
+        """Fetch a new access token, as there is no refresh token."""
+        self.fetch_access_token()
 
 
 class ServiceNowClient(Client):
@@ -158,7 +206,7 @@ class ServiceNowClient(Client):
         """
         self.auth_method = select_auth_method(username, password, client_id, client_secret, api_key)
         if self.auth_method == AUTH_OAUTH_PASSWORD:
-            session = ServiceNowOAuth2Session(client=LegacyApplicationClient(client_id=client_id))
+            session = PasswordGrantSession(client_id, client_secret)
         elif self.auth_method == AUTH_OAUTH_CLIENT_CREDENTIALS:
             session = ClientCredentialsSession(client_id, client_secret)
         else:
@@ -174,20 +222,8 @@ class ServiceNowClient(Client):
         self.worker = worker
 
         if self.auth_method == AUTH_OAUTH_PASSWORD:
-            token_url = f"{self.base_url}/oauth_token.do"
-            # The password grant issues a refresh token, so let the session renew the access token by itself.
-            session.auto_refresh_url = token_url
-            session.auto_refresh_kwargs = {"client_id": client_id, "client_secret": client_secret}
-            session.token_updater = lambda token: None
-            self._request_token(
-                session.fetch_token,
-                token_url,
-                username=username,
-                password=password,
-                client_id=client_id,
-                client_secret=client_secret,
-                include_client_id=True,
-            )
+            session.token_url = f"{self.base_url}/oauth_token.do"
+            self._request_token(session.fetch_access_token, username, password)
         elif self.auth_method == AUTH_OAUTH_CLIENT_CREDENTIALS:
             session.token_url = f"{self.base_url}/oauth_token.do"
             self._request_token(session.fetch_access_token)

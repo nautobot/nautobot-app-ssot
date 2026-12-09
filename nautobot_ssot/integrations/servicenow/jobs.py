@@ -14,7 +14,7 @@ from .diffsync.adapter_nautobot import NautobotDiffSync
 from .diffsync.adapter_servicenow import ServiceNowDiffSync
 from .exceptions import ServiceNowAuthenticationError
 from .servicenow import AUTH_METHOD_LABELS, ServiceNowClient, select_auth_method, unused_credentials
-from .utils import get_servicenow_parameters
+from .utils import get_servicenow_instance, get_servicenow_parameters
 
 name = "SSoT - ServiceNow"  # pylint: disable=invalid-name
 
@@ -65,7 +65,7 @@ class ServiceNowDataTarget(DataTarget, Job):  # pylint: disable=abstract-method,
     @classmethod
     def config_information(cls):
         """Dictionary describing the configuration of this DataTarget."""
-        configs = {}
+        configs = {"instance": get_servicenow_instance()}
         try:
             configs = get_servicenow_parameters()
             auth_method = AUTH_METHOD_LABELS[

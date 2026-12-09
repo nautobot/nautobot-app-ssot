@@ -57,10 +57,10 @@ The integration chooses how to sign in to ServiceNow from the credentials it fin
 | OAuth, client credentials grant | Client ID and client secret | `servicenow_client_id`, `servicenow_client_secret` | **Key** (client ID), **Secret** (client secret) |
 | Username and password | Username and password | `servicenow_username`, `servicenow_password` | **Username**, **Password** |
 
-If credentials for more than one method are present, the first matching row in the table above is used. Each credential is read from `PLUGINS_CONFIG` if it is set there, and otherwise from the Secrets Group. The Job's details view shows which method the app configuration selects. Each Job run logs the method it uses, and logs a warning naming any credentials it ignores.
+If credentials for more than one method are present, the first matching row in the table above is used. If `PLUGINS_CONFIG` sets any credential, the credentials come from `PLUGINS_CONFIG`, and the Secrets Group is only used for a username or password that `PLUGINS_CONFIG` leaves out. Otherwise all credentials come from the Secrets Group. The Job's details view shows which method the app configuration selects. Each Job run logs the method it uses, and logs a warning naming any credentials it ignores.
 
 !!! warning
-    If you already use a username and password, and the Secrets Group also holds a REST **Token**, **Key** or **Secret** for another purpose, the integration switches to that method. Keep the ServiceNow credentials in a Secrets Group of their own.
+    If your credentials come from a Secrets Group, and that group also holds a REST **Token**, **Key** or **Secret** for another purpose, the integration switches to that method. Keep the ServiceNow credentials in a Secrets Group of their own.
 
 ### OAuth
 

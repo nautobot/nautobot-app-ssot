@@ -15,6 +15,7 @@ from requests.auth import HTTPBasicAuth
 from nautobot_ssot.integrations.servicenow import servicenow
 from nautobot_ssot.integrations.servicenow.exceptions import ServiceNowAuthenticationError
 from nautobot_ssot.integrations.servicenow.jobs import ServiceNowDataTarget
+from nautobot_ssot.integrations.servicenow.models import SSOTServiceNowConfig
 from nautobot_ssot.integrations.servicenow.servicenow import ServiceNowClient, select_auth_method
 from nautobot_ssot.integrations.servicenow.utils import get_servicenow_parameters
 
@@ -105,7 +106,6 @@ class ServiceNowClientAuthTestCase(TestCase):
         self.assertEqual(sent["username"], ["user"])
         self.assertEqual(sent["client_id"], ["cid"])
         self.assertEqual(mocker.request_history[1].headers["Authorization"], "Bearer access-1")
-        self.assertEqual(client.session.auto_refresh_url, TOKEN_URL)
 
     def test_oauth_client_credentials_grant_fetches_a_token_without_a_user(self):
         with requests_mock.Mocker() as mocker:
@@ -140,11 +140,19 @@ class ServiceNowClientAuthTestCase(TestCase):
                 instance="dev12345", username="user", password="pass", client_id="cid", client_secret="csecret"
             )
             client.session.token = {**client.session.token, "expires_at": time.time() - 60}
-            client.session.get(TABLE_URL)
+            client.resource(api_path="/table/core_company").get(query={"name": "Aruba"}).all()
 
-        sent = parse_qs(mocker.request_history[1].text)
-        self.assertEqual(sent["grant_type"], ["refresh_token"])
-        self.assertEqual(sent["refresh_token"], ["refresh-1"])
+        refresh = mocker.request_history[1]
+        self.assertEqual(
+            parse_qs(refresh.text),
+            {
+                "grant_type": ["refresh_token"],
+                "refresh_token": ["refresh-1"],
+                "client_id": ["cid"],
+                "client_secret": ["csecret"],
+            },
+        )
+        self.assertEqual(refresh.timeout, servicenow.TOKEN_REQUEST_TIMEOUT)
         self.assertEqual(mocker.request_history[-1].headers["Authorization"], "Bearer access-2")
 
     @mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": "/etc/ssl/environment-ca.pem"})
@@ -268,3 +276,35 @@ class GetServiceNowParametersTestCase(TestCase):
         self.assertEqual(params["instance"], "dev12345")
         self.assertEqual((params["client_id"], params["client_secret"]), ("settings-cid", "settings-secret"))
         self.assertIs(params["verify"], True)
+
+    def _use_app_configuration_secrets(self, **secrets):
+        config = SSOTServiceNowConfig.load()
+        config.servicenow_secrets = self._secrets_group("ServiceNow app configuration", **secrets)
+        config.save()
+
+    @override_settings(
+        PLUGINS_CONFIG={
+            "nautobot_ssot": {
+                "servicenow_instance": "dev12345",
+                "servicenow_username": "settings-user",
+                "servicenow_password": "settings-pass",
+            }
+        }
+    )
+    def test_app_settings_credentials_are_not_overridden_by_other_secrets_in_the_app_configuration(self):
+        self._use_app_configuration_secrets(**{SecretsGroupSecretTypeChoices.TYPE_TOKEN: "SNOW_CLIENT_ID"})
+        params = get_servicenow_parameters()
+        self.assertEqual(params["api_key"], "")
+        self.assertEqual(
+            select_auth_method(params["username"], params["password"], api_key=params["api_key"]),
+            servicenow.AUTH_BASIC,
+        )
+
+    @override_settings(PLUGINS_CONFIG={"nautobot_ssot": {"servicenow_instance": "dev12345"}})
+    def test_configuration_panel_keeps_the_instance_when_a_secret_cannot_be_read(self):
+        self._use_app_configuration_secrets(
+            **{SecretsGroupSecretTypeChoices.TYPE_TOKEN: "SNOW_VARIABLE_THAT_IS_NOT_SET"}
+        )
+        info = ServiceNowDataTarget.config_information()
+        self.assertEqual(info["ServiceNow instance"], "dev12345")
+        self.assertIn("Unable to read the REST token secret", info["Authentication (app configuration)"])

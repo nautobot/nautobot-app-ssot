@@ -3,6 +3,7 @@
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from nautobot.extras.choices import SecretsGroupAccessTypeChoices, SecretsGroupSecretTypeChoices
+from nautobot.extras.secrets.exceptions import SecretError
 
 from .exceptions import ServiceNowAuthenticationError
 from .models import SSOTServiceNowConfig
@@ -31,10 +32,16 @@ def _get_secret(secrets_group, secret_type, obj):
         return secrets_group.get_secret_value(SecretsGroupAccessTypeChoices.TYPE_REST, secret_type, obj=obj)
     except ObjectDoesNotExist:
         return ""
-    except Exception as exc:  # pylint: disable=broad-except
+    except SecretError as exc:
         raise ServiceNowAuthenticationError(
             f"Unable to read the REST {secret_type} secret from Secrets Group {secrets_group}: {exc}"
         ) from exc
+
+
+def get_servicenow_instance():
+    """Get the ServiceNow instance from `PLUGINS_CONFIG`, falling back to the ServiceNow app configuration."""
+    settings_config = settings.PLUGINS_CONFIG.get("nautobot_ssot", {})
+    return settings_config.get("servicenow_instance", "") or SSOTServiceNowConfig.load().servicenow_instance
 
 
 def get_servicenow_parameters(external_integration=None):
@@ -44,6 +51,8 @@ def get_servicenow_parameters(external_integration=None):
         external_integration (ExternalIntegration): If given, the instance is its `remote_url`, the credentials
             come from its SecretsGroup, and its `verify_ssl` and `ca_file_path` control TLS verification.
             Otherwise the `PLUGINS_CONFIG` settings are used, falling back to the ServiceNow app configuration.
+            If `PLUGINS_CONFIG` sets any credential, only a missing username or password is read from the app
+            configuration's SecretsGroup, so its other secrets cannot change the authentication method.
 
     Returns:
         dict: `instance`, `username`, `password`, `client_id`, `client_secret`, `api_key` and `verify`.
@@ -57,12 +66,14 @@ def get_servicenow_parameters(external_integration=None):
 
     db_config = SSOTServiceNowConfig.load()
     settings_config = settings.PLUGINS_CONFIG.get("nautobot_ssot", {})
-    result = {
-        "instance": settings_config.get("servicenow_instance", "") or db_config.servicenow_instance,
-        "verify": True,
-    }
-    for name, setting, secret_type in CREDENTIALS:
-        result[name] = settings_config.get(setting, "") or _get_secret(
-            db_config.servicenow_secrets, secret_type, db_config
-        )
+    result = {"instance": get_servicenow_instance(), "verify": True}
+    configured = {name: settings_config.get(setting, "") for name, setting, _ in CREDENTIALS}
+    use_secrets_group = not any(configured.values())
+    for name, _, secret_type in CREDENTIALS:
+        if configured[name]:
+            result[name] = configured[name]
+        elif use_secrets_group or name in ("username", "password"):
+            result[name] = _get_secret(db_config.servicenow_secrets, secret_type, db_config)
+        else:
+            result[name] = ""
     return result

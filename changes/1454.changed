@@ -1,0 +1,1 @@
+Changed the ServiceNow integration to choose its authentication method from the credentials present; a Secrets Group that holds a REST Token, Key or Secret now selects API key or OAuth authentication instead of username and password.
