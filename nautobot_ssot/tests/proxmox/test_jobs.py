@@ -102,6 +102,24 @@ class ProxmoxJobTest(TestCase):
                 job.load_source_adapter()
         self.assertEqual(str(ctx.exception), "Proxmox VE authentication failed.")
 
+    def test_load_source_adapter_warns_about_certificate(self):
+        """The job log warns when certificate verification is off and when the certificate fails verification."""
+        job = jobs.ProxmoxDataSource()
+        job.logger = MagicMock()
+        job.config = _mock_app_config()
+        job.debug = False
+        job.cluster_filters = []
+
+        with patch.object(jobs, "ProxmoxClient") as mock_client_cls:
+            mock_client_cls.return_value.is_authenticated = False
+            mock_client_cls.return_value.ssl_error = "certificate verify failed"
+            with self.assertRaises(ValueError):
+                job.load_source_adapter()
+
+        warnings = [call.args[0] for call in job.logger.warning.call_args_list]
+        self.assertIn("SSL certificate verification is off", warnings[0])
+        self.assertIn("could not be verified", warnings[1])
+
     def test_run_raises_when_sync_to_nautobot_disabled(self):
         """run() raises ValueError when the selected config has sync-to-Nautobot disabled."""
         job = jobs.ProxmoxDataSource()

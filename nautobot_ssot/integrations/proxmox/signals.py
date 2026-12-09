@@ -8,6 +8,7 @@ from nautobot.core.choices import ColorChoices
 from nautobot.core.signals import nautobot_database_ready
 from nautobot.extras.choices import (
     CustomFieldTypeChoices,
+    MetadataTypeDataTypeChoices,
     RelationshipTypeChoices,
     SecretsGroupAccessTypeChoices,
     SecretsGroupSecretTypeChoices,
@@ -24,6 +25,8 @@ from nautobot_ssot.integrations.proxmox.constants import (
     NODE_MANUFACTURER_NAME,
     NODE_MEMORY_GB_CF,
     NODE_PVE_VERSION_CF,
+    PROXMOX_TAG_METADATA_DESCRIPTION,
+    PROXMOX_TAG_METADATA_TYPE,
     SSOT_CUSTOM_FIELD_KEY,
     SSOT_CUSTOM_FIELD_LABEL,
     SSOT_TAG_DESCRIPTION,
@@ -54,6 +57,7 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
     Role = apps.get_model("extras", "Role")
     Status = apps.get_model("extras", "Status")
     CustomField = apps.get_model("extras", "CustomField")
+    MetadataType = apps.get_model("extras", "MetadataType")
     ContentType = apps.get_model("contenttypes", "ContentType")
     ClusterType = apps.get_model("virtualization", "ClusterType")
     VirtualMachine = apps.get_model("virtualization", "VirtualMachine")
@@ -103,6 +107,15 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
         custom_field.content_types.add(content_type)
     custom_field.type = CustomFieldTypeChoices.TYPE_DATE
     custom_field.save()
+
+    proxmox_tag_metadata_type, _ = MetadataType.objects.get_or_create(
+        name=PROXMOX_TAG_METADATA_TYPE,
+        defaults={
+            "data_type": MetadataTypeDataTypeChoices.TYPE_BOOLEAN,
+            "description": PROXMOX_TAG_METADATA_DESCRIPTION,
+        },
+    )
+    proxmox_tag_metadata_type.content_types.add(ContentType.objects.get_for_model(Tag))
 
     # Links each VM to its host node Device (Nautobot's VirtualMachine has no host-Device FK).
     Relationship = apps.get_model("extras", "Relationship")

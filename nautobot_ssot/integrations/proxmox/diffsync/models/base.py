@@ -7,69 +7,78 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from nautobot.dcim.models import Device
-from nautobot.extras.models.customfields import CustomField, CustomFieldTypeChoices
+from nautobot.extras.models import MetadataType, ObjectMetadata
 from nautobot.extras.models.tags import Tag
 from nautobot.ipam.models import IPAddress
 from nautobot.virtualization.models import VirtualMachine, VMInterface
 
 from nautobot_ssot.contrib import NautobotModel
 from nautobot_ssot.integrations.proxmox.constants import (
+    PROXMOX_TAG_METADATA_TYPE,
     SSOT_CUSTOM_FIELD_KEY,
-    SSOT_CUSTOM_FIELD_LABEL,
-    SSOT_TAG_NAME,
     get_ssot_tag_name,
 )
 
 
+def _proxmox_tag_metadata():
+    """Return the ObjectMetadata rows that mark Tags as coming from Proxmox VE.
+
+    Returns:
+        QuerySet: The matching ObjectMetadata rows.
+    """
+    return ObjectMetadata.objects.filter(
+        metadata_type__name=PROXMOX_TAG_METADATA_TYPE,
+        assigned_object_type=ContentType.objects.get_for_model(Tag),
+    )
+
+
+def proxmox_tags():
+    """Return the Tags marked as coming from Proxmox VE.
+
+    Returns:
+        QuerySet: The marked Tags.
+    """
+    return Tag.objects.filter(pk__in=_proxmox_tag_metadata().values_list("assigned_object_id", flat=True))
+
+
+def mark_proxmox_tag(tag):
+    """Mark a Tag as coming from Proxmox VE, so the sync manages it on VMs.
+
+    Args:
+        tag (Tag): The Tag to mark.
+    """
+    if _proxmox_tag_metadata().filter(assigned_object_id=tag.pk).exists():
+        return
+    metadata = ObjectMetadata(
+        metadata_type=MetadataType.objects.get(name=PROXMOX_TAG_METADATA_TYPE),
+        assigned_object=tag,
+        scoped_fields=[],
+    )
+    metadata.value = True
+    metadata.validated_save()
+
+
 class ProxmoxModelDiffSync(NautobotModel):
-    """Base model that tags and stamps synced objects and passes ``config`` to the load queryset."""
+    """Base model that tags and stamps synced objects and passes `config` to the load queryset."""
 
     @classmethod
     def _update_obj_with_parameters(cls, obj, parameters, adapter):
-        """Update the object with the parameters then apply the SSoT tag/custom field.
+        """Stamp the SSoT custom field, update the object with the parameters, then apply the SSoT tag.
+
+        The custom field is set before the parent class saves the object, so the stamp needs no extra save.
 
         Args:
             obj (Any): The Nautobot ORM object to update.
             parameters (dict[str, Any]): The parameters to update the object with.
             adapter (Adapter): The adapter used to look up related objects in the cache.
         """
+        synced = isinstance(obj, (Device, VirtualMachine, VMInterface, IPAddress))
+        if synced:
+            obj.cf[SSOT_CUSTOM_FIELD_KEY] = timezone.now().date().isoformat()
         super()._update_obj_with_parameters(obj, parameters, adapter)
-        if isinstance(obj, (Device, VirtualMachine, VMInterface, IPAddress)):
-            tag_name = get_ssot_tag_name(getattr(adapter, "config", None))
-            cls.tag_object(cls, obj, tag_name=tag_name)
-
-    def tag_object(
-        self,
-        nautobot_object,
-        custom_field_key=SSOT_CUSTOM_FIELD_KEY,
-        tag_name=SSOT_TAG_NAME,
-    ):
-        """Apply the SSoT tag and custom field to the identified object.
-
-        Args:
-            nautobot_object (Any): The Nautobot ORM object to tag.
-            custom_field_key (str): Key of the custom field to stamp. Defaults to ``SSOT_CUSTOM_FIELD_KEY``.
-            tag_name (str): Name of the SSoT tag to apply. Defaults to ``SSOT_TAG_NAME``.
-        """
-        tag, _ = Tag.objects.get_or_create(name=tag_name)
-        if hasattr(nautobot_object, "tags"):
-            nautobot_object.tags.add(tag)
-        if hasattr(nautobot_object, "cf"):
-            if not any(cfield for cfield in CustomField.objects.all() if cfield.key == custom_field_key):
-                custom_field_obj, _ = CustomField.objects.get_or_create(
-                    type=CustomFieldTypeChoices.TYPE_DATE,
-                    key=custom_field_key,
-                    defaults={
-                        "label": SSOT_CUSTOM_FIELD_LABEL,
-                    },
-                )
-                synced_from_models = [Device, VirtualMachine, VMInterface, IPAddress]
-                for model in synced_from_models:
-                    custom_field_obj.content_types.add(ContentType.objects.get_for_model(model))
-                custom_field_obj.validated_save()
-
-            nautobot_object.cf[custom_field_key] = timezone.now().date().isoformat()
-        nautobot_object.validated_save()
+        if synced:
+            tag, _ = Tag.objects.get_or_create(name=get_ssot_tag_name(getattr(adapter, "config", None)))
+            obj.tags.add(tag)
 
     @classmethod
     def _get_queryset(cls, adapter):

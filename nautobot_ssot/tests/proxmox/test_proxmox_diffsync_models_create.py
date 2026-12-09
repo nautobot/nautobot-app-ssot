@@ -2,9 +2,9 @@
 
 from django.contrib.contenttypes.models import ContentType
 from nautobot.apps.testing import TestCase
-from nautobot.dcim.models import Device, Interface
-from nautobot.extras.models import RelationshipAssociation, Tag
-from nautobot.ipam.models import IPAddress, Prefix
+from nautobot.dcim.models import Device, Interface, Location
+from nautobot.extras.models import RelationshipAssociation, Status, Tag
+from nautobot.ipam.models import IPAddress, Namespace, Prefix
 from nautobot.virtualization.models import Cluster, ClusterGroup, VirtualMachine
 
 from nautobot_ssot.integrations.proxmox.constants import HOST_RELATIONSHIP_KEY, SSOT_TAG_NAME
@@ -142,6 +142,15 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
 
     def test_node_interface_ip_and_device_primary_ip(self):
         """A node interface IP is created and set as the Device's primary IP."""
+        self._sync_node_with_primary_ip()
+
+        nb_ip = IPAddress.objects.get(host="10.0.0.1", mask_length=24)
+        self.assertIn("vmbr0", [iface.name for iface in nb_ip.interfaces.all()])
+        nb_device = Device.objects.get(name="pve1")
+        self.assertEqual(nb_device.primary_ip.host, "10.0.0.1")
+
+    def _sync_node_with_primary_ip(self):
+        """Sync node `pve1` with primary IP `10.0.0.1` on `vmbr0` and run `sync_complete()`."""
         self._seed_cluster(self.source)
         device = self.source.device(**_get_node_device_dict({"name": "pve1", "primary_ip4__host": "10.0.0.1"}))
         bridge = self.source.device_interface(
@@ -165,10 +174,36 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
         self.source.sync_to(nb_adapter)
         nb_adapter.sync_complete(source=None, diff=None)
 
-        nb_ip = IPAddress.objects.get(host="10.0.0.1", mask_length=24)
-        self.assertIn("vmbr0", [iface.name for iface in nb_ip.interfaces.all()])
-        nb_device = Device.objects.get(name="pve1")
+    def test_device_primary_ip_with_same_named_device_at_other_location(self):
+        """A Device with the node's name at another location does not block primary IP assignment."""
+        active = Status.objects.get(name="Active")
+        other_location = Location.objects.create(
+            name="Other Site", location_type=self.config.default_location.location_type, status=active
+        )
+        Device.objects.create(
+            name="pve1",
+            location=other_location,
+            device_type=self.config.default_device_type,
+            role=self.config.default_device_role,
+            status=active,
+        )
+
+        self._sync_node_with_primary_ip()
+
+        nb_device = Device.objects.get(name="pve1", location=self.config.default_location)
         self.assertEqual(nb_device.primary_ip.host, "10.0.0.1")
+
+    def test_device_primary_ip_with_same_host_in_other_namespace(self):
+        """The node's primary IP is the Global address when the same host exists in another namespace."""
+        active = Status.objects.get(name="Active")
+        other_namespace = Namespace.objects.create(name="Other")
+        Prefix.objects.create(network="10.0.0.0", prefix_length=24, namespace=other_namespace, status=active)
+        IPAddress.objects.create(host="10.0.0.1", mask_length=24, namespace=other_namespace, status=active)
+
+        self._sync_node_with_primary_ip()
+
+        nb_device = Device.objects.get(name="pve1")
+        self.assertEqual(nb_device.primary_ip.parent.namespace.name, "Global")
 
     def test_tag_creation(self):
         """A source Tag is created with its description and the VirtualMachine content type."""

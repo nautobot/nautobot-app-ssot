@@ -4,11 +4,18 @@ from typing import Any, Dict, List
 
 from diffsync.enum import DiffSyncFlags
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from nautobot.dcim.models import Device, Interface
 from nautobot.ipam.models import IPAddress
 from nautobot.virtualization.models import VirtualMachine
 
 from nautobot_ssot.contrib import NautobotAdapter
+from nautobot_ssot.integrations.proxmox.constants import (
+    GLOBAL_NAMESPACE_NAME,
+    SSOT_CUSTOM_FIELD_KEY,
+    get_ssot_tag_name,
+)
+from nautobot_ssot.integrations.proxmox.diffsync.models.base import proxmox_tags
 from nautobot_ssot.integrations.proxmox.diffsync.models.proxmox import (
     ClusterGroupModel,
     ClusterModel,
@@ -51,7 +58,7 @@ class NBAdapter(NautobotAdapter):
             config (SSOTProxmoxConfig): The integration config.
             cluster_filters (QuerySet): Clusters to limit the sync to.
             cluster_name (Optional[str]): The Cluster the source adapter loaded VMs into; VMs are limited to it.
-                ``None`` loads VMs from every Cluster.
+                `None` loads VMs from every Cluster.
             skipped_vm_names (Iterable[str]): VMs the source adapter could not read; they are not loaded.
         """
         super().__init__(*args, job=job, sync=sync, **kwargs)
@@ -71,23 +78,54 @@ class NBAdapter(NautobotAdapter):
             database_object (Model): The ORM object to read from.
 
         Returns:
-            Optional[str]: The MAC address as a string, or ``None`` if it is not set.
+            Optional[str]: The MAC address as a string, or `None` if it is not set.
         """
         value = getattr(database_object, parameter_name)
         return str(value) if value else None
+
+    def _handle_single_parameter(self, parameters, parameter_name, database_object, diffsync_model):
+        """Load VM tags with `_load_managed_vm_tags`; other parameters use the default handling.
+
+        Args:
+            parameters (dict[str, Any]): The parameters being built for the DiffSync model.
+            parameter_name (str): The parameter to load.
+            database_object (Model): The ORM object to read from.
+            diffsync_model (Type[DiffSyncModel]): The DiffSync model being loaded.
+        """
+        if diffsync_model is VirtualMachineModel and parameter_name == "tags":
+            parameters[parameter_name] = self._load_managed_vm_tags(database_object)
+            return
+        super()._handle_single_parameter(parameters, parameter_name, database_object, diffsync_model)
+
+    def _load_managed_vm_tags(self, virtual_machine):
+        """Load the VM tags the sync manages, leaving out tags made in Nautobot.
+
+        Proxmox VE tags are loaded only while `sync_proxmox_tags` is on, so turning it off keeps them on VMs.
+
+        Args:
+            virtual_machine (VirtualMachine): The VM to read tags from.
+
+        Returns:
+            List[dict]: The managed tag names, sorted the same way as the Proxmox VE adapter.
+        """
+        managed = Q(name=get_ssot_tag_name(self.config))
+        if self.config.sync_proxmox_tags:
+            managed |= Q(pk__in=proxmox_tags())
+        tags = virtual_machine.tags.filter(managed)
+        return sorted(({"name": tag.name} for tag in tags), key=lambda item: item["name"].lower())
 
     def _safe_get(self, model, lookup_kwargs, not_found_message, multiple_message=None):
         """Get a single object, logging a warning if it cannot be found.
 
         Args:
             model (Type[Model]): The Django model class to query.
-            lookup_kwargs (dict): Keyword arguments for ``.objects.get()``.
+            lookup_kwargs (dict): Keyword arguments for `.objects.get()`.
             not_found_message (str): Warning to log if the object does not exist.
-            multiple_message (Optional[str]): Warning to log if multiple objects match. If ``None``,
-                ``MultipleObjectsReturned`` propagates to the caller.
+            multiple_message (Optional[str]): Warning to log if multiple objects match. If `None`,
+                `MultipleObjectsReturned` propagates to the caller.
 
         Returns:
-            Optional[Model]: The model instance, or ``None`` if the lookup failed.
+            Optional[Model]: The model instance, or `None` if the lookup failed.
         """
         try:
             return model.objects.get(**lookup_kwargs)
@@ -100,15 +138,36 @@ class NBAdapter(NautobotAdapter):
             self.job.logger.warning(multiple_message)
             return None
 
+    def get_node_device(self, name, purpose):
+        """Get a Proxmox VE node Device in the config's location.
+
+        Args:
+            name (str): The node Device name.
+            purpose (str): What the Device is needed for, used in warnings.
+
+        Returns:
+            Optional[Device]: The Device, or `None` if it was not found or the name matched several.
+        """
+        return self._safe_get(
+            Device,
+            {
+                "name": name,
+                "location": self.config.default_location,
+                "_custom_field_data__has_key": SSOT_CUSTOM_FIELD_KEY,
+            },
+            f"Device {name} not found for {purpose}.",
+            f"Multiple Devices named {name} found for {purpose}, skipping.",
+        )
+
     def _safe_validated_save(self, obj, error_context):
-        """Call ``validated_save()``, logging an error on ``ValidationError``.
+        """Call `validated_save()`, logging an error on `ValidationError`.
 
         Args:
             obj (Any): The Nautobot ORM object to save.
             error_context (str): Description of the operation, used in the error message.
 
         Returns:
-            bool: ``True`` if the save succeeded, ``False`` if a ``ValidationError`` was raised.
+            bool: `True` if the save succeeded, `False` if a `ValidationError` was raised.
         """
         try:
             obj.validated_save()
@@ -143,9 +202,8 @@ class NBAdapter(NautobotAdapter):
                     continue
                 ip_obj = self._safe_get(
                     IPAddress,
-                    {"host": info[ip]},
+                    {"host": info[ip], "parent__namespace__name": GLOBAL_NAMESPACE_NAME},
                     f"IPAddress {info[ip]} not found for {vm}, skipping {ip} assignment.",
-                    f"Multiple IPAddresses found for host {info[ip]} on {vm}, skipping {ip} assignment.",
                 )
                 if ip_obj is not None:
                     setattr(vm, ip, ip_obj)
@@ -162,10 +220,13 @@ class NBAdapter(NautobotAdapter):
             "parent_interface__name": "parent_interface",
         }
         for link in self._interface_links:
+            device = self.get_node_device(link["device__name"], f"linking interface {link['name']}")
+            if device is None:
+                continue
             interface = self._safe_get(
                 Interface,
-                {"device__name": link["device__name"], "name": link["name"]},
-                f"Interface {link['name']} on {link['device__name']} not found for linking.",
+                {"device": device, "name": link["name"]},
+                f"Interface {link['name']} on {device} not found for linking.",
             )
             if interface is None:
                 continue
@@ -179,9 +240,8 @@ class NBAdapter(NautobotAdapter):
                 if target_name:
                     related = self._safe_get(
                         Interface,
-                        {"device__name": link["device__name"], "name": target_name},
-                        f"Related interface {target_name} on {link['device__name']} not found, "
-                        f"skipping {field_name}.",
+                        {"device": device, "name": target_name},
+                        f"Related interface {target_name} on {device} not found, skipping {field_name}.",
                     )
                     if related is None:
                         continue
@@ -197,11 +257,7 @@ class NBAdapter(NautobotAdapter):
     def _assign_device_primary_ips(self):
         """Assign deferred primary IPv4 addresses to node Devices."""
         for info in self._device_primary_ips:
-            device = self._safe_get(
-                Device,
-                {"name": info["name"]},
-                f"Device {info['name']} not found for primary IP assignment.",
-            )
+            device = self.get_node_device(info["name"], "primary IP assignment")
             if device is None:
                 continue
             if info["primary_ip4"] is None:
@@ -210,9 +266,8 @@ class NBAdapter(NautobotAdapter):
                 continue
             ip_obj = self._safe_get(
                 IPAddress,
-                {"host": info["primary_ip4"]},
+                {"host": info["primary_ip4"], "parent__namespace__name": GLOBAL_NAMESPACE_NAME},
                 f"IPAddress {info['primary_ip4']} not found for {device}, skipping.",
-                f"Multiple IPAddresses for {info['primary_ip4']} on {device}, skipping.",
             )
             if ip_obj is None:
                 continue

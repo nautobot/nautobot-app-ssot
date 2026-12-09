@@ -167,10 +167,10 @@ class TestProxmoxAdapter(unittest.TestCase):
 
     def test_node_interface_ip(self):
         """A node interface IP and its Prefix are loaded."""
-        ip = self.adapter.get("ip_address", "10.0.0.1__24__Active")
+        ip = self.adapter.get("ip_address", "10.0.0.1__24")
         self.assertEqual(ip.mask_length, 24)
         self.assertIn({"name": "vmbr0", "device__name": "pve1"}, ip.interfaces)
-        prefix = self.adapter.get("prefix", "10.0.0.0__24__Global__Active")
+        prefix = self.adapter.get("prefix", "10.0.0.0__24__Global")
         self.assertEqual(prefix.type, "network")
 
     def test_template_is_skipped(self):
@@ -207,20 +207,20 @@ class TestProxmoxAdapter(unittest.TestCase):
         """A QEMU interface and its guest-agent IP are loaded; link-local IPv6 is skipped."""
         interface = self.adapter.get("interface", {"name": "net0", "virtual_machine__name": "web01"})
         self.assertEqual(interface.mac_address, "AA:BB:CC:DD:EE:01")
-        ip = self.adapter.get("ip_address", "10.0.10.50__24__Active")
+        ip = self.adapter.get("ip_address", "10.0.10.50__24")
         self.assertEqual(ip.host, "10.0.10.50")
         self.assertEqual(ip.mask_length, 24)
         self.assertEqual(ip.vm_interfaces, [{"name": "net0", "virtual_machine__name": "web01"}])
         with self.assertRaises(Exception):  # diffsync ObjectNotFound
-            self.adapter.get("ip_address", "fe80::a8bb:ccff:fedd:ee01__64__Active")
+            self.adapter.get("ip_address", "fe80::a8bb:ccff:fedd:ee01__64")
 
     def test_lxc_interface_and_ip_from_config(self):
         """An LXC interface, IP and Prefix are loaded from the container config."""
         interface = self.adapter.get("interface", {"name": "eth0", "virtual_machine__name": "ct-dns"})
         self.assertEqual(interface.mac_address, "AA:BB:CC:DD:EE:02")
-        ip = self.adapter.get("ip_address", "10.0.20.10__24__Active")
+        ip = self.adapter.get("ip_address", "10.0.20.10__24")
         self.assertEqual(ip.mask_length, 24)
-        prefix = self.adapter.get("prefix", "10.0.20.0__24__Global__Active")
+        prefix = self.adapter.get("prefix", "10.0.20.0__24__Global")
         self.assertEqual(prefix.type, "network")
 
     def test_load_virtual_machines_skips_unknown_status(self):

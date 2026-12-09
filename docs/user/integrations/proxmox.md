@@ -33,7 +33,7 @@ The sync calls these read-only REST endpoints (plus the QEMU guest agent and LXC
 | LXC container | `VirtualMachine` — when *Sync LXC Containers* is enabled |
 | vCPU / RAM / disk | VirtualMachine `vcpus` / `memory` (MB) / `disk` (GB) |
 | Power state | VirtualMachine `status` (mapped via the VM status map) |
-| Proxmox VE tags | Nautobot `Tag`s on the VirtualMachine — when *Sync Proxmox VE Tags* is enabled |
+| Proxmox VE tags | Nautobot `Tag`s on the VirtualMachine — when *Sync Proxmox VE Tags* is enabled; see [VM tag ownership](#vm-tag-ownership) |
 | NICs | `VMInterface` |
 | IP addresses | `IPAddress` + the containing `Prefix` |
 
@@ -68,8 +68,11 @@ what is synced or deleted.
 The sync is idempotent. Each run brings Nautobot in line with Proxmox:
 
 - Unchanged objects are left untouched, changed attributes are updated, and new objects are created.
-- Only objects with the `last_synced_from_proxmox_on` custom field are updated or deleted. Manually
-  created objects are not modified.
+- Devices, Virtual Machines, VM interfaces, node interfaces, and IP addresses are only updated or
+  deleted if they have the `last_synced_from_proxmox_on` custom field.
+- Prefixes, Clusters, Cluster Groups, and Tags are matched by network or name, whether or not the
+  sync created them. The sync updates a matching Prefix's type and status, a matching Cluster's type
+  and group, and a matching Tag's description. These objects are never deleted.
 - **Deleted when they disappear from Proxmox:** `VirtualMachine`, `VMInterface`, and node
   `Interface` objects.
 - **Not deleted by a sync:** `Prefix`, `IPAddress`, `Device` (nodes), `Cluster`, and
@@ -81,6 +84,21 @@ The sync is idempotent. Each run brings Nautobot in line with Proxmox:
 - The job runs with `CONTINUE_ON_FAILURE`, so an error on one object does not stop the sync. Check
   the job log for per-object warnings.
 
+## VM tag ownership
+
+The sync adds and removes only the VM tags that come from Proxmox VE. Tags added to a VM in
+Nautobot, by hand or by another app, are kept.
+
+- Each Tag read from Proxmox VE gets a "Proxmox VE Tag" metadata entry. This includes a Tag that
+  already existed in Nautobot with the same name.
+- On each run, the sync adds the tags Proxmox VE reports for a VM and removes marked tags that
+  Proxmox VE no longer reports for it. Unmarked tags on the VM are not changed.
+- The SSoT tag is always applied and is never marked.
+- When *Sync Proxmox VE Tags* is turned off, the sync stops adding and removing Proxmox VE tags.
+  Tags already on VMs stay until you remove them or turn the option back on.
+- If you add a marked tag to a VM by hand, the sync treats it as a Proxmox VE tag and removes it on
+  the next run unless Proxmox VE also reports it for that VM.
+
 ## Limitations
 
 - **One-way sync.** Data flows from Proxmox VE to Nautobot only.
@@ -90,9 +108,11 @@ The sync is idempotent. Each run brings Nautobot in line with Proxmox:
 - **Some objects are not deleted.** `Prefix`, `IPAddress`, `Device` (nodes), `Cluster`, and
   `ClusterGroup` remain in Nautobot after they are removed from Proxmox and must be cleaned up
   manually.
-- **Only managed objects are changed.** The sync only updates or deletes objects that have the
-  `last_synced_from_proxmox_on` custom field. The SSoT tag (set by the config's **SSoT Tag** field)
-  does not affect this.
+- **Some existing objects are matched by name.** Devices, Virtual Machines, interfaces, and IP
+  addresses are only changed if they have the `last_synced_from_proxmox_on` custom field. Prefixes,
+  Clusters, Cluster Groups, and Tags with a matching network or name are updated even if they were
+  created outside the sync. The SSoT tag (set by the config's **SSoT Tag** field) does not affect
+  either case.
 - **Cluster Filters apply to Virtual Machines only.** Nodes, interfaces, prefixes, and IPs are not
   filtered.
 - **Link-local addresses are skipped by default.** Link-local and APIPA addresses on VM interfaces
@@ -102,6 +122,3 @@ The sync is idempotent. Each run brings Nautobot in line with Proxmox:
 - **Resource values are rounded down.** Memory is stored in whole MB and disk in whole GB, so very
   small values may display as `0`.
 - **Token authentication only.** Username/password login is not supported.
-- **The vSphere integration may delete the SSoT tag.** vSphere tag cleanup is not limited to its own
-  tags, so a vSphere sync can remove the "SSoT Synced from Proxmox" tag. The next Proxmox VE sync
-  recreates it, and sync behavior is not affected.

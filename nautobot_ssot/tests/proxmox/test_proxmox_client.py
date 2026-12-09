@@ -3,6 +3,8 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
+from requests.exceptions import SSLError
+
 from nautobot_ssot.integrations.proxmox.utilities.proxmox_client import ProxmoxClient, ProxmoxConfig
 
 
@@ -58,6 +60,14 @@ class TestProxmoxClient(unittest.TestCase):
         mock_api.return_value.version.get.side_effect = OSError("connection refused")
         client = ProxmoxClient(_config())
         self.assertFalse(client.is_authenticated)
+        self.assertIsNone(client.ssl_error)
+
+    def test_authentication_certificate_failure(self, mock_api):
+        """A certificate verification failure is kept in ssl_error."""
+        mock_api.return_value.version.get.side_effect = SSLError("certificate verify failed")
+        client = ProxmoxClient(_config())
+        self.assertFalse(client.is_authenticated)
+        self.assertEqual(client.ssl_error, "certificate verify failed")
 
     def test_get_qemu_agent_interfaces_returns_result(self, mock_api):
         """The guest-agent result list is unwrapped from the response dict."""

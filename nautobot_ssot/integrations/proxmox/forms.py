@@ -1,5 +1,7 @@
 """Forms implementation for SSOT Proxmox VE."""
 
+import urllib.parse
+
 from django import forms
 from nautobot.apps.forms import JSONField, StaticSelect2
 from nautobot.dcim.models import DeviceType, Location
@@ -90,6 +92,22 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
             self.fields["default_location"].initial = Location.objects.filter(name=NODE_LOCATION_NAME).first()
             self.fields["default_device_type"].initial = DeviceType.objects.filter(model=NODE_DEVICE_TYPE_NAME).first()
             self.fields["default_device_role"].initial = Role.objects.filter(name=NODE_DEVICE_ROLE_NAME).first()
+
+    def clean_proxmox_remote_url(self):
+        """Require an `https://` URL, since Proxmox VE serves its API only over HTTPS.
+
+        Returns:
+            str: The URL.
+
+        Raises:
+            ValidationError: If the URL does not use `https`.
+        """
+        url = self.cleaned_data["proxmox_remote_url"].strip()
+        if urllib.parse.urlparse(url).scheme != "https":
+            raise forms.ValidationError(
+                "Use an https:// URL. To accept a self-signed or otherwise invalid certificate, turn off Verify SSL."
+            )
+        return url
 
     def clean(self):
         """Apply the pass-through fields to the selected ExternalIntegration before model validation.

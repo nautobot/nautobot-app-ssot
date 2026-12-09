@@ -140,8 +140,19 @@ class ProxmoxDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
         """
         self.logger.info("Connecting to Proxmox VE.")
         client_config = _get_proxmox_client_config(self.config, self.debug)
+        if not client_config.verify_ssl:
+            self.logger.warning(
+                "SSL certificate verification is off for %s, so the certificate is not checked.",
+                client_config.proxmox_uri,
+            )
         client = ProxmoxClient(client_config)
         if not client.is_authenticated:
+            if client.ssl_error:
+                self.logger.warning(
+                    "The SSL certificate for %s could not be verified: %s. Turn off Verify SSL to sync anyway.",
+                    client_config.proxmox_uri,
+                    client.ssl_error,
+                )
             self.logger.error("Failed to authenticate with Proxmox VE. Check your credentials and configuration.")
             raise ValueError("Proxmox VE authentication failed.")
         self.source_adapter = ProxmoxDiffSync(

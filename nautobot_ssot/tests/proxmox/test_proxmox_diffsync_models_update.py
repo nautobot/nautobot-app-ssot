@@ -3,6 +3,7 @@
 from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import Device, Interface, Location, LocationType
 from nautobot.extras.models import Status, Tag
+from nautobot.ipam.models import IPAddress, Namespace, Prefix
 from nautobot.virtualization.models import VirtualMachine
 
 from nautobot_ssot.integrations.proxmox.constants import SSOT_TAG_NAME
@@ -233,6 +234,50 @@ class TestProxmoxDiffSyncModelsUpdate(ProxmoxSyncTestMixin, TestCase):
         source.sync_to(self._nb_adapter())
 
         self.assertEqual(Device.objects.get(name="pve1").location, self.config.default_location)
+
+    def test_status_change_updates_existing_ip_and_prefix(self):
+        """Changing the status of an IP and Prefix updates the existing objects."""
+        for status_name in ("Active", "Reserved"):
+            source = self._source()
+            self._seed_cluster(source)
+            source.add(
+                source.ip_address(
+                    host="10.0.10.50", mask_length=24, status__name=status_name, vm_interfaces=[], interfaces=[]
+                )
+            )
+            source.add(
+                source.prefix(
+                    network="10.0.10.0",
+                    prefix_length=24,
+                    namespace__name="Global",
+                    status__name=status_name,
+                    type="network",
+                )
+            )
+            source.sync_to(self._nb_adapter())
+
+        self.assertEqual(IPAddress.objects.get(host="10.0.10.50").status.name, "Reserved")
+        self.assertEqual(Prefix.objects.get(network="10.0.10.0", prefix_length=24).status.name, "Reserved")
+
+    def test_sync_sets_status_on_existing_prefix(self):
+        """A Prefix created outside the sync takes the status Proxmox VE reports for it."""
+        Prefix.objects.create(
+            network="10.0.10.0",
+            prefix_length=24,
+            namespace=Namespace.objects.get(name="Global"),
+            status=Status.objects.get(name="Deprecated"),
+            type="network",
+        )
+        source = self._source()
+        self._seed_cluster(source)
+        source.add(
+            source.prefix(
+                network="10.0.10.0", prefix_length=24, namespace__name="Global", status__name="Active", type="network"
+            )
+        )
+        source.sync_to(self._nb_adapter())
+
+        self.assertEqual(Prefix.objects.get(network="10.0.10.0", prefix_length=24).status.name, "Active")
 
     def test_tag_model_update(self):
         """Changing a Tag's description on re-sync updates the Nautobot Tag."""

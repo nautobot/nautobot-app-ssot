@@ -325,7 +325,7 @@ class ProxmoxDiffSync(Adapter):
             for raw_tag in re.split(r"[;,]", resource["tags"]):
                 raw_tag = raw_tag.strip()
                 if raw_tag:
-                    self.get_or_instantiate(self.tag, {"name": raw_tag}, {"description": ""})
+                    self.get_or_instantiate(self.tag, {"name": raw_tag}, {"description": "", "proxmox_tag": True})
                     tags.append({"name": raw_tag})
         return sorted(tags, key=lambda item: item["name"].lower())
 
@@ -550,9 +550,8 @@ class ProxmoxDiffSync(Adapter):
                 "network": prefix_network,
                 "prefix_length": int(prefix_length),
                 "namespace__name": GLOBAL_NAMESPACE_NAME,
-                "status__name": ACTIVE_STATUS_NAME,
             },
-            {"type": NETWORK_PREFIX_TYPE},
+            {"type": NETWORK_PREFIX_TYPE, "status__name": ACTIVE_STATUS_NAME},
         )
 
         ip_info = self.ip_address_map.setdefault(
@@ -595,9 +594,9 @@ class ProxmoxDiffSync(Adapter):
                 {
                     "host": ip,
                     "mask_length": info["mask_length"],
-                    "status__name": info["status__name"],
                 },
                 {
+                    "status__name": info["status__name"],
                     "vm_interfaces": sorted(
                         info["vm_interfaces"], key=lambda item: item["virtual_machine__name"].lower()
                     ),

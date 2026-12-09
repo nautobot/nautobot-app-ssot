@@ -3,8 +3,8 @@
 import random
 from typing import Annotated, List, Optional
 
-from diffsync import DiffSyncModel
 from diffsync.enum import DiffSyncModelFlags
+from diffsync.exceptions import ObjectCrudException
 from django.contrib.contenttypes.models import ContentType
 from nautobot.core.choices import ColorChoices
 from nautobot.dcim.models import Device, Interface
@@ -22,6 +22,7 @@ from nautobot_ssot.contrib import (
     CustomFieldAnnotation,
     CustomRelationshipAnnotation,
     NautobotModel,
+    ObjectMetadataAnnotation,
     RelationshipSideEnum,
 )
 from nautobot_ssot.contrib.typeddicts import InterfaceDict, TagDict
@@ -30,9 +31,14 @@ from nautobot_ssot.integrations.proxmox.constants import (
     NODE_CPU_COUNT_CF,
     NODE_MEMORY_GB_CF,
     NODE_PVE_VERSION_CF,
+    PROXMOX_TAG_METADATA_TYPE,
     SSOT_CUSTOM_FIELD_KEY,
 )
-from nautobot_ssot.integrations.proxmox.diffsync.models.base import ProxmoxModelDiffSync
+from nautobot_ssot.integrations.proxmox.diffsync.models.base import (
+    ProxmoxModelDiffSync,
+    mark_proxmox_tag,
+    proxmox_tags,
+)
 
 
 class InterfacesDict(TypedDict):
@@ -62,8 +68,8 @@ class PrefixModel(ProxmoxModelDiffSync):
 
     _model = Prefix
     _modelname = "prefix"
-    _identifiers = ("network", "prefix_length", "namespace__name", "status__name")
-    _attributes = ("type",)
+    _identifiers = ("network", "prefix_length", "namespace__name")
+    _attributes = ("type", "status__name")
 
     network: str
     prefix_length: int
@@ -91,8 +97,8 @@ class IPAddressModel(ProxmoxModelDiffSync):
 
     _model = IPAddress
     _modelname = "ip_address"
-    _identifiers = ("host", "mask_length", "status__name")
-    _attributes = ("vm_interfaces", "interfaces")
+    _identifiers = ("host", "mask_length")
+    _attributes = ("status__name", "vm_interfaces", "interfaces")
 
     host: str
     mask_length: int
@@ -182,6 +188,29 @@ class DeviceInterfaceModel(ProxmoxModelDiffSync):
         ids = {"name": self.name, "device__name": self.device__name}
         self._defer_links(self.adapter, ids, attrs)
         return super().update(attrs)
+
+    @classmethod
+    def _update_obj_with_parameters(cls, obj, parameters, adapter):
+        """Set the node Device from the config's location, then apply the other parameters.
+
+        Device names are unique only per location, so a lookup by name alone can match several Devices.
+
+        Args:
+            obj (Interface): The Nautobot Interface to update.
+            parameters (dict[str, Any]): The parameters to set on the Interface.
+            adapter (NBAdapter): The Nautobot sync adapter.
+
+        Raises:
+            ObjectCrudException: If the node Device is not found or its name matches several Devices.
+        """
+        parameters = dict(parameters)
+        device_name = parameters.pop("device__name", None)
+        if device_name is not None:
+            device = adapter.get_node_device(device_name, f"interface {parameters.get('name')}")
+            if device is None:
+                raise ObjectCrudException(f"No single node Device named {device_name} for its interface.")
+            obj.device = device
+        super()._update_obj_with_parameters(obj, parameters, adapter)
 
     @staticmethod
     def _defer_links(adapter, ids, attrs):
@@ -407,6 +436,26 @@ class VirtualMachineModel(ProxmoxModelDiffSync):
         }
 
     @classmethod
+    def _update_obj_with_parameters(cls, obj, parameters, adapter):
+        """Update the VM, adding and removing tags one by one so tags made in Nautobot are kept.
+
+        Only Proxmox VE tags that are no longer reported are removed.
+
+        Args:
+            obj (VirtualMachine): The Nautobot VirtualMachine to update.
+            parameters (dict[str, Any]): The parameters to set on the VM.
+            adapter (Adapter): The adapter used to look up related objects in the cache.
+        """
+        parameters = dict(parameters)
+        tags = parameters.pop("tags", None)
+        super()._update_obj_with_parameters(obj, parameters, adapter)
+        if tags is None:
+            return
+        wanted = Tag.objects.filter(name__in=[tag["name"] for tag in tags])
+        obj.tags.remove(*obj.tags.filter(pk__in=proxmox_tags()).exclude(pk__in=wanted))
+        obj.tags.add(*wanted)
+
+    @classmethod
     def get_queryset(cls, adapter):
         """Load existing Proxmox-synced VMs in the cluster this sync reads from Proxmox VE.
 
@@ -486,11 +535,15 @@ class TagModel(ProxmoxModelDiffSync):
     _model = Tag
     _modelname = "tag"
     _identifiers = ("name",)
-    _attributes = ("description",)
+    _attributes = ("description", "proxmox_tag")
     _children = {}
 
     name: str
     description: Optional[str] = ""
+    # True for tags read from Proxmox VE; the SSoT tag and tags made in Nautobot stay unmarked.
+    proxmox_tag: Annotated[Optional[bool], ObjectMetadataAnnotation(metadata_type_name=PROXMOX_TAG_METADATA_TYPE)] = (
+        None
+    )
 
     @classmethod
     def create(cls, adapter, ids, attrs):
@@ -514,7 +567,9 @@ class TagModel(ProxmoxModelDiffSync):
         _new_tag.validated_save()
         _new_tag.content_types.set([ContentType.objects.get_for_model(VirtualMachine)])
         _new_tag.validated_save()
-        return DiffSyncModel.create(adapter=adapter, ids=ids, attrs=attrs)
+        if attrs.get("proxmox_tag"):
+            mark_proxmox_tag(_new_tag)
+        return super(NautobotModel, cls).create(adapter=adapter, ids=ids, attrs=attrs)
 
     def update(self, attrs):
         """Update a Tag in Nautobot.
@@ -530,6 +585,8 @@ class TagModel(ProxmoxModelDiffSync):
         if attrs.get("description"):
             _update_tag.description = attrs["description"]
         _update_tag.validated_save()
+        if attrs.get("proxmox_tag"):
+            mark_proxmox_tag(_update_tag)
         return super(NautobotModel, self).update(attrs)
 
     def delete(self):

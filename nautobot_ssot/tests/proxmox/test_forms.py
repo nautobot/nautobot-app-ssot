@@ -138,6 +138,17 @@ class SSOTProxmoxConfigFormTestCase(TestCase):
         self.assertTrue(self.integration.verify_ssl)
         self.assertEqual(self.integration.timeout, 45)
 
+    def test_remote_url_must_use_https(self):
+        """A remote URL without the https scheme is rejected."""
+        for url in ("http://pve.local:8006", "pve.local:8006"):
+            with self.subTest(url=url):
+                form_data = dict(self.base_form_data)
+                form_data["proxmox_secrets_group"] = self.good_secrets_group.pk
+                form_data["proxmox_remote_url"] = url
+                form = SSOTProxmoxConfigForm(data=form_data)
+                self.assertFalse(form.is_valid())
+                self.assertIn("proxmox_remote_url", form.errors)
+
     def test_secrets_and_secrets_group_are_never_created_by_the_form(self):
         """Saving the form creates no Secret or SecretsGroup objects."""
         secret_count_before = Secret.objects.count()

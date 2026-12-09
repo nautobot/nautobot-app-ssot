@@ -10,6 +10,10 @@ SSOT_TAG_DESCRIPTION = "Object synced at some point from Proxmox VE to Nautobot"
 SSOT_CUSTOM_FIELD_KEY = "last_synced_from_proxmox_on"
 SSOT_CUSTOM_FIELD_LABEL = "Last synced from Proxmox on"
 
+# MetadataType marking Tags that come from Proxmox VE; the sync only adds or removes marked tags on VMs.
+PROXMOX_TAG_METADATA_TYPE = "Proxmox VE Tag"
+PROXMOX_TAG_METADATA_DESCRIPTION = "Tag read from Proxmox VE and managed on VMs by the Proxmox VE sync"
+
 # Custom relationship linking a VirtualMachine to its host node Device (one-to-many).
 HOST_RELATIONSHIP_LABEL = "Proxmox VM Host"
 HOST_RELATIONSHIP_KEY = "proxmox_vm_host"

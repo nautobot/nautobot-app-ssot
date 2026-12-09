@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import urllib3
 from proxmoxer import ProxmoxAPI
 from proxmoxer.core import ResourceException
+from requests.exceptions import SSLError
 
 from nautobot_ssot.exceptions import InvalidUrlScheme
 
@@ -59,6 +60,8 @@ class ProxmoxClient:
         """
         self.config = config
         self.is_authenticated = False
+        # The certificate error from authentication, if the server's certificate failed verification.
+        self.ssl_error = None
         parsed = self._parse_proxmox_uri(config.proxmox_uri)
         self.host = parsed.netloc or parsed.path
         # Token IDs look like ``user@realm!tokenid``; proxmoxer takes the user and token name separately.
@@ -103,6 +106,10 @@ class ProxmoxClient:
             self.api.version.get()
             self.is_authenticated = True
             LOGGER.debug("Proxmox VE client authenticated successfully.")
+        except SSLError as err:
+            self.is_authenticated = False
+            self.ssl_error = str(err)
+            LOGGER.error("Proxmox VE SSL certificate verification failed: %s", err)
         except (ResourceException, OSError) as err:
             self.is_authenticated = False
             LOGGER.error("Failed to authenticate Proxmox VE client: %s", err)

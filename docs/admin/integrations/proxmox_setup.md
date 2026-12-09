@@ -77,8 +77,8 @@ existing Secrets Group.
 3. Create an External Integration and an `SSOTProxmoxConfig` that references it. Remote URL, Verify
    SSL, Timeout, and Secrets Group can then be set on the Config page as described above.
 
-The SSoT tag, custom fields, relationship, statuses, and node Manufacturer/DeviceType/Role are
-created in both cases. The default Location (`Proxmox VE Default Location`) is only created when
+The SSoT tag, custom fields, relationship, statuses, the "Proxmox VE Tag" metadata type, and node
+Manufacturer/DeviceType/Role are created in both cases. The default Location (`Proxmox VE Default Location`) is only created when
 `proxmox_create_default_secrets` is `True`.
 
 !!! note "Secret providers"
@@ -93,6 +93,25 @@ environments:
 export NAUTOBOT_SSOT_PROXMOX_TOKEN_ID="root@pam!nautobot"
 export NAUTOBOT_SSOT_PROXMOX_TOKEN_SECRET="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 ```
+
+### Remote URL and certificates
+
+**Remote URL** must start with `https://`, for example `https://pve.example.com:8006`. Proxmox VE
+serves its API only over HTTPS, so the Config page rejects any other URL.
+
+If Proxmox VE uses a self-signed or otherwise untrusted certificate, turn off certificate
+verification:
+
+1. Go to **Apps → Single Source of Truth → Proxmox VE Config** and open the config.
+2. Click **Edit**.
+3. Clear the **Verify SSL** checkbox and click **Update**.
+
+The setting is saved to the config's External Integration, so you can also clear **Verify SSL** on
+the External Integration under **Extensibility → External Integrations**.
+
+With **Verify SSL** off, every sync logs a warning that the certificate is not checked. With
+**Verify SSL** on, a certificate that fails verification stops the sync, and the job log shows a
+warning with the certificate error.
 
 [nb-secret]: https://docs.nautobot.com/projects/core/en/stable/user-guide/platform-functionality/secret/
 [nb-secretsgroup]: https://docs.nautobot.com/projects/core/en/stable/user-guide/platform-functionality/secret/#secrets-groups
@@ -115,7 +134,7 @@ required.
 | **Use Clusters** (`use_clusters`) | `True` | Place VMs in their Proxmox cluster. If `False`, all VMs go in the default cluster. |
 | **Sync LXC Containers** (`sync_lxc`) | `True` | Include LXC containers as Virtual Machines (in addition to QEMU VMs). |
 | **Sync Nodes as Devices** (`sync_nodes_as_devices`) | `True` | Model Proxmox nodes as Nautobot Devices and link VMs to their host node. |
-| **Sync Proxmox VE Tags** (`sync_proxmox_tags`) | `True` | Copy Proxmox VE tags onto Nautobot Virtual Machines as Tags. |
+| **Sync Proxmox VE Tags** (`sync_proxmox_tags`) | `True` | Add and remove Proxmox VE tags on Nautobot Virtual Machines. Tags added in Nautobot are kept. When turned off, Proxmox VE tags already on VMs stay. See [VM tag ownership](../../user/integrations/proxmox.md#vm-tag-ownership). |
 | **SSoT Tag** (`default_ssot_tag`) | Tag named "SSoT Synced from Proxmox" (pre-created) | Optional. Tag applied to every synced object for visibility in the UI. It does not affect which objects the sync manages; that is determined by the `last_synced_from_proxmox_on` custom field. If the tag is deleted, this field is cleared and the next sync recreates the tag. See [Limitations](../../user/integrations/proxmox.md#limitations). |
 | **VM status map** (`default_vm_status_map`) | see [The three JSON map fields](#the-three-json-map-fields) | Map Proxmox VM states to Nautobot Status names. |
 | **IP status map** (`default_ip_status_map`) | see [The three JSON map fields](#the-three-json-map-fields) | Map IP states to Nautobot Status names. |
@@ -176,7 +195,8 @@ when the integration is enabled. Default:
 #### IP status map
 
 `default_ip_status_map` maps IP states to Nautobot `Status` names. The keys must be exactly
-`PREFERRED` and `UNKNOWN`, and each value must name an existing Status. Default:
+`PREFERRED` and `UNKNOWN`, and each value must name an existing Status. Changing the map updates the
+status of IP addresses that were already synced. Default:
 
 ```json
 {
@@ -231,3 +251,4 @@ filtering, reporting, and automation. To find all objects managed by the integra
 | Node CPU count | Device custom field (Integer) | key `proxmox_cpu_count` |
 | Node memory (GB) | Device custom field (Integer) | key `proxmox_memory_gb` |
 | Cluster type for Proxmox clusters | ClusterType | **Proxmox VE** |
+| Marks Tags read from Proxmox VE, which the sync manages on VMs | Metadata type (Boolean, on Tags) | **Proxmox VE Tag** |
