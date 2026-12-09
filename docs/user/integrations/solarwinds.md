@@ -29,7 +29,7 @@ In order to utilize this integration you must first enable the Job. You can find
 
 ![Job List](../../images/solarwinds_job_list.png)
 
-To enable the Job, open the actions dropdown at the right of the `SolarWinds to Nautobot` Job row and select `Edit job`. You will be presented with the settings for the Job as shown below:
+To enable the Job, hover over the Job row, open the actions dropdown (⋮) that appears at the right of the `SolarWinds to Nautobot` Job row and select `Edit job`. You will be presented with the settings for the Job as shown below:
 
 ![Job Settings](../../images/solarwinds_job_settings.png)
 
