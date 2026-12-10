@@ -233,7 +233,7 @@ This is a job that can be used to sync data from Nautobot to LibreNMS.
 
 When a Device is added to LibreNMS, the job reads the `librenms.snmp` key from the Device's rendered config context. If the key is missing, no SNMP fields are sent and LibreNMS uses its own SNMP defaults. The settings are sent on every add, not only when `force_add` is set.
 
-The config context holds the SNMP version and the options that aren't secret. It names a Secrets Group that holds the community or the SNMPv3 credentials, so no secrets are stored in config context data.
+The config context contains the SNMP version and the options that aren't secret. It also specifies a Secrets Group that contains the community or the SNMPv3 credentials, so no secrets are stored in config context data.
 
 ```json
 {
@@ -254,7 +254,7 @@ The config context holds the SNMP version and the options that aren't secret. It
 | Key | Required | Description |
 |-----|----------|-------------|
 | `version` | Yes | `v1`, `v2c` or `v3`. Sent as `snmpver`. |
-| `secrets_group` | Yes | Name of the Secrets Group holding the SNMP secrets. |
+| `secrets_group` | Yes | Name of the Secrets Group that contains the SNMP secrets. |
 | `port` | No | SNMP port. |
 | `transport` | No | `udp`, `tcp`, `udp6` or `tcp6`. |
 | `authlevel` | No | v3 only. `noAuthNoPriv`, `authNoPriv` or `authPriv`. Defaults to `authPriv`. |
@@ -270,13 +270,13 @@ The Secrets Group needs one secret per field below, each with the access type `S
 | `authpass` | `Authentication Key` | v3 with `authNoPriv` or `authPriv` |
 | `cryptopass` | `Private Key` | v3 with `authPriv` |
 
-Secrets are read with the Device as context, so templated secret parameters work per device.
+The job passes the Device to each secret when it reads the value, so a secret with templated parameters can return a different value for each Device.
 
-If the settings can't be used, the job logs a warning naming the device and skips adding it. This happens when the version or `authlevel` isn't valid, `secrets_group` is not set, the Secrets Group doesn't exist, or a needed secret is missing or can't be read. The device is skipped rather than added without SNMP settings, because LibreNMS would then add it with the wrong credentials, or with no checks at all when `force_add` is set. Fix the settings and run the job again to add it.
+If the settings can't be used, the job logs a warning that includes the device name and doesn't add the device. This happens when the version or `authlevel` isn't valid, `secrets_group` is not set, the Secrets Group doesn't exist, or a needed secret is missing or can't be read. The device is skipped rather than added without SNMP settings, because LibreNMS would then add it with the wrong credentials, or with no checks at all when `force_add` is set. Fix the settings and run the job again to add it.
 
 #### Poller group
 
-The poller group for a new device comes from the Device's `LibreNMS Poller Group` custom field (`librenms_poller_group`), which holds the LibreNMS poller group ID. When the custom field is empty, the job's `poller_group` value is used. When neither is set, no poller group is sent and LibreNMS uses its default group. Like the SNMP settings, the poller group is sent on every add.
+The poller group for a new device comes from the Device's `LibreNMS Poller Group` custom field (`librenms_poller_group`), which contains the LibreNMS poller group ID. When the custom field is empty, the job's `poller_group` value is used. When neither is set, no poller group is sent and LibreNMS uses its default group. Like the SNMP settings, the poller group is sent on every add.
 
 From Nautobot into LibreNMS, the app synchronizes devices, and Locations. Here is a table showing the data mappings when syncing from Nautobot to LibreNMS.
 

@@ -236,7 +236,8 @@ class TestLibrenmsDevice(TestCase):
         mock_adapter = MagicMock(spec=Adapter)
         mock_adapter.job = MagicMock()
         mock_adapter.lnms_api = MagicMock()
-        mock_adapter.dict.return_value = {"device": {"test-device": attrs}}
+        mock_adapter.job.poller_group = None
+        mock_adapter.job.source_adapter.dict.return_value = {"device": {"test-device": attrs}}
 
         LibrenmsDevice.create(mock_adapter, ids, attrs)
 

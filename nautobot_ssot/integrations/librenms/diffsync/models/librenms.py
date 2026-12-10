@@ -61,7 +61,11 @@ class LibrenmsDevice(Device):
         if attrs["status"] == "Active" or attrs["status"] == "Staged":
             device_data = adapter.job.source_adapter.dict()["device"][ids["name"]]
             if device_data.get("ip_address"):
-                extra_fields = cls._get_extra_fields(adapter, ids["name"])
+                # Use the Device that the Nautobot adapter loaded. Device names are not unique, so a lookup by
+                # name could read the SNMP secrets of a different Device or update the wrong Device.
+                device_id = device_data.get("uuid")
+                nautobot_device = NautobotDevice.objects.filter(id=device_id).first() if device_id else None
+                extra_fields = cls._get_extra_fields(adapter, ids["name"], nautobot_device)
                 if extra_fields is None:
                     return super().create(adapter=adapter, ids=ids, attrs=attrs)
                 device = {
@@ -78,10 +82,9 @@ class LibrenmsDevice(Device):
                 response = adapter.lnms_api.create_librenms_device(device)
                 if response.get("status") == "error":
                     adapter.job.logger.error(f"Error creating device in LibreNMS: {response['message']}")
-                elif response.get("status") == "ok" and response.get("devices"):
+                elif response.get("status") == "ok" and response.get("devices") and nautobot_device is not None:
                     # Get the device ID from the first device in the devices array
                     librenms_device_id = response["devices"][0]["device_id"]
-                    nautobot_device = NautobotDevice.objects.get(name=ids["name"])
                     nautobot_device.custom_field_data["librenms_device_id"] = librenms_device_id
                     nautobot_device.save()
             else:
@@ -94,12 +97,11 @@ class LibrenmsDevice(Device):
         return super().create(adapter=adapter, ids=ids, attrs=attrs)
 
     @staticmethod
-    def _get_extra_fields(adapter, name):
-        """Return the SNMP and poller group fields for a new LibreNMS device, or None to skip it.
+    def _get_extra_fields(adapter, name, nautobot_device):
+        """Return the SNMP and poller group fields for a new LibreNMS device, or None to skip the device.
 
-        Only called for devices being added, so the config context query runs once per new device.
+        This method is only called for devices being added, so the config context query runs once for each new device.
         """
-        nautobot_device = NautobotDevice.objects.filter(name=name).first()
         fields = {}
         if nautobot_device is not None:
             try:

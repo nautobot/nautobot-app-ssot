@@ -10,7 +10,7 @@ SNMP_AUTH_LEVELS = ("noAuthNoPriv", "authNoPriv", "authPriv")
 
 
 class SnmpSettingsError(Exception):
-    """A Device has LibreNMS SNMP settings that can't be used."""
+    """Raised when a Device's LibreNMS SNMP settings can't be used."""
 
 
 def _get_snmp_secret(secrets_group, secret_type, device):
@@ -41,7 +41,7 @@ def get_snmp_settings(device):
         dict: Fields for the LibreNMS add device API, or an empty dict when the Device has no SNMP settings.
 
     Raises:
-        SnmpSettingsError: The settings exist but are invalid, or a Secrets Group or secret is missing.
+        SnmpSettingsError: The settings exist but are invalid, or a Secrets Group or secret is missing or can't be read.
     """
     librenms_context = device.get_config_context().get("librenms")
     snmp = librenms_context.get("snmp") if isinstance(librenms_context, dict) else None
@@ -95,9 +95,10 @@ def _get_v3_settings(snmp, secrets_group, device):
 
 
 def get_poller_group(device, default=None):
-    """Return the LibreNMS poller group id for a Device.
+    """Return the LibreNMS poller group ID for a Device.
 
-    The `librenms_poller_group` custom field wins. When it is empty, `default` is used.
+    The value of the Device's `librenms_poller_group` custom field is used first. If the custom field is empty, or
+    there is no Device, `default` is returned.
     """
     if device is not None:
         value = device.custom_field_data.get(POLLER_GROUP_CUSTOM_FIELD)

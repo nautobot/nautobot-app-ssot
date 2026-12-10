@@ -4,13 +4,20 @@ import os
 from unittest.mock import MagicMock, patch
 
 from diffsync import Adapter
+from django.apps import apps as django_apps
+from django.contrib.contenttypes.models import ContentType
 from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import Device, DeviceType, Location, LocationType, Manufacturer
-from nautobot.extras.choices import SecretsGroupAccessTypeChoices, SecretsGroupSecretTypeChoices
-from nautobot.extras.models import Role, Secret, SecretsGroup, SecretsGroupAssociation, Status
+from nautobot.extras.choices import (
+    CustomFieldTypeChoices,
+    SecretsGroupAccessTypeChoices,
+    SecretsGroupSecretTypeChoices,
+)
+from nautobot.extras.models import CustomField, Role, Secret, SecretsGroup, SecretsGroupAssociation, Status
 
 from nautobot_ssot.integrations.librenms.diffsync.models.librenms import LibrenmsDevice
 from nautobot_ssot.integrations.librenms.jobs import LibrenmsDataTarget
+from nautobot_ssot.integrations.librenms.signals import nautobot_database_ready_callback
 from nautobot_ssot.integrations.librenms.utils.add_device import (
     POLLER_GROUP_CUSTOM_FIELD,
     SnmpSettingsError,
@@ -71,9 +78,8 @@ def make_secrets_group(name, secret_types):
     return secrets_group
 
 
-@patch.dict(os.environ, SECRET_ENV)
-class TestLibrenmsDeviceCreateSnmp(TestCase):
-    """Test the SNMP and poller group fields in the LibreNMS add device payload."""
+class LibrenmsDeviceCreateTestCase(TestCase):
+    """Base test case that creates a Device and a mock adapter for LibrenmsDevice.create() tests."""
 
     def setUp(self):
         """Create the Device and a mock adapter."""
@@ -85,8 +91,14 @@ class TestLibrenmsDeviceCreateSnmp(TestCase):
         self.adapter.job.force_add = False
         self.adapter.job.ping_fallback = False
         self.adapter.job.poller_group = None
-        self.adapter.job.source_adapter.dict.return_value = {"device": {DEVICE_NAME: {"ip_address": "10.0.0.1"}}}
+        self.set_source_device(self.device)
         self.adapter.lnms_api.create_librenms_device.return_value = ADD_LIBRENMS_DEVICE_SUCCESS
+
+    def set_source_device(self, device):
+        """Make the Nautobot adapter data point to the given Device, as the Nautobot adapter does on load."""
+        self.adapter.job.source_adapter.dict.return_value = {
+            "device": {DEVICE_NAME: {"ip_address": "10.0.0.1", "uuid": device.id}}
+        }
 
     def set_snmp_context(self, snmp):
         """Put SNMP settings in the Device's local config context."""
@@ -111,6 +123,18 @@ class TestLibrenmsDeviceCreateSnmp(TestCase):
         warning = self.adapter.job.logger.warning.call_args.args[0]
         self.assertIn(DEVICE_NAME, warning)
         self.assertIn(message, warning)
+        self.assert_no_secret_logged()
+
+    def assert_no_secret_logged(self):
+        """Check that no secret value appears in any log message."""
+        logged = " ".join(str(log_call) for log_call in self.adapter.job.logger.mock_calls)
+        for value in SECRET_ENV.values():
+            self.assertNotIn(value, logged)
+
+
+@patch.dict(os.environ, SECRET_ENV)
+class TestLibrenmsDeviceCreateSnmp(LibrenmsDeviceCreateTestCase):
+    """Test the SNMP and poller group fields in the LibreNMS add device payload."""
 
     def test_no_config_context(self):
         """A Device without librenms settings gets the same payload as before."""
@@ -207,6 +231,96 @@ class TestLibrenmsDeviceCreateSnmp(TestCase):
         self.adapter.job.poller_group = 3
         self.adapter.lnms_api.create_librenms_device.return_value = {}
         self.assertEqual(self.create_and_get_payload(), {**BASE_PAYLOAD, "poller_group": 3})
+
+
+@patch.dict(os.environ, SECRET_ENV)
+class TestLibrenmsDeviceCreateSnmpVersions(LibrenmsDeviceCreateTestCase):
+    """Test the payload for each SNMP version and auth level, and the Device the settings come from."""
+
+    def test_v1_payload(self):
+        """SNMP v1 sends the community from the Secrets Group."""
+        make_secrets_group("LibreNMS v1", [SecretsGroupSecretTypeChoices.TYPE_SECRET])
+        self.set_snmp_context({"version": "v1", "secrets_group": "LibreNMS v1"})
+        self.assertEqual(self.create_and_get_payload(), {**BASE_PAYLOAD, "snmpver": "v1", "community": "public-test"})
+
+    def test_v3_auth_no_priv_payload(self):
+        """SNMP v3 authNoPriv sends the auth password and algorithm but no privacy fields."""
+        make_secrets_group(
+            "LibreNMS v3 auth",
+            [SecretsGroupSecretTypeChoices.TYPE_USERNAME, SecretsGroupSecretTypeChoices.TYPE_AUTHKEY],
+        )
+        self.set_snmp_context(
+            {
+                "version": "v3",
+                "secrets_group": "LibreNMS v3 auth",
+                "authlevel": "authNoPriv",
+                "authalgo": "SHA",
+                "cryptoalgo": "AES",
+            }
+        )
+        expected = {
+            **BASE_PAYLOAD,
+            "snmpver": "v3",
+            "authlevel": "authNoPriv",
+            "authname": "snmpuser",
+            "authpass": "authsecret",
+            "authalgo": "SHA",
+        }
+        self.assertEqual(self.create_and_get_payload(), expected)
+
+    def test_v3_authlevel_defaults_to_auth_priv(self):
+        """SNMP v3 without an authlevel uses authPriv."""
+        make_secrets_group(
+            "LibreNMS v3 default",
+            [
+                SecretsGroupSecretTypeChoices.TYPE_USERNAME,
+                SecretsGroupSecretTypeChoices.TYPE_AUTHKEY,
+                SecretsGroupSecretTypeChoices.TYPE_PRIVKEY,
+            ],
+        )
+        self.set_snmp_context({"version": "v3", "secrets_group": "LibreNMS v3 default"})
+        payload = self.create_and_get_payload()
+        self.assertEqual(payload["authlevel"], "authPriv")
+        self.assertEqual(payload["cryptopass"], "privsecret")
+
+    def test_settings_come_from_loaded_device(self):
+        """With two Devices of the same name, the settings come from the Device the Nautobot adapter loaded."""
+        make_secrets_group("LibreNMS v2c", [SecretsGroupSecretTypeChoices.TYPE_SECRET])
+        self.set_snmp_context({"version": "v2c", "secrets_group": "Missing Group"})
+        other_location = Location.objects.create(
+            name="Other Location", location_type=self.device.location.location_type, status=self.device.status
+        )
+        other_device = Device.objects.create(
+            name=DEVICE_NAME,
+            status=self.device.status,
+            device_type=self.device.device_type,
+            location=other_location,
+            role=self.device.role,
+            local_config_context_data={"librenms": {"snmp": {"version": "v2c", "secrets_group": "LibreNMS v2c"}}},
+        )
+        self.set_source_device(other_device)
+        self.assertEqual(self.create_and_get_payload(), {**BASE_PAYLOAD, "snmpver": "v2c", "community": "public-test"})
+
+    def test_missing_secret_not_logged(self):
+        """The secrets that were read before a missing secret don't appear in the logs."""
+        make_secrets_group(
+            "LibreNMS v3 no priv",
+            [SecretsGroupSecretTypeChoices.TYPE_USERNAME, SecretsGroupSecretTypeChoices.TYPE_AUTHKEY],
+        )
+        self.set_snmp_context({"version": "v3", "secrets_group": "LibreNMS v3 no priv"})
+        self.assert_skipped('secret type "private-key"')
+
+
+class TestLibrenmsPollerGroupCustomField(TestCase):
+    """Test the custom field that the LibreNMS integration creates for the poller group."""
+
+    def test_signal_creates_poller_group_custom_field(self):
+        """The database ready callback creates the poller group custom field on Device."""
+        CustomField.objects.filter(key=POLLER_GROUP_CUSTOM_FIELD).delete()
+        nautobot_database_ready_callback(sender=None, apps=django_apps)
+        custom_field = CustomField.objects.get(key=POLLER_GROUP_CUSTOM_FIELD)
+        self.assertEqual(custom_field.type, CustomFieldTypeChoices.TYPE_INTEGER)
+        self.assertIn(ContentType.objects.get_for_model(Device), custom_field.content_types.all())
 
 
 class TestGetSnmpSettings(TestCase):
