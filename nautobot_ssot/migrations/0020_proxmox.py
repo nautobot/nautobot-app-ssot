@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("dcim", "0081_alter_device_device_redundancy_group_priority_and_more"),
         ("extras", "0132_approval_workflow_seed_data"),
-        ("ipam", "0056_alter_vrfdeviceassignment_ordering_vrfprefixassignment_ordering"),
+        ("ipam", "0055_rename_ipaddress_ip_version_host_mask_length_ipam_ipaddr_ip_vers_d82ba5_idx_and_more"),
         ("nautobot_ssot", "0019_backfill_infoblox_cf_grouping"),
         ("virtualization", "0030_alter_virtualmachine_local_config_context_data_owner_content_type_and_more"),
     ]
