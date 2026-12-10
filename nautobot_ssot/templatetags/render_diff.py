@@ -12,7 +12,7 @@ register = template.Library()
 
 _PAGE_PARAM = "page"
 
-# The sync detail template wires these buttons up to open or close every <details> in the tree.
+# sync_retrieve.html adds a click handler to these buttons that opens or closes every <details> in the tree.
 _DIFF_TOGGLE_BUTTONS = mark_safe(  # noqa: S308
     '<div class="mb-2">'
     '<button type="button" class="btn btn-sm btn-secondary me-1" data-diff-toggle="expand">'
@@ -78,8 +78,8 @@ def render_diff_recursive(diff):
             * device
               + ams01
 
-    Each model type with objects, and each object with attributes or children, is wrapped in an open
-    <details> element so it can be collapsed in the browser.
+    Each model type that has objects, and each object that has attributes or children, is wrapped in a
+    `<details open>` element. Everything starts expanded, and the reader can collapse any item in the browser.
     """
     result = ""
     for record_type, children in diff.items():

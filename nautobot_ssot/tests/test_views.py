@@ -139,7 +139,7 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
         self.assertIn("<details open><summary>region</summary>", content)
         self.assertIn('data-diff-toggle="expand"', content)
         self.assertIn('data-diff-toggle="collapse"', content)
-        # The script that drives the buttons comes from the sync detail template.
+        # The click handler for the buttons is in the sync detail template.
         self.assertIn('closest("[data-diff-toggle]")', content)
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
