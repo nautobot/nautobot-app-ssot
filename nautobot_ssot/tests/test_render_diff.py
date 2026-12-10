@@ -6,6 +6,7 @@ from nautobot.apps.testing import TestCase
 from nautobot.apps.views import EnhancedPaginator
 
 from nautobot_ssot.templatetags.render_diff import (
+    _DIFF_TOGGLE_BUTTONS,
     _flatten_diff,
     _group_flat_items,
     _render_pagination_controls,
@@ -20,7 +21,7 @@ test_params = [
                 "Catalonia": {"+": {"parent_name": None}, "-": {"parent_name": "Europe"}},
             }
         },
-        '<ul><li>region<ul><li class="diff-changed">Catalonia<ul><li class="diff-added">parent_name: None</li><li class="diff-subtracted">parent_name: Europe</li></ul></li></ul></li></ul>',
+        '<ul><li><details open><summary>region</summary><ul><li class="diff-changed"><details open><summary>Catalonia</summary><ul><li class="diff-added">parent_name: None</li><li class="diff-subtracted">parent_name: Europe</li></ul></details></li></ul></details></li></ul>',
     ),
     (
         {
@@ -35,7 +36,7 @@ test_params = [
                 },
             }
         },
-        '<ul><li>region<ul><li class="diff-added">Barcelona<ul><li class="diff-added">cfs: {&#x27;asw_owner&#x27;: &#x27;&#x27;}</li><li class="diff-added">slug: barcelona</li><li class="diff-added">description: </li><li class="diff-added">parent_name: Catalonia</li></ul></li></ul></li></ul>',
+        '<ul><li><details open><summary>region</summary><ul><li class="diff-added"><details open><summary>Barcelona</summary><ul><li class="diff-added">cfs: {&#x27;asw_owner&#x27;: &#x27;&#x27;}</li><li class="diff-added">slug: barcelona</li><li class="diff-added">description: </li><li class="diff-added">parent_name: Catalonia</li></ul></details></li></ul></details></li></ul>',
     ),
     (
         {
@@ -47,7 +48,7 @@ test_params = [
                 },
             }
         },
-        '<ul><li>model_name<ul><li class="diff-subtracted">element<ul><li class="diff-subtracted">cfs: {&#x27;this is a XSS&#x27;: &#x27;&lt;script&gt;alert(document.cookie)&lt;/script&gt;&#x27;}</li></ul></li></ul></li></ul>',
+        '<ul><li><details open><summary>model_name</summary><ul><li class="diff-subtracted"><details open><summary>element</summary><ul><li class="diff-subtracted">cfs: {&#x27;this is a XSS&#x27;: &#x27;&lt;script&gt;alert(document.cookie)&lt;/script&gt;&#x27;}</li></ul></details></li></ul></details></li></ul>',
     ),
     (
         {
@@ -59,7 +60,7 @@ test_params = [
                 },
             }
         },
-        '<ul><li>model_name<ul><li class="diff-subtracted">element<ul><li class="diff-subtracted">description: &lt;script&gt;alert(document.cookie)&lt;/script&gt;</li></ul></li></ul></li></ul>',
+        '<ul><li><details open><summary>model_name</summary><ul><li class="diff-subtracted"><details open><summary>element</summary><ul><li class="diff-subtracted">description: &lt;script&gt;alert(document.cookie)&lt;/script&gt;</li></ul></details></li></ul></details></li></ul>',
     ),
 ]
 
@@ -69,9 +70,37 @@ class TestRenderDiff(TestCase):
 
     def test_render_diff_as_expected(self):
         """Testing expected escaped and rendered HTML."""
-        for input_dict, rendered_diff in test_params:
+        for input_dict, rendered_tree in test_params:
             with self.subTest():
-                self.assertEqual(render_diff(input_dict), rendered_diff)
+                self.assertEqual(
+                    render_diff(input_dict),
+                    f'<div class="diff-tree">{_DIFF_TOGGLE_BUTTONS}{rendered_tree}</div>',
+                )
+
+    def test_render_diff_toggle_buttons(self):
+        """The rendered diff has expand all and collapse all buttons."""
+        result = render_diff({"region": {"ams": {"+": {"name": "Amsterdam"}}}})
+        self.assertIn('data-diff-toggle="expand"', result)
+        self.assertIn('data-diff-toggle="collapse"', result)
+
+    def test_render_diff_object_without_details(self):
+        """An object with no attributes or children is not collapsible."""
+        result = render_diff({"region": {"ams": {"+": {}}}})
+        self.assertIn('<ul><li class="diff-added">ams</li></ul>', result)
+        self.assertEqual(result.count("<details open>"), 1)
+
+    def test_render_diff_model_type_without_objects(self):
+        """A model type with no objects is not collapsible."""
+        html = render_diff({"region": {}})
+        self.assertIn("<li>region</li>", html)
+        self.assertNotIn("<summary>region</summary>", html)
+
+    def test_render_diff_escapes_summary_text(self):
+        """Model type and object names are escaped in the summary text."""
+        html = render_diff({"<script>type</script>": {"<script>obj</script>": {"+": {"name": "a"}}}})
+        self.assertNotIn("<script>", html)
+        self.assertIn("<summary>&lt;script&gt;type&lt;/script&gt;</summary>", html)
+        self.assertIn("<summary>&lt;script&gt;obj&lt;/script&gt;</summary>", html)
 
     def test_render_diff_empty(self):
         """Empty diff returns empty string."""

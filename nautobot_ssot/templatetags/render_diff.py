@@ -12,6 +12,48 @@ register = template.Library()
 
 _PAGE_PARAM = "page"
 
+# sync_retrieve.html adds a click handler to these buttons that opens or closes every <details> in the tree.
+_DIFF_TOGGLE_BUTTONS = mark_safe(  # noqa: S308
+    '<div class="mb-2">'
+    '<button type="button" class="btn btn-sm btn-secondary me-1" data-diff-toggle="expand">'
+    '<span class="mdi mdi-unfold-more-horizontal" aria-hidden="true"></span> Expand all</button>'
+    '<button type="button" class="btn btn-sm btn-secondary" data-diff-toggle="collapse">'
+    '<span class="mdi mdi-unfold-less-horizontal" aria-hidden="true"></span> Collapse all</button>'
+    "</div>"
+)
+
+
+def _render_diff_object(child, child_diffs):
+    """Render one object in a DiffSync diff, with its attributes and nested children."""
+    if "+" in child_diffs and "-" not in child_diffs:
+        child_class = "diff-added"
+    elif "-" in child_diffs and "+" not in child_diffs:
+        child_class = "diff-subtracted"
+    elif not child_diffs.get("+") and not child_diffs.get("-"):
+        child_class = "diff-unchanged"
+    else:
+        child_class = "diff-changed"
+    grandchild_result = ""
+    for attr, value in child_diffs.get("+", {}).items():
+        grandchild_result += format_html('<li class="diff-added">{}: {}</li>', attr, value)
+
+    for attr, value in child_diffs.get("-", {}).items():
+        grandchild_result += format_html('<li class="diff-subtracted">{}: {}</li>', attr, value)
+
+    nested = {k: v for k, v in child_diffs.items() if k not in ("+", "-")}
+    if nested:
+        grandchild_result += render_diff_recursive(nested)
+
+    if not grandchild_result:
+        # Nothing to expand, so skip the toggle.
+        return format_html('<li class="{}">{}</li>', child_class, child)
+    return format_html(
+        '<li class="{}"><details open><summary>{}</summary><ul>{}</ul></details></li>',
+        child_class,
+        child,
+        mark_safe(grandchild_result),  # noqa: S308
+    )
+
 
 def render_diff_recursive(diff):
     """Recursively render a DiffSync diff dictionary representation to nested list elements.
@@ -35,33 +77,23 @@ def render_diff_recursive(diff):
             - name: amsterdam
             * device
               + ams01
+
+    Each model type that has objects, and each object that has attributes or children, is wrapped in a
+    `<details open>` element. Everything starts expanded, and the reader can collapse any item in the browser.
     """
     result = ""
     for record_type, children in diff.items():
         child_result = ""
         for child, child_diffs in children.items():
-            if "+" in child_diffs and "-" not in child_diffs:
-                child_class = "diff-added"
-            elif "-" in child_diffs and "+" not in child_diffs:
-                child_class = "diff-subtracted"
-            elif not child_diffs.get("+") and not child_diffs.get("-"):
-                child_class = "diff-unchanged"
-            else:
-                child_class = "diff-changed"
-            child_result += format_html('<li class="{}">{}<ul>', child_class, child)
-
-            for attr, value in child_diffs.get("+", {}).items():
-                child_result += format_html('<li class="diff-added">{}: {}</li>', attr, value)
-
-            for attr, value in child_diffs.get("-", {}).items():
-                child_result += format_html('<li class="diff-subtracted">{}: {}</li>', attr, value)
-
-            nested = {k: v for k, v in child_diffs.items() if k not in ("+", "-")}
-            if nested:
-                child_result += render_diff_recursive(nested)
-
-            child_result += "</ul></li>"
-        result += format_html("<li>{}<ul>{}</ul></li>", record_type, mark_safe(child_result))  # noqa: S308
+            child_result += _render_diff_object(child, child_diffs)
+        if child_result:
+            result += format_html(
+                "<li><details open><summary>{}</summary><ul>{}</ul></details></li>",
+                record_type,
+                mark_safe(child_result),  # noqa: S308
+            )
+        else:
+            result += format_html("<li>{}</li>", record_type)
     return result
 
 
@@ -71,7 +103,11 @@ def render_diff(diff):
     if not diff:
         return ""
     html_text = render_diff_recursive(diff)
-    return format_html("<ul>{}</ul>", mark_safe(html_text))  # noqa: S308
+    return format_html(
+        '<div class="diff-tree">{}<ul>{}</ul></div>',
+        _DIFF_TOGGLE_BUTTONS,
+        mark_safe(html_text),  # noqa: S308
+    )
 
 
 def _flatten_diff(diff):

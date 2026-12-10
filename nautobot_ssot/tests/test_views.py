@@ -129,6 +129,20 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
         self.assertHttpStatus(response, 200)
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_sync_diff_tab_collapsible_tree(self):
+        self.add_permissions("nautobot_ssot.view_sync")
+        self.sync.diff = {"region": {"ams": {"+": {"name": "Amsterdam"}}}}
+        self.sync.save()
+
+        url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": self.sync.pk})
+        content = self.client.get(url).content.decode()
+        self.assertIn("<details open><summary>region</summary>", content)
+        self.assertIn('data-diff-toggle="expand"', content)
+        self.assertIn('data-diff-toggle="collapse"', content)
+        # The click handler for the buttons is in the sync detail template.
+        self.assertIn('closest("[data-diff-toggle]")', content)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
     def test_sync_diff_tab_collapse_targets_panel_body(self):
         self.add_permissions("nautobot_ssot.view_sync")
 
