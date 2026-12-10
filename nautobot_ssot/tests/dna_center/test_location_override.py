@@ -222,7 +222,7 @@ class TestNautobotDeviceLocationOverride(LocationOverrideTestCase):
     """Test NautobotDevice create and update with a Location Override."""
 
     def device_attrs(self):
-        """Return attributes for a Device that sits in the override."""
+        """Return attributes for a Device that is assigned to the override."""
         return {
             "area": "NY",
             "site": "Lab",
@@ -276,7 +276,7 @@ class TestNautobotDeviceLocationOverride(LocationOverrideTestCase):
         self.assertEqual(device.location, self.override)
 
     def test_update_keeps_location_without_location_attrs(self):
-        """Updating other fields leaves the Device Location alone."""
+        """Updating other fields doesn't change the Device Location."""
         device = self.create_device(name="leaf1.abc.inc", location=self.other_floor)
         adapter = NautobotAdapter(job=self.job, sync=None, location_override=self.override)
         adapter.load_devices()
@@ -302,10 +302,16 @@ class TestLocationOverrideValidation(LocationOverrideTestCase):
         )
 
     def test_override_with_device_content_type(self):
-        """An override whose LocationType allows Devices passes."""
+        """An override whose LocationType allows Devices doesn't raise an error."""
+        self.job.validate_locationtypes()
+
+    def test_override_skips_location_type_hierarchy_checks(self):
+        """With an override, LocationTypes that aren't related don't raise an error."""
+        self.job.area_loctype = LocationType.objects.create(name="Region", nestable=False)
+        self.job.building_loctype = LocationType.objects.create(name="Site")
         self.job.validate_locationtypes()
 
     def test_no_override(self):
-        """Validation passes when no override is set."""
+        """Validation doesn't raise an error when no override is set."""
         self.job.location_override = None
         self.job.validate_locationtypes()

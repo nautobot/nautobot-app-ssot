@@ -3,12 +3,11 @@
 from ast import literal_eval
 
 from diffsync.enum import DiffSyncFlags
-from django.contrib.contenttypes.models import ContentType
 from django.templatetags.static import static
 from django.urls import reverse
 from nautobot.apps.jobs import BooleanVar, JSONVar, ObjectVar, StringVar
 from nautobot.core.celery import register_jobs
-from nautobot.dcim.models import Controller, Device, Location, LocationType
+from nautobot.dcim.models import Controller, Location, LocationType
 from nautobot.extras.choices import (
     SecretsGroupAccessTypeChoices,
     SecretsGroupSecretTypeChoices,
@@ -68,7 +67,7 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
         display_field="display",
         required=False,
         label="Location Override",
-        description="Assign every imported Device to this Location. Areas, Buildings, and Floors are not synced when set.",
+        description="Assign every imported Device to this Location. When this is set, the Job does not sync Areas, Buildings, or Floors.",
     )
     location_map = JSONVar(
         label="Location Mapping",
@@ -179,6 +178,11 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
 
     def validate_locationtypes(self):
         """Validate the LocationTypes specified are related and configured correctly."""
+        if self.location_override:
+            # With an override the Job doesn't use the Area, Building, and Floor LocationTypes, so it checks only the
+            # LocationType of the override.
+            self.validate_location_override()
+            return
         if not self.area_loctype.nestable:
             self.logger.error("Area LocationType is not nestable.")
             raise ConfigurationError(f"{self.area_loctype.name} LocationType is not nestable.")
@@ -200,19 +204,18 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
             raise ConfigurationError(
                 f"{self.building_loctype.name} is not parent to {self.floor_loctype.name}. Please correct.",
             )
-        if (
-            self.location_override
-            and not self.location_override.location_type.content_types.filter(
-                id=ContentType.objects.get_for_model(Device).id
-            ).exists()
-        ):
+
+    def validate_location_override(self):
+        """Validate that the LocationType of the Location Override allows Devices."""
+        location_type = self.location_override.location_type
+        if not location_type.content_types.filter(app_label="dcim", model="device").exists():
             self.logger.error(
                 "LocationType %s of Location Override %s does not allow Devices.",
-                self.location_override.location_type.name,
+                location_type.name,
                 self.location_override.name,
             )
             raise ConfigurationError(
-                f"{self.location_override.location_type.name} LocationType does not allow Devices. Add the Device ContentType or pick another Location Override.",
+                f"{location_type.name} LocationType does not allow Devices. Add the Device ContentType or pick another Location Override.",
             )
 
     def run(self, *args, **kwargs):

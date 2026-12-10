@@ -59,8 +59,8 @@ class DnaCenterAdapter(Adapter):
             sync (object, optional): DNA Center DiffSync. Defaults to None.
             client (DnaCenterClient): DNA Center API client connection object.
             tenant (Tenant): Tenant to attach to imported objects. Can be set to None for no Tenant to be attached.
-            location_override (Location, optional): Location to assign every Device to. Areas, Buildings, and Floors
-                aren't loaded when set. Defaults to None.
+            location_override (Location, optional): Location to assign every Device to. If set, the adapter does not
+                load Areas, Buildings, or Floors. Defaults to None.
         """
         super().__init__(*args, **kwargs)
         self.job = job
@@ -719,7 +719,8 @@ class DnaCenterAdapter(Adapter):
 
         if self.location_override:
             self.job.logger.info(
-                f"Assigning all Devices to {self.location_override.name} so Areas, Buildings, and Floors won't be loaded."
+                f"Location Override is set, so all Devices are assigned to {self.location_override.name} and Areas, "
+                "Buildings, and Floors are not loaded."
             )
         else:
             self.load_locations()

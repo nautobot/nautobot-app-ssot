@@ -66,8 +66,8 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
             job (DataSource): Nautobot job.
             sync (object, optional): Nautobot DiffSync. Defaults to None.
             tenant (OrmTenant, optional): Tenant defined in Job form that all non-location objects should belong to.
-            location_override (OrmLocation, optional): Location every Device is assigned to. Areas, Buildings, and
-                Floors aren't loaded when set. Defaults to None.
+            location_override (OrmLocation, optional): Location every Device is assigned to. If set, the adapter does
+                not load Areas, Buildings, or Floors. Defaults to None.
         """
         super().__init__(*args, **kwargs)
         self.job = job
@@ -193,9 +193,10 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
             version = None
             if getattr(dev, "software_version"):
                 version = dev.software_version.version
-            bldg_name, floor_name = None, None
+            area_name, bldg_name, floor_name = "", None, None
             if self.location_override:
-                # Match how the DNA Center adapter names the override so repeat runs don't show a diff.
+                # Use the same site and area names that the DNA Center adapter sets for the override, so repeat runs
+                # don't show a diff.
                 bldg_name = dev.location.name
                 area_name = dev.location.parent.name if dev.location.parent else ""
             elif dev.location.location_type == self.job.floor_loctype:

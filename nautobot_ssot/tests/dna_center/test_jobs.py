@@ -224,7 +224,7 @@ class DnaCenterMultiLevelLocationJobTest(TransactionTestCase):  # pylint: disabl
     @patch("nautobot_ssot.integrations.dna_center.jobs.verify_controller_managed_device_group")
     @patch("nautobot_ssot.integrations.dna_center.jobs.DnaCenterClient")
     def test_job_with_location_override(self, mock_client_instance, mock_verify):
-        """Validate every Device goes to the Location Override and no Locations are synced."""
+        """Validate that every Device is assigned to the Location Override and no Locations are synced."""
         mock_verify.return_value = self.cmdg
         mock_client = MagicMock()
         mock_client.get_devices.return_value = DEVICE_FIXTURE
