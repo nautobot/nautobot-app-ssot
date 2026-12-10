@@ -70,11 +70,19 @@ def get_snmp_settings(device):
         fields["community"] = _get_snmp_secret(secrets_group, SecretsGroupSecretTypeChoices.TYPE_SECRET, device)
         return fields
 
+    fields.update(_get_v3_settings(snmp, secrets_group, device))
+    return fields
+
+
+def _get_v3_settings(snmp, secrets_group, device):
+    """Build the SNMPv3 auth and privacy fields for a Device."""
     authlevel = snmp.get("authlevel", "authPriv")
     if authlevel not in SNMP_AUTH_LEVELS:
         raise SnmpSettingsError(f'Unsupported SNMP authlevel "{authlevel}". Use noAuthNoPriv, authNoPriv or authPriv.')
-    fields["authlevel"] = authlevel
-    fields["authname"] = _get_snmp_secret(secrets_group, SecretsGroupSecretTypeChoices.TYPE_USERNAME, device)
+    fields = {
+        "authlevel": authlevel,
+        "authname": _get_snmp_secret(secrets_group, SecretsGroupSecretTypeChoices.TYPE_USERNAME, device),
+    }
     if authlevel in ("authNoPriv", "authPriv"):
         fields["authpass"] = _get_snmp_secret(secrets_group, SecretsGroupSecretTypeChoices.TYPE_AUTHKEY, device)
         if snmp.get("authalgo"):
