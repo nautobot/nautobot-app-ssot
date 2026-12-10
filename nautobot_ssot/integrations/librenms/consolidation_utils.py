@@ -96,9 +96,10 @@ def build_diff_dict(platform_plans, manufacturer_plans) -> dict:
 
 
 def _plan_diff_entry(plan) -> dict:
-    """Before/after pair for one plan row, or {} when nothing is planned."""
+    """Return the diff entry for one plan row: before/after values, a refusal, or {} when nothing is planned."""
     if plan.refusal_reason:
-        # Empty +/- keys style the plan as unchanged. The reason is a nested record under "refused".
+        # Empty "+" and "-" keys make render_diff show the plan as unchanged. The refusal reason is a key
+        # under "refused" so it is displayed as a nested item. The key is display text, not an identifier.
         return {"+": {}, "-": {}, "refused": {plan.refusal_reason: {}}}
 
     removed, added = {}, {}
