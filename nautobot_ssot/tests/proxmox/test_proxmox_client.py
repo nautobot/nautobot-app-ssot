@@ -5,20 +5,26 @@ from unittest.mock import MagicMock, patch
 
 from requests.exceptions import SSLError
 
-from nautobot_ssot.integrations.proxmox.utilities.proxmox_client import ProxmoxClient, ProxmoxConfig
+from nautobot_ssot.exceptions import InvalidUrlScheme
+from nautobot_ssot.integrations.proxmox.utilities.proxmox_client import (
+    ProxmoxClient,
+    ProxmoxClientConfig,
+    url_without_credentials,
+)
 
 
-def _config(token_id="svc@pve!nautobot"):
-    """Build a ProxmoxConfig for client tests.
+def _config(token_id="svc@pve!nautobot", proxmox_uri="https://pve.local:8006"):
+    """Build a ProxmoxClientConfig for client tests.
 
     Args:
         token_id (str): API Token ID in `user@realm!token` form.
+        proxmox_uri (str): The Proxmox VE URL.
 
     Returns:
-        ProxmoxConfig: Client configuration.
+        ProxmoxClientConfig: Client configuration.
     """
-    return ProxmoxConfig(  # nosec
-        proxmox_uri="https://pve.local:8006",
+    return ProxmoxClientConfig(  # nosec
+        proxmox_uri=proxmox_uri,
         token_id=token_id,
         token_secret="00000000-0000-0000-0000-000000000000",
         verify_ssl=False,
@@ -83,18 +89,6 @@ class TestProxmoxClient(unittest.TestCase):
         agent_chain.get.side_effect = OSError("agent not running")
         self.assertEqual(client.get_qemu_agent_interfaces("pve1", 100), [])
 
-    def test_get_node_network_swallows_errors(self, mock_api):
-        """Network read failures return None instead of raising."""
-        client = ProxmoxClient(_config())
-        mock_api.return_value.nodes.return_value.network.get.side_effect = OSError("boom")
-        self.assertIsNone(client.get_node_network("pve1"))
-
-    def test_get_node_status_swallows_errors(self, mock_api):
-        """Status read failures return None instead of raising."""
-        client = ProxmoxClient(_config())
-        mock_api.return_value.nodes.return_value.status.get.side_effect = OSError("boom")
-        self.assertIsNone(client.get_node_status("pve1"))
-
     def test_timeout_passed_to_proxmoxer(self, mock_api):
         """The configured timeout is passed to ProxmoxAPI."""
         ProxmoxClient(_config())
@@ -109,18 +103,6 @@ class TestProxmoxClient(unittest.TestCase):
         mock_api.return_value.cluster.resources.get.assert_called_with(type="vm")
         self.assertIsInstance(client.api, MagicMock)
 
-    def test_get_qemu_config_swallows_errors(self, mock_api):
-        """QEMU config read failures return None instead of raising."""
-        client = ProxmoxClient(_config())
-        mock_api.return_value.nodes.return_value.qemu.return_value.config.get.side_effect = OSError("boom")
-        self.assertIsNone(client.get_qemu_config("pve1", 100))
-
-    def test_get_lxc_config_swallows_errors(self, mock_api):
-        """LXC config read failures return None instead of raising."""
-        client = ProxmoxClient(_config())
-        mock_api.return_value.nodes.return_value.lxc.return_value.config.get.side_effect = OSError("boom")
-        self.assertIsNone(client.get_lxc_config("pve1", 100))
-
     def test_get_cluster_status_propagates_exception(self, mock_api):
         """get_cluster_status() propagates API errors."""
         client = ProxmoxClient(_config())
@@ -134,3 +116,46 @@ class TestProxmoxClient(unittest.TestCase):
         mock_api.return_value.nodes.get.side_effect = OSError("boom")
         with self.assertRaises(OSError):
             client.get_nodes()
+
+    def test_read_errors_return_none_and_keep_the_error(self, mock_api):
+        """A failed node or VM read returns None and keeps the error for the job log."""
+        nodes = mock_api.return_value.nodes.return_value
+        cases = (
+            ("get_node_network", ("pve1",), nodes.network.get),
+            ("get_node_status", ("pve1",), nodes.status.get),
+            ("get_qemu_config", ("pve1", 100), nodes.qemu.return_value.config.get),
+            ("get_lxc_config", ("pve1", 100), nodes.lxc.return_value.config.get),
+        )
+        for method, args, endpoint in cases:
+            with self.subTest(method=method):
+                client = ProxmoxClient(_config())
+                endpoint.side_effect = OSError("403 Forbidden")
+                self.assertIsNone(getattr(client, method)(*args))
+                self.assertEqual(client.last_error, "403 Forbidden")
+
+    def test_only_https_urls_are_accepted(self, mock_api):
+        """A URL without the https scheme raises InvalidUrlScheme."""
+        for url in ("http://pve.local:8006", "pve.local:8006"):
+            with self.subTest(url=url):
+                with self.assertRaises(InvalidUrlScheme):
+                    ProxmoxClient(_config(proxmox_uri=url))
+        mock_api.assert_not_called()
+
+    def test_credentials_in_url_are_not_passed_as_host(self, mock_api):
+        """A `user:password@` part of the URL is left out of the host given to proxmoxer."""
+        ProxmoxClient(_config(proxmox_uri="https://user:pass@pve.local:8006"))
+        self.assertEqual(mock_api.call_args.args[0], "pve.local:8006")
+
+
+class TestUrlWithoutCredentials(unittest.TestCase):
+    """Test cases for `url_without_credentials`."""
+
+    def test_credentials_are_removed(self):
+        """The `user:password@` part is removed and the rest of the URL is kept."""
+        cases = (
+            ("https://user:pass@pve.local:8006/api", "https://pve.local:8006/api"),
+            ("https://pve.local:8006", "https://pve.local:8006"),
+        )
+        for url, expected in cases:
+            with self.subTest(url=url):
+                self.assertEqual(url_without_credentials(url), expected)

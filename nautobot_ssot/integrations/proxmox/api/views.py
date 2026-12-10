@@ -2,10 +2,9 @@
 
 from nautobot.apps.api import NautobotModelViewSet
 
+from nautobot_ssot.integrations.proxmox.api.serializers import SSOTProxmoxConfigSerializer
 from nautobot_ssot.integrations.proxmox.filters import SSOTProxmoxConfigFilterSet
 from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
-
-from .serializers import SSOTProxmoxConfigSerializer
 
 
 class SSOTProxmoxConfigView(NautobotModelViewSet):  # pylint: disable=too-many-ancestors

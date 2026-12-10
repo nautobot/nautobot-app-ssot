@@ -47,7 +47,11 @@ class TestJobsAddIntegrations(TestCase):
     def test_jobs_empty_when_example_jobs_hidden(self):
         """When `hide_example_jobs` is truthy, the example jobs are not registered."""
         self.addCleanup(importlib.reload, ssot_jobs)
-        with patch.dict(settings.PLUGINS_CONFIG["nautobot_ssot"], {"hide_example_jobs": True}):
+        # No integration jobs are registered, so the result does not depend on which integrations are enabled.
+        with (
+            patch.dict(settings.PLUGINS_CONFIG["nautobot_ssot"], {"hide_example_jobs": True}),
+            patch("nautobot_ssot.integrations.utils.each_enabled_integration_module", return_value=[]),
+        ):
             importlib.reload(ssot_jobs)
             self.assertEqual(ssot_jobs.jobs, [])
 

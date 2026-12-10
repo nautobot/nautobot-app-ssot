@@ -10,6 +10,7 @@ from .nautobot_fixtures import (
     _get_node_device_dict,
     _get_virtual_machine_dict,
     _get_vm_interface_dict,
+    _test_vm_key,
     create_default_proxmox_config,
 )
 from .sync_mixin import ProxmoxSyncTestMixin
@@ -23,6 +24,7 @@ __all__ = (
     "_get_device_interface_dict",
     "_get_node_device_dict",
     "_get_vm_interface_dict",
+    "_test_vm_key",
 )
 
 real_path = os.path.dirname(os.path.realpath(__file__))

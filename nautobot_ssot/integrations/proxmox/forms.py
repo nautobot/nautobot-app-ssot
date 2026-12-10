@@ -1,23 +1,20 @@
 """Forms implementation for SSOT Proxmox VE."""
 
-import urllib.parse
-
 from django import forms
 from nautobot.apps.forms import JSONField, StaticSelect2
-from nautobot.dcim.models import DeviceType, Location
+from nautobot.dcim.models import DeviceType
 from nautobot.extras.forms import NautobotFilterForm, NautobotModelForm
 from nautobot.extras.models import Role, SecretsGroup, Tag
 from nautobot.virtualization.models import ClusterType
 
-from .choices import PrimaryIpSortByChoices
-from .constants import (
+from nautobot_ssot.integrations.proxmox.choices import PrimaryIpSortByChoices
+from nautobot_ssot.integrations.proxmox.constants import (
     CLUSTER_TYPE_NAME,
     NODE_DEVICE_ROLE_NAME,
     NODE_DEVICE_TYPE_NAME,
-    NODE_LOCATION_NAME,
     SSOT_TAG_NAME,
 )
-from .models import SSOTProxmoxConfig
+from nautobot_ssot.integrations.proxmox.models import HTTPS_URL_ERROR, SSOTProxmoxConfig, is_https_url
 
 
 class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ancestors
@@ -48,7 +45,7 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
         queryset=SecretsGroup.objects.all(),
         required=True,
         label="Secrets Group",
-        help_text="Existing Secrets Group holding the REST Username (Token ID) and REST Token "
+        help_text="Existing Secrets Group that contains the REST Username (Token ID) and REST Token "
         "(Token Secret) associations for the Proxmox VE instance.",
     )
     proxmox_remote_url = forms.CharField(
@@ -74,9 +71,20 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
         model = SSOTProxmoxConfig
         fields = "__all__"
 
-    def __init__(self, *args, **kwargs):
-        """Populate the Proxmox instance pass-through fields from the related ExternalIntegration."""
+    # The requesting user; changing the ExternalIntegration needs their `extras.change_externalintegration` permission.
+    user = None
+
+    def __init__(self, *args, user=None, **kwargs):
+        """Populate the Proxmox instance pass-through fields from the related ExternalIntegration.
+
+        Args:
+            *args: Positional arguments for `NautobotModelForm`.
+            user (Optional[User]): The requesting user. Defaults to the class's `user`.
+            **kwargs: Keyword arguments for `NautobotModelForm`.
+        """
         super().__init__(*args, **kwargs)
+        if user is not None:
+            self.user = user
         instance = getattr(self.instance, "proxmox_instance", None)
         if instance:
             self.fields["proxmox_secrets_group"].initial = instance.secrets_group
@@ -86,10 +94,10 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
 
         if self.instance._state.adding:  # pylint: disable=protected-access
             # The UUID pk is set at instantiation, so `pk` can't detect a new instance.
-            # Prefill the defaults created by signals.py; .first() keeps the form rendering if one is missing.
+            # Pre-fill the defaults that signals.py creates. `.first()` returns `None` for a missing default, so the form
+            # still renders.
             self.fields["default_ssot_tag"].initial = Tag.objects.filter(name=SSOT_TAG_NAME).first()
             self.fields["default_cluster_type"].initial = ClusterType.objects.filter(name=CLUSTER_TYPE_NAME).first()
-            self.fields["default_location"].initial = Location.objects.filter(name=NODE_LOCATION_NAME).first()
             self.fields["default_device_type"].initial = DeviceType.objects.filter(model=NODE_DEVICE_TYPE_NAME).first()
             self.fields["default_device_role"].initial = Role.objects.filter(name=NODE_DEVICE_ROLE_NAME).first()
 
@@ -103,28 +111,38 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
             ValidationError: If the URL does not use `https`.
         """
         url = self.cleaned_data["proxmox_remote_url"].strip()
-        if urllib.parse.urlparse(url).scheme != "https":
-            raise forms.ValidationError(
-                "Use an https:// URL. To accept a self-signed or otherwise invalid certificate, turn off Verify SSL."
-            )
+        if not is_https_url(url):
+            raise forms.ValidationError(HTTPS_URL_ERROR)
         return url
 
     def clean(self):
         """Apply the pass-through fields to the selected ExternalIntegration before model validation.
 
         Done here, not in save(), because full_clean() validates the integration's secrets group next.
-        NautobotModelForm's super().clean() returns None, so ``self.cleaned_data`` is used instead.
+        NautobotModelForm's super().clean() returns None, so `self.cleaned_data` is used instead.
 
         Returns:
             dict: The cleaned form data.
         """
         super().clean()
         integration = self.cleaned_data.get("proxmox_instance")
-        if integration:
-            integration.secrets_group = self.cleaned_data.get("proxmox_secrets_group")
-            integration.remote_url = self.cleaned_data.get("proxmox_remote_url")
-            integration.verify_ssl = self.cleaned_data.get("proxmox_verify_ssl")
-            integration.timeout = self.cleaned_data.get("proxmox_timeout") or 30
+        if not integration:
+            return self.cleaned_data
+        values = {
+            "secrets_group": self.cleaned_data.get("proxmox_secrets_group"),
+            "remote_url": self.cleaned_data.get("proxmox_remote_url"),
+            "verify_ssl": self.cleaned_data.get("proxmox_verify_ssl"),
+            "timeout": self.cleaned_data.get("proxmox_timeout") or 30,
+        }
+        changed = any(getattr(integration, field) != value for field, value in values.items())
+        if changed and not (self.user and self.user.has_perm("extras.change_externalintegration", integration)):
+            raise forms.ValidationError(
+                f"You do not have permission to change the External Integration {integration}. Ask an "
+                "administrator to change its Secrets Group, Remote URL, Verify SSL or Timeout, or select another "
+                "Proxmox VE instance."
+            )
+        for field, value in values.items():
+            setattr(integration, field, value)
         return self.cleaned_data
 
     def save(self, commit=True):

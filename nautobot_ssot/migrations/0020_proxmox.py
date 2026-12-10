@@ -6,6 +6,7 @@ import django.core.serializers.json
 import django.db.models.deletion
 import nautobot.core.models.fields
 import nautobot.extras.models.mixins
+import nautobot.ipam.models
 from django.db import migrations, models
 
 import nautobot_ssot.integrations.proxmox.models
@@ -15,6 +16,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("dcim", "0081_alter_device_device_redundancy_group_priority_and_more"),
         ("extras", "0132_approval_workflow_seed_data"),
+        ("ipam", "0056_alter_vrfdeviceassignment_ordering_vrfprefixassignment_ordering"),
         ("nautobot_ssot", "0019_backfill_infoblox_cf_grouping"),
         ("virtualization", "0030_alter_virtualmachine_local_config_context_data_owner_content_type_and_more"),
     ]
@@ -89,7 +91,9 @@ class Migration(migrations.Migration):
                 ),
                 (
                     "default_location",
-                    models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, to="dcim.location"),
+                    models.ForeignKey(
+                        blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, to="dcim.location"
+                    ),
                 ),
                 (
                     "default_device_type",
@@ -98,6 +102,24 @@ class Migration(migrations.Migration):
                 (
                     "default_device_role",
                     models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, to="extras.role"),
+                ),
+                (
+                    "node_namespace",
+                    models.ForeignKey(
+                        default=nautobot.ipam.models.get_default_namespace_pk,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="ipam.namespace",
+                    ),
+                ),
+                (
+                    "vm_namespace",
+                    models.ForeignKey(
+                        default=nautobot.ipam.models.get_default_namespace_pk,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="ipam.namespace",
+                    ),
                 ),
                 (
                     "proxmox_instance",

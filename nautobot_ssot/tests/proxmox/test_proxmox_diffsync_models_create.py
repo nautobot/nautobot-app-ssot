@@ -55,7 +55,7 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
         self.assertEqual(nb_device.cf["proxmox_cpu_count"], 16)
         self.assertEqual(nb_device.cf["proxmox_memory_gb"], 62)
         self.assertIn(SSOT_TAG_NAME, [tag.name for tag in nb_device.tags.all()])
-        # Date only: Nautobot has no datetime custom field type.
+        # The custom field stores only the date, because Nautobot has no datetime custom field type.
         last_synced = str(nb_device.cf["last_synced_from_proxmox_on"])
         self.assertRegex(last_synced, r"^\d{4}-\d{2}-\d{2}$")
 
@@ -119,6 +119,7 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
         ip_address = self.source.ip_address(
             host="10.0.10.50",
             mask_length=24,
+            namespace__name="Global",
             status__name="Active",
             vm_interfaces=[{"name": "net0", "virtual_machine__name": "web01"}],
             interfaces=[],
@@ -159,6 +160,7 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
         ip_address = self.source.ip_address(
             host="10.0.0.1",
             mask_length=24,
+            namespace__name="Global",
             status__name="Active",
             vm_interfaces=[],
             interfaces=[{"name": "vmbr0", "device__name": "pve1"}],
@@ -206,12 +208,11 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
         self.assertEqual(nb_device.primary_ip.parent.namespace.name, "Global")
 
     def test_tag_creation(self):
-        """A source Tag is created with its description and the VirtualMachine content type."""
+        """A source Tag is created with the VirtualMachine content type."""
         self._seed_cluster(self.source)
-        custom_tag = self.source.tag(name="custom-tag", description="A custom tag")
+        custom_tag = self.source.tag(name="custom-tag")
         self.source.add(custom_tag)
         self.source.sync_to(self._nb_adapter())
 
         nb_tag = Tag.objects.get(name="custom-tag")
-        self.assertEqual(nb_tag.description, "A custom tag")
         self.assertIn(ContentType.objects.get_for_model(VirtualMachine), nb_tag.content_types.all())

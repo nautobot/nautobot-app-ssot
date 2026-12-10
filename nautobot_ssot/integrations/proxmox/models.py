@@ -1,5 +1,7 @@
 """Models implementation for SSOT Proxmox VE."""
 
+import urllib.parse
+
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
@@ -17,22 +19,37 @@ from nautobot.extras.choices import (
 )
 from nautobot.extras.models import SecretsGroupAssociation
 from nautobot.extras.models.statuses import Status
+from nautobot.ipam.models import get_default_namespace_pk
 
 from nautobot_ssot.integrations.proxmox.choices import PrimaryIpSortByChoices
 from nautobot_ssot.integrations.proxmox.constants import NODE_INTERFACE_TYPE_MAP
 
+HTTPS_URL_ERROR = "Use an https:// URL. To accept a self-signed or otherwise invalid certificate, turn off Verify SSL."
 
-def _get_default_vm_status_map():
-    """Return the default value for ``default_vm_status_map``.
+
+def is_https_url(url):
+    """Return whether `url` uses `https`, the only scheme the Proxmox VE API serves.
+
+    Args:
+        url (Optional[str]): The URL.
 
     Returns:
-        dict[str, str]: Proxmox VE resource status (``/cluster/resources``) to Nautobot Status name.
+        bool: `True` if the URL starts with `https://`.
+    """
+    return urllib.parse.urlparse((url or "").strip()).scheme == "https"
+
+
+def _get_default_vm_status_map():
+    """Return the default value for `default_vm_status_map`.
+
+    Returns:
+        dict[str, str]: Proxmox VE resource status (`/cluster/resources`) to Nautobot Status name.
     """
     return {"running": "Active", "stopped": "Offline", "paused": "Suspended"}
 
 
 def _get_default_ip_status_map():
-    """Return the default value for ``default_ip_status_map``.
+    """Return the default value for `default_ip_status_map`.
 
     Returns:
         dict[str, str]: IP status to Nautobot Status name.
@@ -41,16 +58,16 @@ def _get_default_ip_status_map():
 
 
 def _get_default_node_interface_type_map():
-    """Return the default value for ``default_node_interface_type_map``.
+    """Return the default value for `default_node_interface_type_map`.
 
     Returns:
-        dict[str, str]: Proxmox VE node interface type (``/nodes/{node}/network``) to Nautobot interface type.
+        dict[str, str]: Proxmox VE node interface type (`/nodes/{node}/network`) to Nautobot interface type.
     """
     return dict(NODE_INTERFACE_TYPE_MAP)
 
 
 def _validate_status_name(field_name, key, value):
-    """Check that a status map value names an existing Status.
+    """Check that a status map value matches the name of an existing Status.
 
     Args:
         field_name (str): Model field being validated, used as the error key.
@@ -158,8 +175,10 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
     default_location = models.ForeignKey(
         to="dcim.Location",
         on_delete=models.PROTECT,
+        blank=True,
+        null=True,
         verbose_name="Default Location",
-        help_text="Location assigned to Devices created for Proxmox VE nodes.",
+        help_text="Location assigned to Devices created for Proxmox VE nodes. Required when Sync Nodes as Devices is on.",
     )
     default_device_type = models.ForeignKey(
         to="dcim.DeviceType",
@@ -172,6 +191,22 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         on_delete=models.PROTECT,
         verbose_name="Default Node Device Role",
         help_text="Role assigned to Devices created for Proxmox VE nodes.",
+    )
+    node_namespace = models.ForeignKey(
+        to="ipam.Namespace",
+        on_delete=models.PROTECT,
+        default=get_default_namespace_pk,
+        related_name="+",
+        verbose_name="Node Namespace",
+        help_text="Namespace for the Prefixes and IP addresses of Proxmox VE nodes.",
+    )
+    vm_namespace = models.ForeignKey(
+        to="ipam.Namespace",
+        on_delete=models.PROTECT,
+        default=get_default_namespace_pk,
+        related_name="+",
+        verbose_name="VM Namespace",
+        help_text="Namespace for the Prefixes and IP addresses of Virtual Machines and containers.",
     )
     is_saved_view_model = False
     is_dynamic_group_associable_model = False
@@ -253,11 +288,18 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
     def _clean_proxmox_instance(self):
         """Validate the proxmox_instance field.
 
-        The SecretsGroup must hold a REST Username secret (Token ID, ``user@realm!tokenid``) and a REST Token secret.
+        The SecretsGroup must contain a REST Username secret (Token ID, `user@realm!tokenid`) and a REST Token secret.
 
         Raises:
-            ValidationError: If the SecretsGroup or either secret is missing.
+            ValidationError: If the URL does not use `https`, or the SecretsGroup or either secret is missing.
         """
+        if not self.proxmox_instance_id:
+            # Django reports the missing required field itself.
+            return
+        if not is_https_url(self.proxmox_instance.remote_url):
+            raise ValidationError(
+                {"proxmox_instance": f"The Proxmox VE instance's Remote URL is invalid. {HTTPS_URL_ERROR}"}
+            )
         if not self.proxmox_instance.secrets_group:
             raise ValidationError({"proxmox_instance": "Proxmox VE instance must have Secrets group assigned."})
         try:
@@ -269,7 +311,7 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
             raise ValidationError(  # pylint: disable=raise-missing-from
                 {
                     "proxmox_instance": "Secrets group for the Proxmox VE instance must have a secret with type "
-                    "Username and access type REST holding the API Token ID (user@realm!tokenid)."
+                    "Username and access type REST that contains the API Token ID (user@realm!tokenid)."
                 }
             )
         try:
@@ -281,7 +323,7 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
             raise ValidationError(  # pylint: disable=raise-missing-from
                 {
                     "proxmox_instance": "Secrets group for the Proxmox VE instance must have a secret with type "
-                    "Token and access type REST holding the API Token Secret."
+                    "Token and access type REST that contains the API Token Secret."
                 }
             )
 
@@ -289,6 +331,10 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         """Validate the config."""
         super().clean()
         self._clean_proxmox_instance()
+        if self.sync_nodes_as_devices and not self.default_location_id:
+            raise ValidationError(
+                {"default_location": "A Default Location is required when Sync Nodes as Devices is on."}
+            )
         self._clean_default_vm_status_map()
         self._clean_default_ip_status_map()
         self._clean_default_node_interface_type_map()

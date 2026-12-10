@@ -1,8 +1,3 @@
-#  pylint: disable=keyword-arg-before-vararg
-#  pylint: disable=too-few-public-methods
-#  pylint: disable=too-many-locals
-#  pylint: disable=abstract-method
-
 """Job for the Proxmox VE integration with the SSoT app."""
 
 from diffsync.enum import DiffSyncFlags
@@ -16,12 +11,14 @@ from nautobot.extras.choices import (
 from nautobot.extras.jobs import BooleanVar
 from nautobot.virtualization.models import Cluster
 
+from nautobot_ssot.exceptions import InvalidUrlScheme
 from nautobot_ssot.integrations.proxmox.diffsync.adapters import (
     NBAdapter,
     ProxmoxDiffSync,
 )
 from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
-from nautobot_ssot.integrations.proxmox.utilities import ProxmoxClient, ProxmoxConfig
+from nautobot_ssot.integrations.proxmox.utilities import ProxmoxClient, ProxmoxClientConfig
+from nautobot_ssot.integrations.proxmox.utilities.proxmox_client import url_without_credentials
 from nautobot_ssot.jobs.base import DataMapping, DataSource
 
 name = "SSoT - Virtualization"  # pylint: disable=invalid-name
@@ -35,7 +32,7 @@ def _get_proxmox_client_config(app_config, debug):
         debug (bool): Whether debug logging is enabled.
 
     Returns:
-        ProxmoxConfig: The client config.
+        ProxmoxClientConfig: The client config.
     """
     token_id = app_config.proxmox_instance.secrets_group.get_secret_value(
         access_type=SecretsGroupAccessTypeChoices.TYPE_REST,
@@ -45,7 +42,7 @@ def _get_proxmox_client_config(app_config, debug):
         access_type=SecretsGroupAccessTypeChoices.TYPE_REST,
         secret_type=SecretsGroupSecretTypeChoices.TYPE_TOKEN,
     )
-    proxmox_client_config = ProxmoxConfig(
+    proxmox_client_config = ProxmoxClientConfig(
         proxmox_uri=app_config.proxmox_instance.remote_url,
         token_id=token_id,
         token_secret=token_secret,
@@ -136,21 +133,29 @@ class ProxmoxDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
         """Load the Proxmox VE adapter.
 
         Raises:
-            ValueError: If the client fails to authenticate.
+            ValueError: If the Remote URL does not use `https`, or the client fails to authenticate.
         """
         self.logger.info("Connecting to Proxmox VE.")
         client_config = _get_proxmox_client_config(self.config, self.debug)
+        display_url = url_without_credentials(client_config.proxmox_uri)
         if not client_config.verify_ssl:
             self.logger.warning(
-                "SSL certificate verification is off for %s, so the certificate is not checked.",
-                client_config.proxmox_uri,
+                "SSL certificate verification is off for %s, so the certificate is not checked.", display_url
             )
-        client = ProxmoxClient(client_config)
+        try:
+            client = ProxmoxClient(client_config)
+        except InvalidUrlScheme as err:
+            self.logger.error(
+                "The Remote URL %s of the Proxmox VE instance must start with https://. Change it on the External "
+                "Integration.",
+                display_url,
+            )
+            raise ValueError("Proxmox VE Remote URL must use https.") from err
         if not client.is_authenticated:
             if client.ssl_error:
                 self.logger.warning(
                     "The SSL certificate for %s could not be verified: %s. Turn off Verify SSL to sync anyway.",
-                    client_config.proxmox_uri,
+                    display_url,
                     client.ssl_error,
                 )
             self.logger.error("Failed to authenticate with Proxmox VE. Check your credentials and configuration.")
@@ -174,7 +179,8 @@ class ProxmoxDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
             sync=self.sync,
             config=self.config,
             cluster_filters=self.cluster_filters,
-            # The source adapter loads first; these limit the Nautobot side to the same VMs.
+            # The source adapter is loaded first. `cluster_name` and `skipped_vm_names` limit the Nautobot adapter to
+            # the VMs that the source adapter loaded.
             cluster_name=self.source_adapter.cluster_name,
             skipped_vm_names=self.source_adapter.skipped_vm_names,
         )

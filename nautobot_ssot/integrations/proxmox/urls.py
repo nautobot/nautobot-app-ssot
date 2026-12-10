@@ -2,7 +2,7 @@
 
 from nautobot.apps.urls import NautobotUIViewSetRouter
 
-from . import views
+from nautobot_ssot.integrations.proxmox import views
 
 router = NautobotUIViewSetRouter()
 router.register("config/proxmox", viewset=views.SSOTProxmoxConfigUIViewSet)

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 from nautobot_ssot.integrations.proxmox.diffsync.adapters.adapter_proxmox import (
     ProxmoxDiffSync,
+    build_vm_key,
     bytes_to_gb,
     bytes_to_mb,
     mac_from_net_parts,
@@ -22,6 +23,9 @@ def _default_config():
         SimpleNamespace: Object with the attributes the adapter reads.
     """
     return SimpleNamespace(
+        pk="test-config",
+        node_namespace=SimpleNamespace(name="Global"),
+        vm_namespace=SimpleNamespace(name="Global"),
         use_clusters=True,
         sync_lxc=True,
         sync_nodes_as_devices=True,
@@ -41,7 +45,20 @@ def _default_config():
     )
 
 
-class TestProxmoxAdapter(unittest.TestCase):
+def _vm(adapter, name):
+    """Return the loaded VM with the given name.
+
+    Args:
+        adapter (ProxmoxDiffSync): The loaded adapter.
+        name (str): The VM name.
+
+    Returns:
+        VirtualMachineModel: The VM.
+    """
+    return next(vm for vm in adapter.get_all("virtual_machine") if vm.name == name)
+
+
+class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-methods
     """Test cases for ProxmoxDiffSync source loading."""
 
     def setUp(self):
@@ -119,7 +136,7 @@ class TestProxmoxAdapter(unittest.TestCase):
         adapter.load()
 
         adapter.get("tag", "Synced From My PVE")
-        vm = adapter.get("virtual_machine", {"name": "web01", "cluster__name": "pve-cluster"})
+        vm = _vm(adapter, "web01")
         tag_names = [t["name"] for t in vm.tags]
         self.assertIn("Synced From My PVE", tag_names)
         self.assertNotIn("SSoT Synced from Proxmox", tag_names)
@@ -167,7 +184,7 @@ class TestProxmoxAdapter(unittest.TestCase):
 
     def test_node_interface_ip(self):
         """A node interface IP and its Prefix are loaded."""
-        ip = self.adapter.get("ip_address", "10.0.0.1__24")
+        ip = self.adapter.get("ip_address", "10.0.0.1__24__Global")
         self.assertEqual(ip.mask_length, 24)
         self.assertIn({"name": "vmbr0", "device__name": "pve1"}, ip.interfaces)
         prefix = self.adapter.get("prefix", "10.0.0.0__24__Global")
@@ -180,7 +197,7 @@ class TestProxmoxAdapter(unittest.TestCase):
 
     def test_qemu_vm_loaded(self):
         """A QEMU VM is loaded with its resources, host, tags and primary IP."""
-        vm = self.adapter.get("virtual_machine", {"name": "web01", "cluster__name": "pve-cluster"})
+        vm = _vm(self.adapter, "web01")
         self.assertEqual(vm.vcpus, 4)
         self.assertEqual(vm.memory, 4096)  # 4 GiB -> MB
         self.assertEqual(vm.disk, 32)  # 32 GiB
@@ -190,13 +207,13 @@ class TestProxmoxAdapter(unittest.TestCase):
         self.assertIn("prod", tag_names)
         self.assertIn("web", tag_names)
         self.assertIn("SSoT Synced from Proxmox", tag_names)
-        # Primary IP comes from the guest agent; link-local IPv6 ignored.
+        # The primary IP comes from the guest agent, and the link-local IPv6 address is ignored.
         self.assertEqual(vm.primary_ip4__host, "10.0.10.50")
         self.assertIsNone(vm.primary_ip6__host)
 
     def test_lxc_vm_loaded(self):
         """An LXC container is loaded with its resources, host and primary IP."""
-        vm = self.adapter.get("virtual_machine", {"name": "ct-dns", "cluster__name": "pve-cluster"})
+        vm = _vm(self.adapter, "ct-dns")
         self.assertEqual(vm.vcpus, 1)
         self.assertEqual(vm.memory, 512)
         self.assertEqual(vm.disk, 8)
@@ -205,20 +222,20 @@ class TestProxmoxAdapter(unittest.TestCase):
 
     def test_qemu_interface_and_ip(self):
         """A QEMU interface and its guest-agent IP are loaded; link-local IPv6 is skipped."""
-        interface = self.adapter.get("interface", {"name": "net0", "virtual_machine__name": "web01"})
+        interface = self.adapter.get("interface", {"name": "net0", "vm_key": _vm(self.adapter, "web01").vm_key})
         self.assertEqual(interface.mac_address, "AA:BB:CC:DD:EE:01")
-        ip = self.adapter.get("ip_address", "10.0.10.50__24")
+        ip = self.adapter.get("ip_address", "10.0.10.50__24__Global")
         self.assertEqual(ip.host, "10.0.10.50")
         self.assertEqual(ip.mask_length, 24)
         self.assertEqual(ip.vm_interfaces, [{"name": "net0", "virtual_machine__name": "web01"}])
         with self.assertRaises(Exception):  # diffsync ObjectNotFound
-            self.adapter.get("ip_address", "fe80::a8bb:ccff:fedd:ee01__64")
+            self.adapter.get("ip_address", "fe80::a8bb:ccff:fedd:ee01__64__Global")
 
     def test_lxc_interface_and_ip_from_config(self):
         """An LXC interface, IP and Prefix are loaded from the container config."""
-        interface = self.adapter.get("interface", {"name": "eth0", "virtual_machine__name": "ct-dns"})
+        interface = self.adapter.get("interface", {"name": "eth0", "vm_key": _vm(self.adapter, "ct-dns").vm_key})
         self.assertEqual(interface.mac_address, "AA:BB:CC:DD:EE:02")
-        ip = self.adapter.get("ip_address", "10.0.20.10__24")
+        ip = self.adapter.get("ip_address", "10.0.20.10__24__Global")
         self.assertEqual(ip.mask_length, 24)
         prefix = self.adapter.get("prefix", "10.0.20.0__24__Global")
         self.assertEqual(prefix.type, "network")
@@ -363,6 +380,50 @@ class TestProxmoxAdapter(unittest.TestCase):
         adapter = self._load(cluster_filters=[SimpleNamespace(name="pve-cluster")])
         self.assertIn("web01", [vm.name for vm in adapter.get_all("virtual_machine")])
 
+    def test_invalid_guest_agent_ip_is_skipped(self):
+        """An invalid IP from the guest agent is skipped with a warning, and the other IPs still load."""
+        agent_interfaces = json_fixture(f"{real_path}/qemu_agent_interfaces.json")
+        agent_interfaces[1]["ip-addresses"].append({"ip-address": "not-an-ip", "ip-address-type": "ipv4", "prefix": 24})
+        self.client.get_qemu_agent_interfaces.return_value = agent_interfaces
+        job = MagicMock()
+        adapter = ProxmoxDiffSync(
+            job=job, sync=MagicMock(), client=self.client, config=_default_config(), cluster_filters=None
+        )
+        adapter.load()
+
+        adapter.get("ip_address", "10.0.10.50__24__Global")
+        warnings = [call.args for call in job.logger.warning.call_args_list]
+        self.assertTrue(any("not-an-ip" in args for args in warnings), warnings)
+
+    def test_qemu_vm_keyed_on_smbios_uuid(self):
+        """A QEMU VM with an SMBIOS UUID in its config is keyed on that UUID and keeps its VMID."""
+        qemu_config = dict(json_fixture(f"{real_path}/qemu_config.json"))
+        qemu_config["smbios1"] = "uuid=7b3a2c1d-0000-4000-8000-000000000001"
+        self.client.get_qemu_config.return_value = qemu_config
+        adapter = ProxmoxDiffSync(
+            job=MagicMock(), sync=MagicMock(), client=self.client, config=_default_config(), cluster_filters=None
+        )
+        adapter.load()
+
+        vm = _vm(adapter, "web01")
+        self.assertEqual(vm.vm_key, "uuid:7b3a2c1d-0000-4000-8000-000000000001")
+        self.assertIsNotNone(vm.vmid)
+
+    def test_node_and_vm_ips_use_their_namespaces(self):
+        """Node IPs and their Prefixes go in the node namespace, VM IPs and theirs in the VM namespace."""
+        config = _default_config()
+        config.node_namespace = SimpleNamespace(name="Infra")
+        config.vm_namespace = SimpleNamespace(name="Tenants")
+        adapter = ProxmoxDiffSync(
+            job=MagicMock(), sync=MagicMock(), client=self.client, config=config, cluster_filters=None
+        )
+        adapter.load()
+
+        adapter.get("ip_address", "10.0.0.1__24__Infra")
+        adapter.get("prefix", "10.0.0.0__24__Infra")
+        adapter.get("ip_address", "10.0.10.50__24__Tenants")
+        adapter.get("prefix", "10.0.10.0__24__Tenants")
+
 
 class TestProxmoxHelpers(unittest.TestCase):
     """Test cases for the Proxmox adapter helper functions."""
@@ -380,6 +441,18 @@ class TestProxmoxHelpers(unittest.TestCase):
         self.assertEqual(parts["name"], "eth0")
         self.assertEqual(parts["ip"], "10.0.20.10/24")
         self.assertEqual(mac_from_net_parts(parts), "AA:BB:CC:DD:EE:02")
+
+    def test_build_vm_key(self):
+        """QEMU VMs are keyed on their SMBIOS UUID; LXC and QEMU without one on the config and VMID."""
+        smbios = {"smbios1": "uuid=7B3A2C1D-0000-4000-8000-000000000001,manufacturer=QEMU"}
+        cases = (
+            ({"type": "qemu", "vmid": 100}, smbios, "uuid:7b3a2c1d-0000-4000-8000-000000000001"),
+            ({"type": "qemu", "vmid": 100}, {}, "vmid:cfg:100"),
+            ({"type": "lxc", "vmid": 101}, smbios, "vmid:cfg:101"),
+        )
+        for resource, vm_config, expected in cases:
+            with self.subTest(resource=resource, vm_config=vm_config):
+                self.assertEqual(build_vm_key(resource, vm_config, "cfg"), expected)
 
     def test_byte_conversions(self):
         """Byte counts convert to MB/GB, and empty values return None."""

@@ -40,7 +40,7 @@ class TestProxmoxDiffSyncModelsDelete(ProxmoxSyncTestMixin, TestCase):
         """A Tag no longer present in the source is kept, since tags are shared."""
         source = self._source()
         self._seed_cluster(source)
-        tag = source.tag(name="custom-tag", description="temp")
+        tag = source.tag(name="custom-tag")
         source.add(tag)
         source.sync_to(self._nb_adapter())
         self.assertTrue(Tag.objects.filter(name="custom-tag").exists())

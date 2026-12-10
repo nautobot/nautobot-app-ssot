@@ -8,6 +8,7 @@ from .proxmox_fixtures import (
     _get_node_device_dict,
     _get_virtual_machine_dict,
     _get_vm_interface_dict,
+    _test_vm_key,
 )
 
 
@@ -37,7 +38,7 @@ class TestProxmoxNautobotAdapter(ProxmoxSyncTestMixin, TestCase):
 
         device = nb_adapter.get(nb_adapter.device, {"name": "pve1"})
         self.assertEqual(device.name, "pve1")
-        vm = nb_adapter.get(nb_adapter.virtual_machine, {"name": "web01", "cluster__name": "TestCluster"})
+        vm = nb_adapter.get(nb_adapter.virtual_machine, _test_vm_key("web01"))
         self.assertEqual(vm.name, "web01")
         interface = nb_adapter.get(nb_adapter.device_interface, {"name": "eth0", "device__name": "pve1"})
         self.assertEqual(interface.mtu, 1500)
@@ -56,7 +57,7 @@ class TestProxmoxNautobotAdapter(ProxmoxSyncTestMixin, TestCase):
         source.sync_to(self._nb_adapter())
 
         nb_adapter = self._nb_adapter()
-        loaded = nb_adapter.get(nb_adapter.interface, {"name": "net0", "virtual_machine__name": "web01"})
+        loaded = nb_adapter.get(nb_adapter.interface, {"name": "net0", "vm_key": _test_vm_key("web01")})
         self.assertIsNone(loaded.mac_address)
 
     def test_sync_complete_is_noop_without_deferred_items(self):

@@ -18,11 +18,11 @@ from nautobot.apps.views import (
     ObjectNotesViewMixin,
 )
 
-from .api.serializers import SSOTProxmoxConfigSerializer
-from .filters import SSOTProxmoxConfigFilterSet
-from .forms import SSOTProxmoxConfigFilterForm, SSOTProxmoxConfigForm
-from .models import SSOTProxmoxConfig
-from .tables import SSOTProxmoxConfigTable
+from nautobot_ssot.integrations.proxmox.api.serializers import SSOTProxmoxConfigSerializer
+from nautobot_ssot.integrations.proxmox.filters import SSOTProxmoxConfigFilterSet
+from nautobot_ssot.integrations.proxmox.forms import SSOTProxmoxConfigFilterForm, SSOTProxmoxConfigForm
+from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
+from nautobot_ssot.integrations.proxmox.tables import SSOTProxmoxConfigTable
 
 _BREADCRUMB_ITEMS = [
     ViewNameBreadcrumbItem(view_name="plugins:nautobot_ssot:dashboard", label="Single Source of Truth"),
@@ -73,6 +73,9 @@ class SSOTProxmoxConfigUIViewSet(
                     "default_location",
                     "default_device_type",
                     "default_device_role",
+                    "default_ssot_tag",
+                    "node_namespace",
+                    "vm_namespace",
                 ],
             ),
             ObjectTextPanel(
@@ -89,6 +92,29 @@ class SSOTProxmoxConfigUIViewSet(
                 object_field="default_ip_status_map",
                 render_as=ObjectTextPanel.RenderOptions.JSON,
             ),
+            ObjectTextPanel(
+                weight=400,
+                section=SectionChoices.RIGHT_HALF,
+                label="Proxmox VE Node Interface Type Mappings",
+                object_field="default_node_interface_type_map",
+                render_as=ObjectTextPanel.RenderOptions.JSON,
+            ),
         ]
     )
     # pylint: enable=duplicate-code
+
+    def get_form_class(self, **kwargs):
+        """Return the form class, bound to the requesting user for create and update.
+
+        The edit form checks the user's permission before it changes the selected External Integration.
+
+        Args:
+            **kwargs: Keyword arguments for the parent method.
+
+        Returns:
+            type: The form class.
+        """
+        form_class = super().get_form_class(**kwargs)
+        if form_class is SSOTProxmoxConfigForm:
+            return type(form_class.__name__, (form_class,), {"user": self.request.user})
+        return form_class

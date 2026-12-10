@@ -5,6 +5,7 @@ from copy import deepcopy
 from unittest import mock
 
 from django.core.exceptions import ValidationError
+from django.db.models import ProtectedError
 from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import DeviceType, Location, LocationType, Manufacturer
 from nautobot.extras.choices import (
@@ -21,6 +22,7 @@ from nautobot.extras.models import (
     Status,
     Tag,
 )
+from nautobot.ipam.models import Namespace
 from nautobot.virtualization.models import ClusterType
 
 from nautobot_ssot.integrations.proxmox.choices import PrimaryIpSortByChoices
@@ -35,7 +37,7 @@ from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
         "NAUTOBOT_SSOT_PROXMOX_TOKEN_SECRET": "00000000-0000-0000-0000-000000000000",
     },
 )
-class SSOTProxmoxConfigTestCase(TestCase):  # pylint: disable=too-many-public-methods
+class TestSSOTProxmoxConfig(TestCase):  # pylint: disable=too-many-public-methods
     """Tests for the SSOTProxmoxConfig model."""
 
     @classmethod
@@ -146,6 +148,27 @@ class SSOTProxmoxConfigTestCase(TestCase):  # pylint: disable=too-many-public-me
         self.assertEqual(config_db.default_node_interface_type_map["bond"], "lag")
         self.assertEqual(config_db.default_node_interface_type_map["bridge"], "bridge")
         self.assertEqual(config_db.default_node_interface_type_map["vlan"], "virtual")
+        self.assertEqual(config_db.node_namespace.name, "Global")
+        self.assertEqual(config_db.vm_namespace.name, "Global")
+
+    def test_namespace_in_use_cannot_be_deleted(self):
+        """A namespace a config uses for node or VM IPs cannot be deleted."""
+        for field in ("node_namespace", "vm_namespace"):
+            with self.subTest(field=field):
+                namespace = Namespace.objects.create(name=f"Proxmox {field}")
+                config = SSOTProxmoxConfig(
+                    name=f"Proxmox {field}",
+                    proxmox_instance=self.external_integration,
+                    default_ssot_tag=self.ssot_tag,
+                    default_cluster_type=self.cluster_type,
+                    default_location=self.location,
+                    default_device_type=self.device_type,
+                    default_device_role=self.device_role,
+                    **{field: namespace},
+                )
+                config.validated_save()
+                with self.assertRaises(ProtectedError):
+                    namespace.delete()
 
     def test_default_node_interface_type_map_custom_value(self):
         """A custom node interface type map with valid keys/values is accepted and persisted."""
@@ -184,6 +207,18 @@ class SSOTProxmoxConfigTestCase(TestCase):  # pylint: disable=too-many-public-me
             config.full_clean()
         self.assertIn("default_node_interface_type_map", failure.exception.error_dict)
         self.assertIn("not a valid Nautobot interface type", failure.exception.messages[0])
+
+    def test_default_location_required_only_for_node_sync(self):
+        """A config without a Default Location is valid only when Sync Nodes as Devices is off."""
+        config_dict = deepcopy(self.proxmox_config_dict)
+        config_dict["default_location"] = None
+        config = SSOTProxmoxConfig(**config_dict)
+        with self.assertRaises(ValidationError) as failure:
+            config.full_clean()
+        self.assertIn("default_location", failure.exception.error_dict)
+
+        config.sync_nodes_as_devices = False
+        config.full_clean()
 
     def test_default_vm_status_map_must_be_dict(self):
         """A non-dict default_vm_status_map is rejected."""
@@ -269,6 +304,37 @@ class SSOTProxmoxConfigTestCase(TestCase):  # pylint: disable=too-many-public-me
         self.assertIn("Token", failure.exception.messages[0])
         self.sg_token_secret.secret_type = SecretsGroupSecretTypeChoices.TYPE_TOKEN
         self.sg_token_secret.save()
+
+    def test_instance_secrets_group_requires_rest_username(self):
+        """A SecretsGroup without a REST Username secret is rejected."""
+        config = SSOTProxmoxConfig(**deepcopy(self.proxmox_config_dict))
+        self.sg_token_id.secret_type = SecretsGroupSecretTypeChoices.TYPE_PASSWORD
+        self.sg_token_id.save()
+        with self.assertRaises(ValidationError) as failure:
+            config.full_clean()
+        self.assertIn("proxmox_instance", failure.exception.error_dict)
+        self.assertIn("Username", failure.exception.messages[0])
+
+    def test_missing_instance_is_a_field_error(self):
+        """A config without a Proxmox VE instance reports the missing field instead of raising another error."""
+        config_dict = deepcopy(self.proxmox_config_dict)
+        del config_dict["proxmox_instance"]
+        config = SSOTProxmoxConfig(**config_dict)
+        with self.assertRaises(ValidationError) as failure:
+            config.full_clean()
+        self.assertIn("proxmox_instance", failure.exception.error_dict)
+
+    def test_instance_remote_url_must_use_https(self):
+        """A Proxmox VE instance whose Remote URL does not use https is rejected."""
+        for url in ("http://pve.local:8006", "pve.local:8006"):
+            with self.subTest(url=url):
+                self.external_integration.remote_url = url
+                config = SSOTProxmoxConfig(**deepcopy(self.proxmox_config_dict))
+                config.proxmox_instance = self.external_integration
+                with self.assertRaises(ValidationError) as failure:
+                    config.full_clean()
+                self.assertIn("https://", failure.exception.error_dict["proxmox_instance"][0].messages[0])
+        self.external_integration.refresh_from_db()
 
     def test_default_ssot_tag_survives_tag_deletion(self):
         """Deleting the default SSoT Tag nulls the FK and the tag name falls back to the default."""

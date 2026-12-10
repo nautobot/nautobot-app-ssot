@@ -15,12 +15,13 @@ from nautobot.extras.models import (
     Status,
     Tag,
 )
+from nautobot.ipam.models import get_default_namespace_pk
 from nautobot.virtualization.models import ClusterType
 
 from nautobot_ssot.integrations.proxmox.forms import SSOTProxmoxConfigForm
 
 
-class SSOTProxmoxConfigFormTestCase(TestCase):
+class TestSSOTProxmoxConfigForm(TestCase):
     """Tests for the SSOTProxmoxConfigForm pass-through fields."""
 
     @classmethod
@@ -36,7 +37,8 @@ class SSOTProxmoxConfigFormTestCase(TestCase):
             timeout=30,
         )
         cls.ssot_tag = Tag.objects.get_or_create(name="ProxmoxFormUnitTestTag")[0]
-        # Not built into Nautobot; normally created by nautobot_database_ready_callback, which isn't run here.
+        # These statuses are not built into Nautobot. `nautobot_database_ready_callback` normally creates them, but
+        # this test does not run it.
         Status.objects.get_or_create(name="Suspended")
         Status.objects.get_or_create(name="Reserved")
         cls.cluster_type = ClusterType.objects.get_or_create(name="ProxmoxFormUnitTestClusterType")[0]
@@ -72,6 +74,8 @@ class SSOTProxmoxConfigFormTestCase(TestCase):
             "default_location": cls.location.pk,
             "default_device_type": cls.device_type.pk,
             "default_device_role": cls.device_role.pk,
+            "node_namespace": get_default_namespace_pk(),
+            "vm_namespace": get_default_namespace_pk(),
             "proxmox_remote_url": "https://new-remote.local:8006",
             "proxmox_verify_ssl": True,
             "proxmox_timeout": 45,
@@ -126,9 +130,10 @@ class SSOTProxmoxConfigFormTestCase(TestCase):
 
     def test_selecting_valid_secrets_group_writes_through_to_integration(self):
         """A valid Secrets Group plus URL/verify_ssl/timeout write through to the ExternalIntegration."""
+        self.add_permissions("extras.change_externalintegration")
         form_data = dict(self.base_form_data)
         form_data["proxmox_secrets_group"] = self.good_secrets_group.pk
-        form = SSOTProxmoxConfigForm(data=form_data)
+        form = SSOTProxmoxConfigForm(data=form_data, user=self.user)
         self.assertTrue(form.is_valid(), form.errors)
         form.save()
 
@@ -154,11 +159,40 @@ class SSOTProxmoxConfigFormTestCase(TestCase):
         secret_count_before = Secret.objects.count()
         secrets_group_count_before = SecretsGroup.objects.count()
 
+        self.add_permissions("extras.change_externalintegration")
         form_data = dict(self.base_form_data)
         form_data["proxmox_secrets_group"] = self.good_secrets_group.pk
-        form = SSOTProxmoxConfigForm(data=form_data)
+        form = SSOTProxmoxConfigForm(data=form_data, user=self.user)
         self.assertTrue(form.is_valid(), form.errors)
         form.save()
 
         self.assertEqual(Secret.objects.count(), secret_count_before)
         self.assertEqual(SecretsGroup.objects.count(), secrets_group_count_before)
+
+    def test_changing_integration_needs_permission(self):
+        """Changing the External Integration's fields without permission to change it is rejected."""
+        form_data = dict(self.base_form_data)
+        form_data["proxmox_secrets_group"] = self.good_secrets_group.pk
+        for user in (None, self.user):
+            with self.subTest(user=user):
+                form = SSOTProxmoxConfigForm(data=form_data, user=user)
+                self.assertFalse(form.is_valid())
+                self.assertIn("permission", str(form.non_field_errors()))
+        self.integration.refresh_from_db()
+        self.assertEqual(self.integration.remote_url, "https://placeholder.local:8006")
+
+    def test_unchanged_integration_needs_no_permission(self):
+        """A config can be saved without permission on its External Integration when its fields are unchanged."""
+        self.integration.secrets_group = self.good_secrets_group
+        self.integration.validated_save()
+        form_data = dict(self.base_form_data)
+        form_data.update(
+            {
+                "proxmox_secrets_group": self.good_secrets_group.pk,
+                "proxmox_remote_url": self.integration.remote_url,
+                "proxmox_verify_ssl": self.integration.verify_ssl,
+                "proxmox_timeout": self.integration.timeout,
+            }
+        )
+        form = SSOTProxmoxConfigForm(data=form_data, user=self.user)
+        self.assertTrue(form.is_valid(), form.errors)

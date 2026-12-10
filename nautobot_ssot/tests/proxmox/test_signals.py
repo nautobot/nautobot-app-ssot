@@ -4,11 +4,10 @@ from unittest.mock import patch
 
 from django.apps import apps as django_apps
 from nautobot.apps.testing import TestCase
-from nautobot.dcim.models import Location
+from nautobot.dcim.models import Location, LocationType
 from nautobot.extras.models import ExternalIntegration, SecretsGroup
 
 from nautobot_ssot.integrations.proxmox import signals
-from nautobot_ssot.integrations.proxmox.constants import NODE_LOCATION_NAME
 from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
 
 
@@ -29,7 +28,9 @@ class TestProxmoxSignals(TestCase):
 
         self.assertTrue(SecretsGroup.objects.filter(name="ProxmoxSSOTDefaultSecretGroup").exists())
         self.assertTrue(ExternalIntegration.objects.filter(name="DefaultProxmoxInstance").exists())
-        self.assertTrue(SSOTProxmoxConfig.objects.filter(name="ProxmoxConfigDefault").exists())
+        default_config = SSOTProxmoxConfig.objects.get(name="ProxmoxConfigDefault")
+        self.assertFalse(default_config.sync_nodes_as_devices)
+        self.assertIsNone(default_config.default_location)
 
     def test_create_default_proxmox_config_opt_out(self):
         """No SSOTProxmoxConfig is created when proxmox_create_default_secrets is disabled."""
@@ -38,20 +39,14 @@ class TestProxmoxSignals(TestCase):
 
         self.assertFalse(SSOTProxmoxConfig.objects.filter(name="ProxmoxConfigDefault").exists())
 
-    def test_nautobot_database_ready_callback_creates_default_location_by_default(self):
-        """The default Location is created when proxmox_create_default_secrets is enabled."""
-        Location.objects.filter(name=NODE_LOCATION_NAME).delete()
+    def test_signals_create_no_locations(self):
+        """The signal handlers create no Location or LocationType, which other integrations would sync."""
+        location_count = Location.objects.count()
+        location_type_count = LocationType.objects.count()
 
         with patch.dict(signals.config, {"proxmox_create_default_secrets": True}):
             signals.nautobot_database_ready_callback(sender=None, apps=django_apps)
+            signals.create_default_proxmox_config(sender=None, apps=django_apps)
 
-        self.assertTrue(Location.objects.filter(name=NODE_LOCATION_NAME).exists())
-
-    def test_nautobot_database_ready_callback_skips_default_location_when_opted_out(self):
-        """The default Location is not created when proxmox_create_default_secrets is disabled."""
-        Location.objects.filter(name=NODE_LOCATION_NAME).delete()
-
-        with patch.dict(signals.config, {"proxmox_create_default_secrets": False}):
-            signals.nautobot_database_ready_callback(sender=None, apps=django_apps)
-
-        self.assertFalse(Location.objects.filter(name=NODE_LOCATION_NAME).exists())
+        self.assertEqual(Location.objects.count(), location_count)
+        self.assertEqual(LocationType.objects.count(), location_type_count)

@@ -1,6 +1,7 @@
 """Nautobot object fixtures and helpers for Proxmox VE integration tests."""
 
-from nautobot.dcim.models import DeviceType, Location, LocationType, Manufacturer
+from django.contrib.contenttypes.models import ContentType
+from nautobot.dcim.models import Device, DeviceType, Location, LocationType, Manufacturer
 from nautobot.extras.choices import (
     SecretsGroupAccessTypeChoices,
     SecretsGroupSecretTypeChoices,
@@ -21,11 +22,12 @@ from nautobot_ssot.integrations.proxmox.constants import (
     CLUSTER_TYPE_NAME,
     NODE_DEVICE_ROLE_NAME,
     NODE_DEVICE_TYPE_NAME,
-    NODE_LOCATION_NAME,
     NODE_MANUFACTURER_NAME,
     SSOT_TAG_NAME,
 )
 from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
+
+NODE_LOCATION_NAME = "Proxmox VE Default Location"
 
 DEFAULT_VM_STATUS_MAP = {"running": "Active", "stopped": "Offline", "paused": "Suspended"}
 DEFAULT_IP_STATUS_MAP = {"PREFERRED": "Active", "UNKNOWN": "Reserved"}
@@ -79,6 +81,7 @@ def create_default_proxmox_config(proxmox_url="https://pve.local:8006"):
     ssot_tag, _ = Tag.objects.get_or_create(name=SSOT_TAG_NAME)
     cluster_type, _ = ClusterType.objects.get_or_create(name=CLUSTER_TYPE_NAME)
     location_type, _ = LocationType.objects.get_or_create(name="Proxmox VE Location")
+    location_type.content_types.add(ContentType.objects.get_for_model(Device))
     active_status, _ = Status.objects.get_or_create(name="Active")
     location, _ = Location.objects.get_or_create(
         name=NODE_LOCATION_NAME,
@@ -113,8 +116,22 @@ def create_default_proxmox_config(proxmox_url="https://pve.local:8006"):
     return config
 
 
+def _test_vm_key(name):
+    """Return the VM key tests use for a VM name.
+
+    Args:
+        name (str): The VM name.
+
+    Returns:
+        str: The VM key.
+    """
+    return f"vmid:test:{name}"
+
+
 def _get_virtual_machine_dict(attrs):
     """Build the dict used to instantiate a Virtual Machine DiffSync model.
+
+    The VM key defaults to `_test_vm_key(name)`.
 
     Args:
         attrs (dict): Values that override the defaults.
@@ -123,6 +140,7 @@ def _get_virtual_machine_dict(attrs):
         dict: Keyword arguments for the DiffSync model.
     """
     virtual_machine_dict = {
+        "vm_key": _test_vm_key(attrs["name"]),
         "status__name": "Active",
         "vcpus": 4,
         "memory": 4096,
@@ -162,12 +180,17 @@ def _get_device_interface_dict(attrs):
 def _get_vm_interface_dict(attrs):
     """Build the dict used to instantiate a VMInterface DiffSync model.
 
+    A `virtual_machine__name` value is turned into that VM's test key.
+
     Args:
         attrs (dict): Values that override the defaults.
 
     Returns:
         dict: Keyword arguments for the DiffSync model.
     """
+    attrs = dict(attrs)
+    if "virtual_machine__name" in attrs:
+        attrs["vm_key"] = _test_vm_key(attrs.pop("virtual_machine__name"))
     vm_interface_dict = {
         "enabled": True,
         "status__name": "Active",

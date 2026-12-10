@@ -36,7 +36,7 @@ def _mock_app_config(**overrides):
     return app_config
 
 
-class ProxmoxJobTest(TestCase):
+class TestProxmoxDataSourceJob(TestCase):
     """Test the Proxmox VE job."""
 
     def test_metadata(self):

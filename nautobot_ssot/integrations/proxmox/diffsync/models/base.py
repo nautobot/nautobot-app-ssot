@@ -59,13 +59,16 @@ def mark_proxmox_tag(tag):
 
 
 class ProxmoxModelDiffSync(NautobotModel):
-    """Base model that tags and stamps synced objects and passes `config` to the load queryset."""
+    """Base model that marks synced objects and passes `config` to the load queryset.
+
+    Devices, Virtual Machines, VM interfaces and IP addresses get the last-synced custom field and the SSoT tag.
+    """
 
     @classmethod
     def _update_obj_with_parameters(cls, obj, parameters, adapter):
-        """Stamp the SSoT custom field, update the object with the parameters, then apply the SSoT tag.
+        """Set the last-synced custom field, update the object with the parameters, then apply the SSoT tag.
 
-        The custom field is set before the parent class saves the object, so the stamp needs no extra save.
+        The custom field is set before the parent class saves the object, so setting it needs no extra save.
 
         Args:
             obj (Any): The Nautobot ORM object to update.
@@ -112,7 +115,7 @@ class ProxmoxModelDiffSync(NautobotModel):
 
     @classmethod
     def _update_obj_save_first(cls, obj, parameters, adapter):
-        """Save the ORM object with ``save()`` before relationship handling.
+        """Save the ORM object with `save()` before relationship handling.
 
         Works around nautobot/nautobot#6738 for objects like Prefix whose validation needs a saved object.
 

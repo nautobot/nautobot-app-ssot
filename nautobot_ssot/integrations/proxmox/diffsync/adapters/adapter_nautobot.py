@@ -11,8 +11,8 @@ from nautobot.virtualization.models import VirtualMachine
 
 from nautobot_ssot.contrib import NautobotAdapter
 from nautobot_ssot.integrations.proxmox.constants import (
-    GLOBAL_NAMESPACE_NAME,
     SSOT_CUSTOM_FIELD_KEY,
+    VM_KEY_CF,
     get_ssot_tag_name,
 )
 from nautobot_ssot.integrations.proxmox.diffsync.models.base import proxmox_tags
@@ -84,7 +84,9 @@ class NBAdapter(NautobotAdapter):
         return str(value) if value else None
 
     def _handle_single_parameter(self, parameters, parameter_name, database_object, diffsync_model):
-        """Load VM tags with `_load_managed_vm_tags`; other parameters use the default handling.
+        """Load the parameters that are not plain model fields, and pass every other parameter to the parent class.
+
+        These are a VM's managed tags, a VM interface's VM key, and an IP address's namespace.
 
         Args:
             parameters (dict[str, Any]): The parameters being built for the DiffSync model.
@@ -94,6 +96,12 @@ class NBAdapter(NautobotAdapter):
         """
         if diffsync_model is VirtualMachineModel and parameter_name == "tags":
             parameters[parameter_name] = self._load_managed_vm_tags(database_object)
+            return
+        if diffsync_model is VMInterfaceModel and parameter_name == "vm_key":
+            parameters[parameter_name] = database_object.virtual_machine.cf.get(VM_KEY_CF)
+            return
+        if diffsync_model is IPAddressModel and parameter_name == "namespace__name":
+            parameters[parameter_name] = database_object.parent.namespace.name
             return
         super()._handle_single_parameter(parameters, parameter_name, database_object, diffsync_model)
 
@@ -188,13 +196,13 @@ class NBAdapter(NautobotAdapter):
         for info in self._primary_ips:
             vm = self._safe_get(
                 VirtualMachine,
-                info["device"],
-                f"VirtualMachine not found for {info['device']}, skipping primary IP assignment.",
+                {f"_custom_field_data__{VM_KEY_CF}": info["vm_key"]},
+                f"VirtualMachine with key {info['vm_key']} not found, skipping primary IP assignment.",
             )
             if vm is None:
                 continue
             for ip in ["primary_ip4", "primary_ip6"]:
-                # Absent keys were not in the diff; a None value clears the primary IP.
+                # A key that is absent was not in the diff, so the current primary IP is kept. A `None` value clears it.
                 if ip not in info:
                     continue
                 if info[ip] is None:
@@ -202,7 +210,7 @@ class NBAdapter(NautobotAdapter):
                     continue
                 ip_obj = self._safe_get(
                     IPAddress,
-                    {"host": info[ip], "parent__namespace__name": GLOBAL_NAMESPACE_NAME},
+                    {"host": info[ip], "parent__namespace": self.config.vm_namespace},
                     f"IPAddress {info[ip]} not found for {vm}, skipping {ip} assignment.",
                 )
                 if ip_obj is not None:
@@ -266,7 +274,7 @@ class NBAdapter(NautobotAdapter):
                 continue
             ip_obj = self._safe_get(
                 IPAddress,
-                {"host": info["primary_ip4"], "parent__namespace__name": GLOBAL_NAMESPACE_NAME},
+                {"host": info["primary_ip4"], "parent__namespace": self.config.node_namespace},
                 f"IPAddress {info['primary_ip4']} not found for {device}, skipping.",
             )
             if ip_obj is None:

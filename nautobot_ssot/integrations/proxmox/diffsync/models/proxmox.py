@@ -9,7 +9,7 @@ from django.contrib.contenttypes.models import ContentType
 from nautobot.core.choices import ColorChoices
 from nautobot.dcim.models import Device, Interface
 from nautobot.extras.models.tags import Tag
-from nautobot.ipam.models import IPAddress, Prefix
+from nautobot.ipam.models import IPAddress, Namespace, Prefix
 from nautobot.virtualization.models import (
     Cluster,
     ClusterGroup,
@@ -33,6 +33,10 @@ from nautobot_ssot.integrations.proxmox.constants import (
     NODE_PVE_VERSION_CF,
     PROXMOX_TAG_METADATA_TYPE,
     SSOT_CUSTOM_FIELD_KEY,
+    SSOT_TAG_DESCRIPTION,
+    VM_KEY_CF,
+    VMID_CF,
+    get_ssot_tag_name,
 )
 from nautobot_ssot.integrations.proxmox.diffsync.models.base import (
     ProxmoxModelDiffSync,
@@ -63,7 +67,7 @@ class DeviceRefDict(TypedDict):
 class PrefixModel(ProxmoxModelDiffSync):
     """Prefix model."""
 
-    # A cluster-filtered sync may not see every prefix, so never delete prefixes.
+    # A cluster-filtered sync does not load every Prefix, so the sync never deletes Prefixes.
     model_flags: DiffSyncModelFlags = DiffSyncModelFlags.SKIP_UNMATCHED_DST
 
     _model = Prefix
@@ -97,20 +101,38 @@ class IPAddressModel(ProxmoxModelDiffSync):
 
     _model = IPAddress
     _modelname = "ip_address"
-    _identifiers = ("host", "mask_length")
+    _identifiers = ("host", "mask_length", "namespace__name")
     _attributes = ("status__name", "vm_interfaces", "interfaces")
 
     host: str
     mask_length: int
+    # IPAddress has no namespace field; Nautobot takes the namespace from the parent Prefix. The Nautobot adapter
+    # reads it from `parent.namespace`, and `_update_obj_with_parameters` sets it on a new IP address.
+    namespace__name: str
     status__name: str
     vm_interfaces: List[InterfacesDict] = []
     interfaces: List[InterfaceDict] = []
 
     @classmethod
-    def get_queryset(cls, adapter):  # pylint: disable=unused-argument
-        """Only load IP addresses previously synced from Proxmox VE.
+    def _update_obj_with_parameters(cls, obj, parameters, adapter):
+        """Place a new IP address in its namespace, then apply the other parameters.
 
-        Scoped by the ``last_synced_from_proxmox_on`` custom field rather than the SSoT tag, which
+        Args:
+            obj (IPAddress): The Nautobot IPAddress to update.
+            parameters (dict[str, Any]): The parameters to set on the IPAddress.
+            adapter (NBAdapter): The Nautobot sync adapter.
+        """
+        parameters = dict(parameters)
+        namespace_name = parameters.pop("namespace__name", None)
+        if namespace_name is not None:
+            obj._namespace = Namespace.objects.get(name=namespace_name)  # pylint: disable=protected-access
+        super()._update_obj_with_parameters(obj, parameters, adapter)
+
+    @classmethod
+    def get_queryset(cls, adapter):
+        """Load IP addresses synced from Proxmox VE in the config's node and VM namespaces.
+
+        Scoped by the `last_synced_from_proxmox_on` custom field rather than the SSoT tag, which
         other integrations may delete.
 
         Args:
@@ -119,7 +141,10 @@ class IPAddressModel(ProxmoxModelDiffSync):
         Returns:
             QuerySet: The IPAddress queryset to load.
         """
-        return cls._model.objects.filter(_custom_field_data__has_key=SSOT_CUSTOM_FIELD_KEY)
+        return cls._model.objects.filter(
+            _custom_field_data__has_key=SSOT_CUSTOM_FIELD_KEY,
+            parent__namespace__in=[adapter.config.node_namespace, adapter.config.vm_namespace],
+        ).select_related("parent__namespace")
 
 
 class VMInterfaceModel(ProxmoxModelDiffSync):
@@ -129,14 +154,36 @@ class VMInterfaceModel(ProxmoxModelDiffSync):
 
     _model = VMInterface
     _modelname = "interface"
-    _identifiers = ("name", "virtual_machine__name")
+    _identifiers = ("name", "vm_key")
     _attributes = ("enabled", "mac_address", "status__name")
 
     name: str
-    virtual_machine__name: str
+    # The `proxmox_vm_key` of the interface's VM. Matching on the key keeps the interfaces when the VM is renamed.
+    vm_key: str
     enabled: bool
     status__name: str
     mac_address: Optional[str] = None
+
+    @classmethod
+    def _update_obj_with_parameters(cls, obj, parameters, adapter):
+        """Set the VM from its key, then apply the other parameters.
+
+        Args:
+            obj (VMInterface): The Nautobot VMInterface to update.
+            parameters (dict[str, Any]): The parameters to set on the VMInterface.
+            adapter (NBAdapter): The Nautobot sync adapter.
+
+        Raises:
+            ObjectCrudException: If no VM has the key.
+        """
+        parameters = dict(parameters)
+        vm_key = parameters.pop("vm_key", None)
+        if vm_key is not None:
+            try:
+                obj.virtual_machine = VirtualMachine.objects.get(**{f"_custom_field_data__{VM_KEY_CF}": vm_key})
+            except VirtualMachine.DoesNotExist as err:
+                raise ObjectCrudException(f"No Virtual Machine with key {vm_key} for its interface.") from err
+        super()._update_obj_with_parameters(obj, parameters, adapter)
 
 
 class DeviceInterfaceModel(ProxmoxModelDiffSync):
@@ -155,8 +202,8 @@ class DeviceInterfaceModel(ProxmoxModelDiffSync):
     enabled: bool
     status__name: str
     mtu: Optional[int] = None
-    # Bridge/bond/VLAN links on the same Device; written in the adapter's `sync_complete` so interface
-    # creation order doesn't matter.
+    # Names of the bridge, LAG and VLAN parent interfaces on the same Device. The Nautobot adapter sets these links in
+    # `sync_complete`, after every interface exists, so the order in which interfaces are created does not matter.
     bridge__name: Optional[str] = None
     lag__name: Optional[str] = None
     parent_interface__name: Optional[str] = None
@@ -217,8 +264,8 @@ class DeviceInterfaceModel(ProxmoxModelDiffSync):
         """Pop relationship attributes and queue them for resolution in sync_complete.
 
         Args:
-            adapter (Adapter): The Nautobot sync adapter holding the deferred-link queue.
-            ids (dict[str, Any]): The natural keys for the interface (``name``/``device__name``).
+            adapter (Adapter): The Nautobot sync adapter that stores the deferred-link queue.
+            ids (dict[str, Any]): The natural keys for the interface (`name`/`device__name`).
             attrs (dict[str, Any]): The attributes being created/updated; link keys are popped from it.
         """
         link_keys = ("bridge__name", "lag__name", "parent_interface__name")
@@ -231,7 +278,8 @@ class DeviceInterfaceModel(ProxmoxModelDiffSync):
     def get_queryset(cls, adapter):  # pylint: disable=unused-argument
         """Only load Interfaces on Devices previously synced from Proxmox VE.
 
-        Scoped by the host Device's ``last_synced_from_proxmox_on`` custom field; Interfaces are not stamped.
+        Scoped by the host Device's `last_synced_from_proxmox_on` custom field, because the sync does not set that
+        custom field on Interfaces.
 
         Args:
             adapter (NBAdapter): The Nautobot adapter loading the model.
@@ -331,7 +379,7 @@ class DeviceModel(ProxmoxModelDiffSync):
     def get_queryset(cls, adapter):  # pylint: disable=unused-argument
         """Only load Devices previously synced from Proxmox VE.
 
-        Scoped by the ``last_synced_from_proxmox_on`` custom field rather than the SSoT tag, which
+        Scoped by the `last_synced_from_proxmox_on` custom field rather than the SSoT tag, which
         other integrations may delete.
 
         Args:
@@ -350,8 +398,12 @@ class VirtualMachineModel(ProxmoxModelDiffSync):
 
     _model = VirtualMachine
     _modelname = "virtual_machine"
-    _identifiers = ("name", "cluster__name")
+    # Matched on the key, so a rename or a move between clusters updates the VM instead of recreating it.
+    _identifiers = ("vm_key",)
     _attributes = (
+        "name",
+        "cluster__name",
+        "vmid",
         "status__name",
         "vcpus",
         "memory",
@@ -363,7 +415,10 @@ class VirtualMachineModel(ProxmoxModelDiffSync):
     )
     _children = {"interface": "interfaces"}
 
+    # `uuid:<SMBIOS UUID>` for QEMU VMs that have one, otherwise `vmid:<config pk>:<VMID>`.
+    vm_key: Annotated[str, CustomFieldAnnotation(key=VM_KEY_CF)]
     name: str
+    vmid: Annotated[Optional[int], CustomFieldAnnotation(key=VMID_CF)] = None
     status__name: str
     vcpus: Optional[int] = None
     memory: Optional[int] = None
@@ -378,7 +433,7 @@ class VirtualMachineModel(ProxmoxModelDiffSync):
     primary_ip6__host: Optional[str] = None
     tags: List[TagDict] = []
 
-    interfaces: List[VMInterface] = []
+    interfaces: List[VMInterfaceModel] = []
 
     @classmethod
     def create(cls, adapter, ids, attrs):
@@ -396,8 +451,8 @@ class VirtualMachineModel(ProxmoxModelDiffSync):
         # A new VM has nothing to clear, so only queue set values.
         primary_ips = {key: value for key, value in primary_ips.items() if value}
         if primary_ips:
-            adapter._primary_ips.append({"device": {**ids}, **primary_ips})
-        # Drop a None host_device so contrib doesn't build a relationship from a missing value.
+            adapter._primary_ips.append({"vm_key": ids["vm_key"], **primary_ips})
+        # Remove a `None` host_device, so contrib does not build a relationship from a missing value.
         if attrs.get("host_device") is None:
             attrs.pop("host_device", None)
         return super().create(adapter, ids, attrs)
@@ -414,22 +469,20 @@ class VirtualMachineModel(ProxmoxModelDiffSync):
         # A None value is queued too, so a removed primary IP is cleared.
         primary_ips = self._pop_primary_ips(attrs)
         if primary_ips:
-            self.adapter._primary_ips.append(
-                {"device": {"name": self.name, "cluster__name": self.cluster__name}, **primary_ips}
-            )
+            self.adapter._primary_ips.append({"vm_key": self.vm_key, **primary_ips})
         if "host_device" in attrs and attrs["host_device"] is None:
             attrs.pop("host_device")
         return super().update(attrs)
 
     @staticmethod
     def _pop_primary_ips(attrs):
-        """Pop the primary IP attributes present in ``attrs``.
+        """Pop the primary IP attributes present in `attrs`.
 
         Args:
             attrs (dict[str, Any]): The attributes being created/updated; primary IP keys are popped from it.
 
         Returns:
-            dict[str, Optional[str]]: ``primary_ip4``/``primary_ip6`` mapped to their host, for keys in ``attrs``.
+            dict[str, Optional[str]]: `primary_ip4`/`primary_ip6` mapped to their host, for keys in `attrs`.
         """
         return {
             field: attrs.pop(f"{field}__host") for field in ("primary_ip4", "primary_ip6") if f"{field}__host" in attrs
@@ -459,7 +512,7 @@ class VirtualMachineModel(ProxmoxModelDiffSync):
     def get_queryset(cls, adapter):
         """Load existing Proxmox-synced VMs in the cluster this sync reads from Proxmox VE.
 
-        Scoped by the ``last_synced_from_proxmox_on`` custom field rather than the SSoT tag, which
+        Scoped by the `last_synced_from_proxmox_on` custom field rather than the SSoT tag, which
         other integrations may delete. Limiting to the source cluster keeps VMs from other Proxmox VE
         configs out of the diff, and VMs the source adapter skipped are left out so they stay unchanged.
 
@@ -535,11 +588,11 @@ class TagModel(ProxmoxModelDiffSync):
     _model = Tag
     _modelname = "tag"
     _identifiers = ("name",)
-    _attributes = ("description", "proxmox_tag")
+    # Proxmox VE has no tag descriptions, so the sync leaves a Tag's description to Nautobot users.
+    _attributes = ("proxmox_tag",)
     _children = {}
 
     name: str
-    description: Optional[str] = ""
     # True for tags read from Proxmox VE; the SSoT tag and tags made in Nautobot stay unmarked.
     proxmox_tag: Annotated[Optional[bool], ObjectMetadataAnnotation(metadata_type_name=PROXMOX_TAG_METADATA_TYPE)] = (
         None
@@ -559,10 +612,11 @@ class TagModel(ProxmoxModelDiffSync):
         """
         adapter.job.logger.info(f"Creating Nautobot Tag: {ids['name']}")
         _color = random.choice(ColorChoices.values())  # noqa: S311
+        is_ssot_tag = ids["name"] == get_ssot_tag_name(adapter.config)
         _new_tag = Tag(
             name=ids["name"],
             color=_color,
-            description=attrs["description"],
+            description=SSOT_TAG_DESCRIPTION if is_ssot_tag else "",
         )
         _new_tag.validated_save()
         _new_tag.content_types.set([ContentType.objects.get_for_model(VirtualMachine)])
@@ -581,12 +635,8 @@ class TagModel(ProxmoxModelDiffSync):
             TagModel: The updated Tag model.
         """
         self.adapter.job.logger.info(f"Updating Tag {self.name}")
-        _update_tag = Tag.objects.get(name=self.name)
-        if attrs.get("description"):
-            _update_tag.description = attrs["description"]
-        _update_tag.validated_save()
         if attrs.get("proxmox_tag"):
-            mark_proxmox_tag(_update_tag)
+            mark_proxmox_tag(Tag.objects.get(name=self.name))
         return super(NautobotModel, self).update(attrs)
 
     def delete(self):

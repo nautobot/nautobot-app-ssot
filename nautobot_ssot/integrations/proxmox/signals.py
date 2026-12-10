@@ -1,6 +1,3 @@
-# pylint: disable=too-many-locals
-# pylint: disable=invalid-name
-
 """Signal handlers for the nautobot_ssot Proxmox VE integration."""
 
 from django.conf import settings
@@ -16,12 +13,12 @@ from nautobot.extras.choices import (
 
 from nautobot_ssot.integrations.proxmox.constants import (
     CLUSTER_TYPE_NAME,
+    GLOBAL_NAMESPACE_NAME,
     HOST_RELATIONSHIP_KEY,
     HOST_RELATIONSHIP_LABEL,
     NODE_CPU_COUNT_CF,
     NODE_DEVICE_ROLE_NAME,
     NODE_DEVICE_TYPE_NAME,
-    NODE_LOCATION_NAME,
     NODE_MANUFACTURER_NAME,
     NODE_MEMORY_GB_CF,
     NODE_PVE_VERSION_CF,
@@ -31,6 +28,10 @@ from nautobot_ssot.integrations.proxmox.constants import (
     SSOT_CUSTOM_FIELD_LABEL,
     SSOT_TAG_DESCRIPTION,
     SSOT_TAG_NAME,
+    VM_KEY_CF,
+    VM_KEY_CF_LABEL,
+    VMID_CF,
+    VMID_CF_LABEL,
 )
 
 config = settings.PLUGINS_CONFIG["nautobot_ssot"]
@@ -46,13 +47,18 @@ def register_signals(sender):
     nautobot_database_ready.connect(create_default_proxmox_config, sender=sender)
 
 
-def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disable=unused-argument
+def nautobot_database_ready_callback(  # pylint: disable=unused-argument,too-many-locals,too-many-statements
+    sender, *, apps, **kwargs
+):
     """Create the Tag, CustomFields, Relationship, ClusterType, Statuses, and node-Device prerequisites.
 
     Args:
         sender (NautobotAppConfig): The app config sending the signal.
         apps (Apps): The app registry used to load historical models.
     """
+    # The `apps.get_model()` results are model classes, so they use class-style names. The function needs one local
+    # variable for each model that it creates objects for.
+    # pylint: disable=invalid-name
     Tag = apps.get_model("extras", "Tag")
     Role = apps.get_model("extras", "Role")
     Status = apps.get_model("extras", "Status")
@@ -67,8 +73,6 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
     Interface = apps.get_model("dcim", "Interface")
     Manufacturer = apps.get_model("dcim", "Manufacturer")
     DeviceType = apps.get_model("dcim", "DeviceType")
-    Location = apps.get_model("dcim", "Location")
-    LocationType = apps.get_model("dcim", "LocationType")
 
     device_ct = ContentType.objects.get_for_model(Device)
     interface_ct = ContentType.objects.get_for_model(Interface)
@@ -108,6 +112,14 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
     custom_field.type = CustomFieldTypeChoices.TYPE_DATE
     custom_field.save()
 
+    # Create the custom fields that identify a VM across renames (`proxmox_vm_key`) and display its VMID (`proxmox_vmid`).
+    for cf_type, cf_key, cf_label in (
+        (CustomFieldTypeChoices.TYPE_TEXT, VM_KEY_CF, VM_KEY_CF_LABEL),
+        (CustomFieldTypeChoices.TYPE_INTEGER, VMID_CF, VMID_CF_LABEL),
+    ):
+        vm_cf, _ = CustomField.objects.get_or_create(key=cf_key, defaults={"type": cf_type, "label": cf_label})
+        vm_cf.content_types.add(vm_ct)
+
     proxmox_tag_metadata_type, _ = MetadataType.objects.get_or_create(
         name=PROXMOX_TAG_METADATA_TYPE,
         defaults={
@@ -129,7 +141,7 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
         },
     )
 
-    # Node hardware/version detail stored on the node Device.
+    # Create the custom fields that store node hardware and version details on the node Device.
     node_hardware_fields = (
         (CustomFieldTypeChoices.TYPE_TEXT, NODE_PVE_VERSION_CF, "Proxmox VE Version"),
         (CustomFieldTypeChoices.TYPE_INTEGER, NODE_CPU_COUNT_CF, "Proxmox CPU Count"),
@@ -146,35 +158,27 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
 
     ClusterType.objects.get_or_create(name=CLUSTER_TYPE_NAME)
 
-    # Node-as-Device prerequisites: Manufacturer, DeviceType, Role, LocationType, Location.
+    # Node-as-Device prerequisites: Manufacturer, DeviceType, Role.
     manufacturer, _ = Manufacturer.objects.get_or_create(name=NODE_MANUFACTURER_NAME)
     DeviceType.objects.get_or_create(manufacturer=manufacturer, model=NODE_DEVICE_TYPE_NAME)
 
     node_role, _ = Role.objects.get_or_create(name=NODE_DEVICE_ROLE_NAME)
     node_role.content_types.add(device_ct)
 
-    location_type, _ = LocationType.objects.get_or_create(name="Proxmox VE Location")
-    location_type.content_types.add(device_ct)
-
-    active_status.content_types.add(ContentType.objects.get_for_model(Location))
     active_status.content_types.add(device_ct)
-    # The sync never looks this Location up; it only seeds the default config's default_location.
-    if config.get("proxmox_create_default_secrets", True):
-        Location.objects.get_or_create(
-            name=NODE_LOCATION_NAME,
-            defaults={"location_type": location_type, "status": active_status},
-        )
 
 
-def create_default_proxmox_config(sender, *, apps, **kwargs):  # pylint: disable=unused-argument
+def create_default_proxmox_config(sender, *, apps, **kwargs):  # pylint: disable=unused-argument,too-many-locals
     """Create the default Proxmox VE config, SecretsGroup, and ExternalIntegration.
 
-    Skipped when ``proxmox_create_default_secrets`` is disabled, since there would be no secrets to reference.
+    Skipped when `proxmox_create_default_secrets` is disabled, since there would be no secrets to reference.
 
     Args:
         sender (NautobotAppConfig): The app config sending the signal.
         apps (Apps): The app registry used to load historical models.
     """
+    # The `apps.get_model()` results are model classes, so they use class-style names.
+    # pylint: disable=invalid-name
     if not config.get("proxmox_create_default_secrets", True):
         return
 
@@ -187,14 +191,17 @@ def create_default_proxmox_config(sender, *, apps, **kwargs):  # pylint: disable
     Role = apps.get_model("extras", "Role")
     ClusterType = apps.get_model("virtualization", "ClusterType")
     DeviceType = apps.get_model("dcim", "DeviceType")
-    Location = apps.get_model("dcim", "Location")
+    Namespace = apps.get_model("ipam", "Namespace")
 
-    # Created by nautobot_database_ready_callback, which is connected first; .get() fails loudly if not.
+    # `nautobot_database_ready_callback` creates these objects and is connected first, so it runs before this handler.
+    # If it did not run, these `.get()` calls raise `DoesNotExist`.
     default_ssot_tag = Tag.objects.get(name=SSOT_TAG_NAME)
     default_cluster_type = ClusterType.objects.get(name=CLUSTER_TYPE_NAME)
     default_device_role = Role.objects.get(name=NODE_DEVICE_ROLE_NAME)
     default_device_type = DeviceType.objects.get(model=NODE_DEVICE_TYPE_NAME)
-    default_location = Location.objects.get(name=NODE_LOCATION_NAME)
+    # Look up the namespace here rather than relying on the field default: `get_default_namespace_pk()` caches the pk
+    # in memory, and the cached pk is invalid after a database flush recreates the Global namespace.
+    global_namespace, _ = Namespace.objects.get_or_create(name=GLOBAL_NAMESPACE_NAME)
 
     secrets_group, _ = SecretsGroup.objects.get_or_create(name="ProxmoxSSOTDefaultSecretGroup")
     proxmox_token_id, _ = Secret.objects.get_or_create(
@@ -245,5 +252,8 @@ def create_default_proxmox_config(sender, *, apps, **kwargs):  # pylint: disable
             default_cluster_type=default_cluster_type,
             default_device_role=default_device_role,
             default_device_type=default_device_type,
-            default_location=default_location,
+            # Nautobot has no Location to assign to node Devices yet, so the default config syncs only VMs.
+            sync_nodes_as_devices=False,
+            node_namespace=global_namespace,
+            vm_namespace=global_namespace,
         )

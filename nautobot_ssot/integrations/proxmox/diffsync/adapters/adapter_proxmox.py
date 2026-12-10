@@ -10,9 +10,9 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple, Union
 from diffsync import Adapter
 from nautobot.dcim.choices import InterfaceTypeChoices
 
+from nautobot_ssot.integrations.proxmox.choices import PrimaryIpSortByChoices
 from nautobot_ssot.integrations.proxmox.constants import (
     ACTIVE_STATUS_NAME,
-    GLOBAL_NAMESPACE_NAME,
     NETWORK_PREFIX_TYPE,
     NODE_INTERFACE_TYPE_MAP,
     get_ssot_tag_name,
@@ -49,13 +49,13 @@ def create_ipaddr(address: str) -> Union[ipaddress.IPv4Address, ipaddress.IPv6Ad
 
 
 def parse_net_config(net_string: str) -> Dict[str, str]:
-    """Parse a Proxmox ``netN`` config string into a dict of key/value pairs.
+    """Parse a Proxmox `netN` config string into a dict of key/value pairs.
 
-    QEMU example: ``virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0,tag=10``
-    LXC example:  ``name=eth0,bridge=vmbr0,hwaddr=AA:BB:CC:DD:EE:FF,ip=10.0.0.5/24,gw=10.0.0.1``
+    QEMU example: `virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0,tag=10`
+    LXC example:  `name=eth0,bridge=vmbr0,hwaddr=AA:BB:CC:DD:EE:FF,ip=10.0.0.5/24,gw=10.0.0.1`
 
     Args:
-        net_string (str): The raw Proxmox ``netN`` configuration string.
+        net_string (str): The raw Proxmox `netN` configuration string.
 
     Returns:
         dict: The parsed key/value pairs from the config string.
@@ -69,13 +69,13 @@ def parse_net_config(net_string: str) -> Dict[str, str]:
 
 
 def mac_from_net_parts(parts: Dict[str, str]) -> Optional[str]:
-    """Return the MAC address from parsed ``netN`` parts (QEMU ``<model>=`` or LXC ``hwaddr=``).
+    """Return the MAC address from parsed `netN` parts (QEMU `<model>=` or LXC `hwaddr=`).
 
     Args:
-        parts (dict): The parsed ``netN`` key/value pairs from :func:`parse_net_config`.
+        parts (dict): The parsed `netN` key/value pairs from `parse_net_config`.
 
     Returns:
-        Optional[str]: The MAC address if found, otherwise ``None``.
+        Optional[str]: The MAC address if found, otherwise `None`.
     """
     if parts.get("hwaddr"):
         return parts["hwaddr"]
@@ -85,6 +85,28 @@ def mac_from_net_parts(parts: Dict[str, str]) -> Optional[str]:
     return None
 
 
+def build_vm_key(resource: dict, vm_config: dict, config_pk) -> str:
+    """Build the key that identifies a VM across renames and moves between clusters.
+
+    QEMU VMs use the SMBIOS UUID from their config, which Proxmox VE never reuses. LXC containers and QEMU VMs
+    without an SMBIOS UUID use the VMID, scoped to the config because each Proxmox VE instance numbers VMs
+    from 100.
+
+    Args:
+        resource (dict): The Proxmox VE VM/container resource entry.
+        vm_config (dict): The VM's QEMU or LXC config.
+        config_pk (UUID): The primary key of the `SSOTProxmoxConfig` being synced.
+
+    Returns:
+        str: `uuid:<SMBIOS UUID>` or `vmid:<config pk>:<VMID>`.
+    """
+    if resource.get("type") == "qemu":
+        smbios_uuid = parse_net_config(vm_config.get("smbios1") or "").get("uuid")
+        if smbios_uuid:
+            return f"uuid:{smbios_uuid.lower()}"
+    return f"vmid:{config_pk}:{resource.get('vmid')}"
+
+
 def bytes_to_mb(value: Optional[int]) -> Optional[int]:
     """Convert a byte count to whole MB (Nautobot VirtualMachine.memory is in MB).
 
@@ -92,7 +114,7 @@ def bytes_to_mb(value: Optional[int]) -> Optional[int]:
         value (Optional[int]): The byte count to convert.
 
     Returns:
-        Optional[int]: The value in whole MB, or ``None`` if ``value`` is falsy.
+        Optional[int]: The value in whole MB, or `None` if `value` is falsy.
     """
     return int(value / 1024**2) if value else None
 
@@ -104,7 +126,7 @@ def bytes_to_gb(value: Optional[int]) -> Optional[int]:
         value (Optional[int]): The byte count to convert.
 
     Returns:
-        Optional[int]: The value in whole GB, or ``None`` if ``value`` is falsy.
+        Optional[int]: The value in whole GB, or `None` if `value` is falsy.
     """
     return int(value / 1024**3) if value else None
 
@@ -183,14 +205,19 @@ class ProxmoxDiffSync(Adapter):
             node_name = node.get("node")
             if not node_name:
                 continue
-            # A skipped node's Device is not in the source, so it and its interfaces stay unchanged.
+            # The sync skips this node, so its Device and interfaces are absent from the source and are not changed in
+            # Nautobot.
             if node.get("status") != "online":
                 self.job.logger.warning(f"Node {node_name} is {node.get('status')}, skipping.")
                 continue
             node_status = self.client.get_node_status(node_name)
             node_network = self.client.get_node_network(node_name)
             if node_status is None or node_network is None:
-                self.job.logger.warning(f"Unable to read status or network config for node {node_name}, skipping.")
+                self.job.logger.warning(
+                    "Unable to read status or network config for node %s, skipping: %s",
+                    node_name,
+                    self.client.last_error,
+                )
                 continue
             memory_total = (node_status.get("memory") or {}).get("total")
             diffsync_device, _ = self.get_or_instantiate(
@@ -211,12 +238,12 @@ class ProxmoxDiffSync(Adapter):
             self.load_node_interfaces(node_name, diffsync_device, node_network)
 
     def load_node_interfaces(self, node_name: str, diffsync_device: DeviceModel, interfaces: List[dict]) -> None:
-        """Load a node's network interfaces (with topology + IPs) as DCIM Interfaces on its Device.
+        """Load a node's network interfaces as DCIM Interfaces on its Device, with their links and IPs.
 
         Args:
             node_name (str): The Proxmox VE node name.
             diffsync_device (DeviceModel): The node's Device DiffSync model.
-            interfaces (List[dict]): The node's ``/nodes/{node}/network`` entries.
+            interfaces (List[dict]): The node's `/nodes/{node}/network` entries.
         """
         self.job.log_debug(message=f"Loading network interfaces for node {node_name}: {interfaces}")
 
@@ -276,13 +303,14 @@ class ProxmoxDiffSync(Adapter):
         """
         ipv4_found = []
         assignment = {"name": iface_name, "device__name": node_name}
+        node_namespace = self.config.node_namespace.name
         for cidr_key in ("cidr", "cidr6"):
             cidr = entry.get(cidr_key)
             if cidr and "/" in cidr:
                 host, _, prefix_length = cidr.partition("/")
-                ipv4, _ = self._record_ip(host, int(prefix_length), "interfaces", assignment)
+                ipv4, _ = self._record_ip(host, int(prefix_length), "interfaces", assignment, node_namespace)
                 ipv4_found += ipv4
-        # Fallback for IPv4 entries that expose address + netmask but no cidr.
+        # Fallback for IPv4 entries that have `address` and `netmask` but no `cidr`.
         if not entry.get("cidr") and entry.get("address") and entry.get("netmask"):
             netmask = entry["netmask"]
             try:
@@ -290,7 +318,7 @@ class ProxmoxDiffSync(Adapter):
             except ipaddress.AddressValueError:
                 prefix_length = None
             if prefix_length is not None:
-                ipv4, _ = self._record_ip(entry["address"], prefix_length, "interfaces", assignment)
+                ipv4, _ = self._record_ip(entry["address"], prefix_length, "interfaces", assignment, node_namespace)
                 ipv4_found += ipv4
         return ipv4_found
 
@@ -325,7 +353,7 @@ class ProxmoxDiffSync(Adapter):
             for raw_tag in re.split(r"[;,]", resource["tags"]):
                 raw_tag = raw_tag.strip()
                 if raw_tag:
-                    self.get_or_instantiate(self.tag, {"name": raw_tag}, {"description": "", "proxmox_tag": True})
+                    self.get_or_instantiate(self.tag, {"name": raw_tag}, {"proxmox_tag": True})
                     tags.append({"name": raw_tag})
         return sorted(tags, key=lambda item: item["name"].lower())
 
@@ -335,6 +363,7 @@ class ProxmoxDiffSync(Adapter):
             self.job.logger.info(f"Cluster '{self.cluster_name}' is not in the selected Cluster Filters, skipping VMs.")
             return
         resources = self.client.get_resources(resource_type="vm")
+        vm_names = set()
         for resource in resources:
             resource_type = resource.get("type")
             if resource_type == "lxc" and not self.config.sync_lxc:
@@ -356,11 +385,22 @@ class ProxmoxDiffSync(Adapter):
             # Read the config first, so an unreadable VM is skipped rather than synced without interfaces.
             vm_config = self._get_vm_config(resource)
             if vm_config is None:
-                self.job.logger.warning(f"Unable to read config for {name} on node {node}, skipping.")
+                self.job.logger.warning(
+                    "Unable to read config for %s on node %s, skipping: %s", name, node, self.client.last_error
+                )
                 self.skipped_vm_names.add(name)
                 continue
 
+            if name in vm_names:
+                self.job.logger.warning(
+                    f"Duplicate Virtual Machine name '{name}' in cluster '{self.cluster_name}'. Skipping duplicate."
+                )
+                continue
+
             attrs = {
+                "name": name,
+                "cluster__name": self.cluster_name,
+                "vmid": resource.get("vmid"),
                 "status__name": status_name,
                 "vcpus": resource.get("maxcpu"),
                 "memory": bytes_to_mb(resource.get("maxmem")),
@@ -371,16 +411,14 @@ class ProxmoxDiffSync(Adapter):
             if self.config.sync_nodes_as_devices and node in self.node_device_map:
                 attrs["host_device"] = {"name": self.node_device_map[node]}
 
-            diffsync_vm, created = self.get_or_instantiate(
-                self.virtual_machine,
-                {"name": name, "cluster__name": self.cluster_name},
-                attrs,
-            )
+            vm_key = build_vm_key(resource, vm_config, self.config.pk)
+            diffsync_vm, created = self.get_or_instantiate(self.virtual_machine, {"vm_key": vm_key}, attrs)
             if not created:
                 self.job.logger.warning(
-                    f"Duplicate Virtual Machine name '{name}' in cluster '{self.cluster_name}'. Skipping duplicate."
+                    f"Virtual Machine '{name}' has the same key as another VM ({vm_key}), skipping."
                 )
                 continue
+            vm_names.add(name)
 
             self.load_vm_interfaces(resource, vm_config, diffsync_vm)
 
@@ -391,7 +429,7 @@ class ProxmoxDiffSync(Adapter):
             resource (dict): The Proxmox VE VM/container resource entry.
 
         Returns:
-            Optional[dict]: The VM config, or ``None`` if it could not be read.
+            Optional[dict]: The VM config, or `None` if it could not be read.
         """
         if resource.get("type") == "qemu":
             return self.client.get_qemu_config(resource.get("node"), resource.get("vmid"))
@@ -430,7 +468,7 @@ class ProxmoxDiffSync(Adapter):
         """
         diffsync_interface, _ = self.get_or_instantiate(
             self.interface,
-            {"name": name, "virtual_machine__name": diffsync_vm.name},
+            {"name": name, "vm_key": diffsync_vm.vm_key},
             {
                 "enabled": True,
                 "status__name": ACTIVE_STATUS_NAME,
@@ -447,14 +485,14 @@ class ProxmoxDiffSync(Adapter):
         get_name: Callable[[str, dict], str],
         get_ip_pairs: Callable[[str, dict, Optional[str]], Iterable[tuple]],
     ) -> None:
-        """Create interfaces and record IPs from a VM's ``netN`` config entries.
+        """Create interfaces and record IPs from a VM's `netN` config entries.
 
         Args:
             vm_config (dict): The VM's QEMU or LXC config.
             diffsync_vm (VirtualMachineModel): The VM DiffSync model to attach interfaces to.
-            get_name (Callable[[str, dict], str]): Returns the interface name for a ``netN`` key and its parts.
-            get_ip_pairs (Callable[[str, dict, Optional[str]], Iterable[tuple]]): Yields ``(host, prefix_length)``
-                for a ``netN`` key, its parts, and its MAC.
+            get_name (Callable[[str, dict], str]): Returns the interface name for a `netN` key and its parts.
+            get_ip_pairs (Callable[[str, dict, Optional[str]], Iterable[tuple]]): Yields `(host, prefix_length)`
+                for a `netN` key, its parts, and its MAC.
         """
         addrs4, addrs6 = [], []
         for key, value in vm_config.items():
@@ -466,7 +504,9 @@ class ProxmoxDiffSync(Adapter):
             assignment = {"name": diffsync_interface.name, "virtual_machine__name": diffsync_vm.name}
 
             for host, prefix_length in get_ip_pairs(key, parts, mac):
-                ipv4, ipv6 = self._record_ip(host, prefix_length, "vm_interfaces", assignment)
+                ipv4, ipv6 = self._record_ip(
+                    host, prefix_length, "vm_interfaces", assignment, self.config.vm_namespace.name
+                )
                 addrs4 += ipv4
                 addrs6 += ipv6
 
@@ -522,40 +562,52 @@ class ProxmoxDiffSync(Adapter):
             get_ip_pairs=lxc_ip_pairs,
         )
 
-    def _record_ip(
-        self, host: Optional[str], prefix_length: Optional[int], assignment_key: str, assignment_value: dict
+    def _record_ip(  # pylint: disable=too-many-arguments
+        self,
+        host: Optional[str],
+        prefix_length: Optional[int],
+        assignment_key: str,
+        assignment_value: dict,
+        namespace_name: str,
     ) -> Tuple[list, list]:
         """Record an IP, its Prefix, and its interface assignment.
 
         Args:
             host (Optional[str]): The IP address string.
             prefix_length (Optional[int]): The mask length.
-            assignment_key (str): ``"vm_interfaces"`` or ``"interfaces"``.
+            assignment_key (str): `"vm_interfaces"` or `"interfaces"`.
             assignment_value (dict): The interface dict to assign the IP to.
+            namespace_name (str): The namespace for the IP and its Prefix.
 
         Returns:
-            Tuple[list, list]: ``([ipv4], [ipv6])`` for primary IP selection.
+            Tuple[list, list]: `([ipv4], [ipv6])` for primary IP selection.
         """
         if not host or prefix_length is None:
             return [], []
-        addr = create_ipaddr(host)
+        try:
+            addr = create_ipaddr(host)
+            prefix_network = str(ipaddress.ip_network(f"{addr}/{prefix_length}", strict=False)).split("/")[0]
+        except ValueError:
+            self.job.logger.warning(
+                "Skipping invalid IP address %s/%s on interface %s.", host, prefix_length, assignment_value
+            )
+            return [], []
         if self.config.default_ignore_link_local and addr.is_link_local:
             self.job.log_debug(message=f"Skipping link-local/APIPA address: {host}")
             return [], []
 
-        prefix_network = str(ipaddress.ip_network(f"{addr}/{prefix_length}", strict=False)).split("/")[0]
         self.get_or_instantiate(
             self.prefix,
             {
                 "network": prefix_network,
                 "prefix_length": int(prefix_length),
-                "namespace__name": GLOBAL_NAMESPACE_NAME,
+                "namespace__name": namespace_name,
             },
             {"type": NETWORK_PREFIX_TYPE, "status__name": ACTIVE_STATUS_NAME},
         )
 
         ip_info = self.ip_address_map.setdefault(
-            host,
+            (namespace_name, host),
             {
                 "mask_length": int(prefix_length),
                 "status__name": self.config.default_ip_status_map["PREFERRED"],
@@ -580,7 +632,7 @@ class ProxmoxDiffSync(Adapter):
         """
         ipv4_addresses.sort()
         ipv6_addresses.sort()
-        index = 0 if self.config.primary_ip_sort_by == "Lowest" else -1
+        index = 0 if self.config.primary_ip_sort_by == PrimaryIpSortByChoices.LOWEST else -1
         if ipv4_addresses:
             diffsync_vm.primary_ip4__host = str(ipv4_addresses[index])
         if ipv6_addresses:
@@ -588,12 +640,13 @@ class ProxmoxDiffSync(Adapter):
 
     def load_ip_map(self) -> None:
         """Load all IP Addresses accumulated in the IP map into DiffSync."""
-        for ip, info in self.ip_address_map.items():
+        for (namespace_name, ip), info in self.ip_address_map.items():
             self.get_or_instantiate(
                 self.ip_address,
                 {
                     "host": ip,
                     "mask_length": info["mask_length"],
+                    "namespace__name": namespace_name,
                 },
                 {
                     "status__name": info["status__name"],

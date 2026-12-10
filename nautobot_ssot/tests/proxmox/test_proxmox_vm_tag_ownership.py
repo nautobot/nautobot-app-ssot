@@ -23,7 +23,7 @@ class TestProxmoxVMTagOwnership(ProxmoxSyncTestMixin, TestCase):
         source = self._source()
         self._seed_cluster(source)
         for name in tag_names:
-            source.add(source.tag(name=name, description="", proxmox_tag=True))
+            source.add(source.tag(name=name, proxmox_tag=True))
         tags = sorted(({"name": name} for name in [*tag_names, SSOT_TAG_NAME]), key=lambda item: item["name"].lower())
         source.add(source.virtual_machine(**_get_virtual_machine_dict({"name": "web01", "tags": tags})))
         source.sync_to(self._nb_adapter())

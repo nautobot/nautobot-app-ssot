@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 from django.apps import apps as django_apps
 
-from nautobot_ssot.integrations.proxmox.constants import SSOT_TAG_DESCRIPTION, SSOT_TAG_NAME
+from nautobot_ssot.integrations.proxmox.constants import SSOT_TAG_NAME
 from nautobot_ssot.integrations.proxmox.diffsync.adapters.adapter_nautobot import NBAdapter
 from nautobot_ssot.integrations.proxmox.diffsync.adapters.adapter_proxmox import ProxmoxDiffSync
 from nautobot_ssot.integrations.proxmox.signals import nautobot_database_ready_callback
@@ -35,7 +35,7 @@ class ProxmoxSyncTestMixin:
         """Build a Nautobot adapter loaded from the current database state.
 
         Args:
-            **kwargs: Extra NBAdapter arguments, such as ``cluster_name`` or ``skipped_vm_names``.
+            **kwargs: Extra NBAdapter arguments, such as `cluster_name` or `skipped_vm_names`.
 
         Returns:
             NBAdapter: Loaded target adapter.
@@ -52,7 +52,7 @@ class ProxmoxSyncTestMixin:
         Args:
             source (ProxmoxDiffSync): Adapter to populate.
         """
-        source.add(source.tag(name=SSOT_TAG_NAME, description=SSOT_TAG_DESCRIPTION))
+        source.add(source.tag(name=SSOT_TAG_NAME))
         clustergroup = source.clustergroup(name="TestClusterGroup")
         cluster = source.cluster(
             name="TestCluster", cluster_type__name="Proxmox VE", cluster_group__name="TestClusterGroup"

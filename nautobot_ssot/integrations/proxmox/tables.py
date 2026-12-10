@@ -3,7 +3,7 @@
 import django_tables2 as tables
 from nautobot.apps.tables import BaseTable, BooleanColumn, ButtonsColumn
 
-from .models import SSOTProxmoxConfig
+from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
 
 
 class SSOTProxmoxConfigTable(BaseTable):

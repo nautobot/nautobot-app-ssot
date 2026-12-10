@@ -4,7 +4,7 @@ import django_filters
 from django.db.models import Q
 from nautobot.apps.filters import NautobotFilterSet
 
-from .models import SSOTProxmoxConfig
+from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
 
 
 class SSOTProxmoxConfigFilterSet(NautobotFilterSet):

@@ -6,9 +6,15 @@ from nautobot.dcim.choices import InterfaceTypeChoices
 SSOT_TAG_NAME = "SSoT Synced from Proxmox"
 SSOT_TAG_DESCRIPTION = "Object synced at some point from Proxmox VE to Nautobot"
 
-# Custom field stamped with the date of the last sync.
+# Custom field that is set to the date of the last sync.
 SSOT_CUSTOM_FIELD_KEY = "last_synced_from_proxmox_on"
 SSOT_CUSTOM_FIELD_LABEL = "Last synced from Proxmox on"
+
+# VirtualMachine custom fields. The key identifies a VM across renames; see `VirtualMachineModel`.
+VM_KEY_CF = "proxmox_vm_key"
+VM_KEY_CF_LABEL = "Proxmox VM Key"
+VMID_CF = "proxmox_vmid"
+VMID_CF_LABEL = "Proxmox VMID"
 
 # MetadataType marking Tags that come from Proxmox VE; the sync only adds or removes marked tags on VMs.
 PROXMOX_TAG_METADATA_TYPE = "Proxmox VE Tag"
@@ -30,7 +36,6 @@ CLUSTER_TYPE_NAME = "Proxmox VE"
 NODE_MANUFACTURER_NAME = "Proxmox"
 NODE_DEVICE_TYPE_NAME = "Proxmox Node"
 NODE_DEVICE_ROLE_NAME = "Proxmox Node"
-NODE_LOCATION_NAME = "Proxmox VE Default Location"
 
 # Maps Proxmox VE node network interface types to Nautobot DCIM interface types.
 NODE_INTERFACE_TYPE_MAP = {
@@ -52,7 +57,7 @@ def get_ssot_tag_name(config) -> str:
     """Return the configured SSoT sync tag name, falling back to the built-in default.
 
     Args:
-        config (Optional[SSOTProxmoxConfig]): The integration configuration object, or ``None``.
+        config (Optional[SSOTProxmoxConfig]): The integration configuration object, or `None`.
 
     Returns:
         str: The tag name to use for SSoT-synced objects.

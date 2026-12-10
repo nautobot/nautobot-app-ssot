@@ -72,6 +72,7 @@ class TestProxmoxDiffSyncModelsUpdate(ProxmoxSyncTestMixin, TestCase):
         ip_address = source.ip_address(
             host="10.0.10.50",
             mask_length=24,
+            namespace__name="Global",
             status__name="Active",
             vm_interfaces=[{"name": "net0", "virtual_machine__name": "web01"}],
             interfaces=[],
@@ -92,6 +93,7 @@ class TestProxmoxDiffSyncModelsUpdate(ProxmoxSyncTestMixin, TestCase):
         ip_address2 = source2.ip_address(
             host="10.0.10.51",
             mask_length=24,
+            namespace__name="Global",
             status__name="Active",
             vm_interfaces=[{"name": "net0", "virtual_machine__name": "web01"}],
             interfaces=[],
@@ -160,7 +162,12 @@ class TestProxmoxDiffSyncModelsUpdate(ProxmoxSyncTestMixin, TestCase):
                     continue
                 source.add(
                     source.ip_address(
-                        host=host, mask_length=mask, status__name="Active", vm_interfaces=assigned, interfaces=[]
+                        host=host,
+                        mask_length=mask,
+                        namespace__name="Global",
+                        status__name="Active",
+                        vm_interfaces=assigned,
+                        interfaces=[],
                     )
                 )
                 source.add(
@@ -242,7 +249,12 @@ class TestProxmoxDiffSyncModelsUpdate(ProxmoxSyncTestMixin, TestCase):
             self._seed_cluster(source)
             source.add(
                 source.ip_address(
-                    host="10.0.10.50", mask_length=24, status__name=status_name, vm_interfaces=[], interfaces=[]
+                    host="10.0.10.50",
+                    mask_length=24,
+                    namespace__name="Global",
+                    status__name=status_name,
+                    vm_interfaces=[],
+                    interfaces=[],
                 )
             )
             source.add(
@@ -279,18 +291,80 @@ class TestProxmoxDiffSyncModelsUpdate(ProxmoxSyncTestMixin, TestCase):
 
         self.assertEqual(Prefix.objects.get(network="10.0.10.0", prefix_length=24).status.name, "Active")
 
-    def test_tag_model_update(self):
-        """Changing a Tag's description on re-sync updates the Nautobot Tag."""
+    def test_vm_rename_keeps_vm_and_interfaces(self):
+        """Renaming a VM in Proxmox VE renames the existing Nautobot VM and keeps its interfaces."""
+
+        def sync_vm(name):
+            source = self._source()
+            self._seed_cluster(source)
+            vm = source.virtual_machine(**_get_virtual_machine_dict({"name": name, "vm_key": "uuid:web01"}))
+            interface = source.interface(**_get_vm_interface_dict({"name": "net0", "vm_key": "uuid:web01"}))
+            source.add(vm)
+            source.add(interface)
+            vm.add_child(interface)
+            source.sync_to(self._nb_adapter())
+
+        sync_vm("web01")
+        original = VirtualMachine.objects.get(name="web01")
+        original_interface = original.interfaces.get(name="net0")
+        sync_vm("web01-renamed")
+
+        renamed = VirtualMachine.objects.get(_custom_field_data__proxmox_vm_key="uuid:web01")
+        self.assertEqual(renamed.pk, original.pk)
+        self.assertEqual(renamed.name, "web01-renamed")
+        self.assertEqual(renamed.interfaces.get(name="net0").pk, original_interface.pk)
+
+    def test_same_ip_in_node_and_vm_namespaces(self):
+        """The same address synced into the node and VM namespaces creates one IP in each."""
+        tenants = Namespace.objects.create(name="Tenants")
+        self.config.vm_namespace = tenants
+        self.config.validated_save()
         source = self._source()
         self._seed_cluster(source)
-        tag = source.tag(name="custom-tag", description="v1")
-        source.add(tag)
+        for namespace_name in ("Global", "Tenants"):
+            source.add(
+                source.prefix(
+                    network="10.0.10.0",
+                    prefix_length=24,
+                    namespace__name=namespace_name,
+                    status__name="Active",
+                    type="network",
+                )
+            )
+            source.add(
+                source.ip_address(
+                    host="10.0.10.50",
+                    mask_length=24,
+                    namespace__name=namespace_name,
+                    status__name="Active",
+                    vm_interfaces=[],
+                    interfaces=[],
+                )
+            )
         source.sync_to(self._nb_adapter())
-        self.assertEqual(Tag.objects.get(name="custom-tag").description, "v1")
+
+        self.assertEqual(
+            sorted(ip.parent.namespace.name for ip in IPAddress.objects.filter(host="10.0.10.50")),
+            ["Global", "Tenants"],
+        )
+        # A second sync matches both IPs and changes nothing.
+        source.sync_to(self._nb_adapter())
+        self.assertEqual(IPAddress.objects.filter(host="10.0.10.50").count(), 2)
+
+    def test_sync_keeps_tag_description(self):
+        """A description set on a Tag in Nautobot is kept, and the Tag shows no change on the next sync."""
+        source = self._source()
+        self._seed_cluster(source)
+        source.add(source.tag(name="custom-tag"))
+        source.sync_to(self._nb_adapter())
+        nb_tag = Tag.objects.get(name="custom-tag")
+        nb_tag.description = "Set in Nautobot"
+        nb_tag.validated_save()
 
         source2 = self._source()
         self._seed_cluster(source2)
-        tag2 = source2.tag(name="custom-tag", description="v2")
-        source2.add(tag2)
+        source2.add(source2.tag(name="custom-tag"))
+        diff = source2.diff_to(self._nb_adapter())
+        self.assertFalse(diff.has_diffs(), diff.str())
         source2.sync_to(self._nb_adapter())
-        self.assertEqual(Tag.objects.get(name="custom-tag").description, "v2")
+        self.assertEqual(Tag.objects.get(name="custom-tag").description, "Set in Nautobot")
