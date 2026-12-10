@@ -15,7 +15,7 @@ from nautobot.ipam.models import IPAddress as OrmIPAddress
 from nautobot.ipam.models import Namespace as OrmNamespace
 from nautobot.ipam.models import Prefix as OrmPrefix
 
-from nautobot_ssot.integrations.aristacv.constants import ARISTA_PLATFORM
+from nautobot_ssot.integrations.aristacv.constants import ARISTA_PLATFORM, CLOUDVISION_PLATFORM
 from nautobot_ssot.integrations.aristacv.diffsync.adapters.nautobot import NautobotAdapter
 from nautobot_ssot.integrations.aristacv.diffsync.models.nautobot import (
     NautobotDevice,
@@ -517,3 +517,47 @@ class TestNautobotDevicePlatformName(TestCase):
         model.update({"serial": "XYZ790"})
         device.refresh_from_db()
         self.assertEqual(device.platform, self.platform)
+
+    def test_update_creates_missing_platform(self):
+        Platform.objects.filter(name="Arista EOS").delete()
+        device = OrmDevice.objects.create(
+            name="switch-06",
+            status=self.status_active,
+            device_type=self.device_type,
+            role=self.role,
+            location=self.location,
+        )
+        model = NautobotDevice(
+            name=device.name,
+            device_model=self.device_type.model,
+            serial="",
+            status="Active",
+            uuid=device.id,
+        )
+        model.adapter = self.adapter
+        model.update({"serial": "XYZ792"})
+        device.refresh_from_db()
+        self.assertEqual(device.platform.name, "Arista EOS")
+        self.assertEqual(device.platform.network_driver, "arista_eos")
+
+    def test_update_creates_missing_controller_platform(self):
+        Platform.objects.filter(name=CLOUDVISION_PLATFORM).delete()
+        device = OrmDevice.objects.create(
+            name="CloudVision",
+            status=self.status_active,
+            device_type=self.device_type,
+            role=self.role,
+            location=self.location,
+        )
+        model = NautobotDevice(
+            name=device.name,
+            device_model=self.device_type.model,
+            serial="",
+            status="Active",
+            uuid=device.id,
+        )
+        model.adapter = self.adapter
+        model.update({"serial": "XYZ793"})
+        device.refresh_from_db()
+        self.assertEqual(device.platform.name, CLOUDVISION_PLATFORM)
+        self.assertEqual(device.platform.manufacturer.name, "Arista")

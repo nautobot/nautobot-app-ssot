@@ -5,7 +5,7 @@ from django.apps import apps as global_apps
 from django.db.models.signals import post_migrate
 from nautobot.extras.choices import CustomFieldTypeChoices, RelationshipTypeChoices
 
-from nautobot_ssot.integrations.aristacv.utils.nautobot import get_config, verify_platform
+from nautobot_ssot.integrations.aristacv.utils.nautobot import get_config, verify_controller_platform, verify_platform
 
 
 # pylint: disable-next=unused-argument
@@ -128,10 +128,7 @@ def post_migrate_create_platform(apps=global_apps, **kwargs):
     verify_platform(get_config().platform_name, Platform, Manufacturer)
 
     if get_config().create_controller:
-        Platform.objects.get_or_create(
-            name="Arista EOS-CloudVision",
-            manufacturer=Manufacturer.objects.get(name="Arista"),
-        )
+        verify_controller_platform(Platform, Manufacturer)
 
 
 def post_migrate_create_controller_relationship(apps=global_apps, **kwargs):

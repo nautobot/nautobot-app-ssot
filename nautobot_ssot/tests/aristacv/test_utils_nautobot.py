@@ -6,7 +6,7 @@ from nautobot.dcim.models import DeviceType, Location, LocationType, Manufacture
 from nautobot.extras.management import populate_status_choices
 from nautobot.extras.models import Role, Status, Tag
 
-from nautobot_ssot.integrations.aristacv.constants import ARISTA_PLATFORM
+from nautobot_ssot.integrations.aristacv.constants import ARISTA_PLATFORM, CLOUDVISION_PLATFORM
 from nautobot_ssot.integrations.aristacv.utils import nautobot
 
 
@@ -236,3 +236,20 @@ class TestVerifyPlatform(TestCase):
         self.assertEqual(existing.manufacturer, other_manu)
         self.assertEqual(existing.network_driver, "custom_eos")
         self.assertEqual(existing.napalm_driver, "eos")
+
+    def test_verify_controller_platform_creates_platform(self):
+        """Test the verify_controller_platform method creates the controller Platform when it is missing."""
+        Platform.objects.filter(name=CLOUDVISION_PLATFORM).delete()
+        result = nautobot.verify_controller_platform()
+        self.assertEqual(result.name, CLOUDVISION_PLATFORM)
+        self.assertEqual(result.manufacturer, self.arista_manu)
+
+    def test_verify_controller_platform_returns_existing(self):
+        """Test the verify_controller_platform method returns an existing controller Platform unchanged."""
+        other_manu = Manufacturer.objects.create(name="Other")
+        existing = Platform.objects.update_or_create(name=CLOUDVISION_PLATFORM, defaults={"manufacturer": other_manu})[
+            0
+        ]
+        result = nautobot.verify_controller_platform()
+        self.assertEqual(result, existing)
+        self.assertEqual(result.manufacturer, other_manu)

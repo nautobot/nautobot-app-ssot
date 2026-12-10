@@ -233,10 +233,10 @@ def verify_device_type_object(device_type):
 
 
 def verify_platform(platform_name, platform_model=Platform, manufacturer_model=Manufacturer):
-    """Get or create the Platform assigned to devices synced from CloudVision.
+    """Return the Platform for devices synced from CloudVision, and create it if it doesn't exist.
 
-    A new Platform gets the Arista Manufacturer and the EOS drivers. On an existing Platform only the
-    blank fields are filled in, so a Platform set up by the user keeps its own values.
+    A new Platform gets the Arista Manufacturer and the EOS drivers. On an existing Platform, only the
+    blank fields are set, so a Platform that the user set up keeps its own values.
 
     Args:
         platform_name (str): Name of the Platform.
@@ -244,7 +244,7 @@ def verify_platform(platform_name, platform_model=Platform, manufacturer_model=M
         manufacturer_model (Model): Manufacturer model class. The post_migrate signal passes the historical model.
 
     Returns:
-        Platform: Platform object.
+        Platform: The existing or new Platform.
     """
     platform, _ = platform_model.objects.get_or_create(name=platform_name)
     defaults = {
@@ -257,6 +257,23 @@ def verify_platform(platform_name, platform_model=Platform, manufacturer_model=M
         for field, value in blank_fields.items():
             setattr(platform, field, value)
         platform.save()
+    return platform
+
+
+def verify_controller_platform(platform_model=Platform, manufacturer_model=Manufacturer):
+    """Return the Platform for the CloudVision controller device, and create it if it doesn't exist.
+
+    Args:
+        platform_model (Model): Platform model class. The post_migrate signal passes the historical model.
+        manufacturer_model (Model): Manufacturer model class. The post_migrate signal passes the historical model.
+
+    Returns:
+        Platform: The existing or new Platform.
+    """
+    platform = platform_model.objects.filter(name=constants.CLOUDVISION_PLATFORM).first()
+    if not platform:
+        manufacturer = manufacturer_model.objects.get_or_create(name="Arista")[0]
+        platform = platform_model.objects.create(name=constants.CLOUDVISION_PLATFORM, manufacturer=manufacturer)
     return platform
 
 

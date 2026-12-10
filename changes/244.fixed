@@ -1,1 +1,1 @@
-Fixed the CloudVision sync failing when the Platform named by `aristacv_platform_name` does not exist, and stopped the integration from overwriting the manufacturer and drivers on an existing Platform.
+Fixed the CloudVision sync failing when the Platform set in `aristacv_platform_name` or the CloudVision controller Platform does not exist.
