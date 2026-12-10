@@ -22,6 +22,7 @@ class TestAdapter(Adapter):
     def __init__(self):
         super().__init__()
         self.job = MagicMock()
+        self.job.poller_group = None
         self.lnms_api = MagicMock()
 
 

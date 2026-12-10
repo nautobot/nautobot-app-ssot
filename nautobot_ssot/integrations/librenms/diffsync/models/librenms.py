@@ -3,6 +3,11 @@
 from nautobot.dcim.models import Device as NautobotDevice
 
 from nautobot_ssot.integrations.librenms.diffsync.models.base import Device, Location
+from nautobot_ssot.integrations.librenms.utils.add_device import (
+    SnmpSettingsError,
+    get_poller_group,
+    get_snmp_settings,
+)
 
 
 class LibrenmsLocation(Location):
@@ -56,10 +61,14 @@ class LibrenmsDevice(Device):
         if attrs["status"] == "Active" or attrs["status"] == "Staged":
             device_data = adapter.job.source_adapter.dict()["device"][ids["name"]]
             if device_data.get("ip_address"):
+                extra_fields = cls._get_extra_fields(adapter, ids["name"])
+                if extra_fields is None:
+                    return super().create(adapter=adapter, ids=ids, attrs=attrs)
                 device = {
                     "hostname": device_data["ip_address"],
                     "display": ids["name"],
                     "location": attrs["location"],
+                    **extra_fields,
                 }
                 if adapter.job.force_add:
                     device["force_add"] = True
@@ -83,6 +92,25 @@ class LibrenmsDevice(Device):
         else:
             adapter.job.logger.info(f"Skipping device in LibreNMS: {ids['name']}. Status is not Active or Staged.")
         return super().create(adapter=adapter, ids=ids, attrs=attrs)
+
+    @staticmethod
+    def _get_extra_fields(adapter, name):
+        """Return the SNMP and poller group fields for a new LibreNMS device, or None to skip it.
+
+        Only called for devices being added, so the config context query runs once per new device.
+        """
+        nautobot_device = NautobotDevice.objects.filter(name=name).first()
+        fields = {}
+        if nautobot_device is not None:
+            try:
+                fields.update(get_snmp_settings(nautobot_device))
+            except SnmpSettingsError as err:
+                adapter.job.logger.warning(f"Skipping device in LibreNMS: {name}. {err}")
+                return None
+        poller_group = get_poller_group(nautobot_device, default=getattr(adapter.job, "poller_group", None))
+        if poller_group is not None:
+            fields["poller_group"] = poller_group
+        return fields
 
     def update(self, attrs):
         """Update Device in LibreNMS from LibrenmsDevice object."""
