@@ -188,6 +188,69 @@ scheduled_job:
       tenant: 987765412
 ```
 
+### Splitting the YAML Files
+
+A long `global_settings.yml` can be replaced by a `global_settings/` directory with one file per top-level key. The file name is the key and the file holds only that key's value. The job merges the files back into the same settings as a single `global_settings.yml`.
+
+```yaml
+# global_settings.yml
+tenant_group:
+  - name: "Group1"
+vlan:
+  - name: "Servers"
+    vid: 100
+```
+
+The same settings split into files:
+
+```yaml
+# global_settings/tenant_group.yml
+- name: "Group1"
+```
+
+```yaml
+# global_settings/vlan.yml
+- name: "Servers"
+  vid: 100
+```
+
+The environment file works the same way, so `develop.yml` can be replaced by a `develop/` directory.
+
+```text
+global_settings/
+  tenant_group.yml
+  vlan.yml
+  ...
+develop/
+  git_repository.yml
+  scheduled_job.yml
+```
+
+Rules for the split layout:
+
+- Use either the file or the directory for each name, not both. The job fails with an error naming both paths if it finds both.
+- Files can end in `.yml` or `.yaml`. Having both `vlan.yml` and `vlan.yaml` in the same directory is an error.
+- Files that don't end in `.yml` or `.yaml` are ignored.
+- A single `global_settings.yml` or `develop.yml` keeps working as before.
+
+#### Migrating to Split Files
+
+The app includes a script that splits existing files for you. Run it once on a local checkout of the Bootstrap Git repository, then commit the result.
+
+```bash
+python -m nautobot_ssot.integrations.bootstrap.split_yaml global_settings.yml develop.yml staging.yml production.yml
+```
+
+The script only needs PyYAML, so it can also be run as a plain file with `python split_yaml.py <files>`.
+
+Each file is split into a directory named after it. The split is done on the text, so comments and formatting are kept. Comment lines at the start of a line directly above a key move with that key, and anything before the first key goes into the first key's file. Before writing, the script checks that the new files load to the same data as the original and stops if they don't.
+
+The script won't overwrite existing files. It keeps the original file unless you pass `--remove`. Remove the original before the next sync, because the job fails when both the file and the directory exist.
+
+```bash
+python -m nautobot_ssot.integrations.bootstrap.split_yaml --remove global_settings.yml develop.yml
+```
+
 ## Content Types
 
 There are a couple models like Tags and Git Repositories that have associated content types. These require a specific format when listing them in the YAML file. The format of these is the `app_label`.`model`, though other Apps and integrations for Nautobot can add additional types (for example Golden Config types for Git Repositories), here is a list of some of the most common ones:
