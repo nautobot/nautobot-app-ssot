@@ -16,8 +16,10 @@ The sync calls these read-only REST endpoints (plus the QEMU guest agent and LXC
 | `/nodes` | Node (hypervisor host) inventory |
 | `/nodes/{node}/status` | Node PVE version, CPU count, memory |
 | `/nodes/{node}/network` | Node network interfaces and their IPs |
+| `/version` | Connection and token check at the start of the job |
+| `/nodes/{node}/qemu/{vmid}/config` | QEMU VM NICs, MAC addresses, and SMBIOS UUID (used to match VMs) |
 | QEMU guest agent | IP addresses of running QEMU VMs (agent must be installed and the VM powered on) |
-| LXC container config | IP addresses of LXC containers |
+| `/nodes/{node}/lxc/{vmid}/config` | LXC container NICs, MAC addresses, and IP addresses |
 
 ## What is created / updated in Nautobot
 
@@ -101,15 +103,16 @@ The sync is idempotent. Each run brings Nautobot in line with Proxmox:
   deleted if they have the `last_synced_from_proxmox_on` custom field.
 - Prefixes, Clusters, Cluster Groups, and Tags are matched by network or name, whether or not the
   sync created them. The sync updates a matching Prefix's type and status, a matching Cluster's type
-  and group, and a matching Tag's description. These objects are never deleted.
+  and group, and marks a matching Tag as a Proxmox VE tag. These objects are never deleted.
 - **Deleted when they disappear from Proxmox:** `VirtualMachine`, `VMInterface`, and node
   `Interface` objects.
-- **Not deleted by a sync:** `Prefix`, `IPAddress`, `Device` (nodes), `Cluster`, and
-  `ClusterGroup`. A cluster-filtered run does not see every object, and these records may be shared
+- **Not deleted by a sync:** `Prefix`, `IPAddress`, `Device` (nodes), `Cluster`, `ClusterGroup`,
+  and `Tag`. A cluster-filtered run does not see every object, and these records may be shared
   with other data.
 - Primary IPs (VMs and nodes) and node interface links (bridge, bond, VLAN parent) are set after the
   main sync, once the referenced interfaces and IPs exist.
-- Each run re-stamps the SSoT tag and the `last_synced_from_proxmox_on` custom field.
+- Each run applies the SSoT tag again and sets the `last_synced_from_proxmox_on` custom field to
+  the date of the run.
 - The job runs with `CONTINUE_ON_FAILURE`, so an error on one object does not stop the sync. Check
   the job log for per-object warnings.
 
@@ -134,9 +137,9 @@ Nautobot, by hand or by another app, are kept.
 - **QEMU VM IPs require the guest agent.** QEMU VM IP addresses come from the QEMU guest agent, so
   they are only reported for running VMs with the agent installed. VMs without a reachable agent are
   synced without IPs. LXC container IPs come from the container config and do not need an agent.
-- **Some objects are not deleted.** `Prefix`, `IPAddress`, `Device` (nodes), `Cluster`, and
-  `ClusterGroup` remain in Nautobot after they are removed from Proxmox and must be cleaned up
-  manually.
+- **Some objects are not deleted.** `Prefix`, `IPAddress`, `Device` (nodes), `Cluster`,
+  `ClusterGroup`, and `Tag` remain in Nautobot after they are removed from Proxmox and must be
+  cleaned up manually.
 - **Some existing objects are matched by name.** Devices, Virtual Machines, interfaces, and IP
   addresses are only changed if they have the `last_synced_from_proxmox_on` custom field. Virtual
   Machines are matched by their key; see

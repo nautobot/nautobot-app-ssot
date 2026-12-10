@@ -26,7 +26,7 @@ PLUGINS_CONFIG = {
 | Key | Default | Description |
 | --- | ------- | ----------- |
 | `enable_proxmox` | `False` | Enables the Proxmox VE integration. |
-| `proxmox_create_default_secrets` | `True` | Creates default Secrets, a Secrets Group, an External Integration, the default Location, and an `SSOTProxmoxConfig` on startup. Set to `False` to create these objects manually. |
+| `proxmox_create_default_secrets` | `True` | Creates default Secrets, a Secrets Group, an External Integration, and an `SSOTProxmoxConfig` on startup. Set to `False` to create these objects manually. |
 
 Restart Nautobot after changing these settings.
 
@@ -144,7 +144,7 @@ three are always required.
 | **Enabled for Sync Job** (`job_enabled`) | `False` | Make this config selectable in the sync job. Enable it before running. |
 | **Use Clusters** (`use_clusters`) | `True` | Place VMs in their Proxmox cluster. If `False`, all VMs go in the default cluster. |
 | **Sync LXC Containers** (`sync_lxc`) | `True` | Include LXC containers as Virtual Machines (in addition to QEMU VMs). |
-| **Sync Nodes as Devices** (`sync_nodes_as_devices`) | `True` | Model Proxmox nodes as Nautobot Devices and link VMs to their host node. |
+| **Sync Nodes as Devices** (`sync_nodes_as_devices`) | `True` (`False` on `ProxmoxConfigDefault`) | Model Proxmox nodes as Nautobot Devices and link VMs to their host node. Requires a Default Location. |
 | **Sync Proxmox VE Tags** (`sync_proxmox_tags`) | `True` | Add and remove Proxmox VE tags on Nautobot Virtual Machines. Tags added in Nautobot are kept. When turned off, Proxmox VE tags already on VMs stay. See [VM tag ownership](../../user/integrations/proxmox.md#vm-tag-ownership). |
 | **SSoT Tag** (`default_ssot_tag`) | Tag named "SSoT Synced from Proxmox" (pre-created) | Optional. Tag applied to every synced object for visibility in the UI. It does not affect which objects the sync manages; that is determined by the `last_synced_from_proxmox_on` custom field. If the tag is deleted, this field is cleared and the next sync recreates the tag. See [Limitations](../../user/integrations/proxmox.md#limitations). |
 | **VM status map** (`default_vm_status_map`) | see [The three JSON map fields](#the-three-json-map-fields) | Map Proxmox VM states to Nautobot Status names. |
@@ -194,9 +194,9 @@ Three `SSOTProxmoxConfig` fields store JSON maps. They are edited as JSON on the
 #### VM status map
 
 `default_vm_status_map` maps Proxmox VM states (from `/cluster/resources`: `running`, `stopped`,
-`paused`) to Nautobot `Status` names. The map must not be empty, and each value must name an
-existing Status. The default statuses (`Active`, `Offline`, `Suspended`, `Reserved`) are created
-when the integration is enabled. Default:
+`paused`) to Nautobot `Status` names. The map must not be empty, and each value must match the name
+of an existing Status. The integration creates `Active`, `Offline`, and `Suspended` if they don't
+exist and enables them for Virtual Machines and VM interfaces. Default:
 
 ```json
 {
@@ -209,8 +209,9 @@ when the integration is enabled. Default:
 #### IP status map
 
 `default_ip_status_map` maps IP states to Nautobot `Status` names. The keys must be exactly
-`PREFERRED` and `UNKNOWN`, and each value must name an existing Status. Changing the map updates the
-status of IP addresses that were already synced. Default:
+`PREFERRED` and `UNKNOWN`, and each value must match the name of an existing Status. The defaults use
+Nautobot's built-in `Active` and `Reserved` statuses. Changing the map updates the status of IP
+addresses that were already synced. Default:
 
 ```json
 {
