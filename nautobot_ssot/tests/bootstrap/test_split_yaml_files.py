@@ -1,5 +1,6 @@
 """Tests for loading Bootstrap settings from per-key YAML files and for the split script."""
 
+import ast
 import io
 import os
 import runpy
@@ -14,6 +15,7 @@ import yaml
 from django.conf import settings
 
 from nautobot_ssot.integrations.bootstrap import split_yaml
+from nautobot_ssot.integrations.bootstrap.constants import YAML_EXTENSIONS
 from nautobot_ssot.integrations.bootstrap.diffsync.adapters import bootstrap as bootstrap_module
 from nautobot_ssot.integrations.bootstrap.diffsync.adapters.bootstrap import (
     BootstrapAdapter,
@@ -288,3 +290,17 @@ class TestSplitYaml(TempDirTestCase):
                 runpy.run_module("nautobot_ssot.integrations.bootstrap.split_yaml", run_name="__main__")
         self.assertEqual(context.exception.code, 0)
         self.assertEqual(load_yaml(self.path("global_settings", "vlan.yml")), [])
+
+    def test_script_imports_only_stdlib_and_yaml(self):
+        with open(split_yaml.__file__, "r", encoding="utf-8") as file:
+            tree = ast.parse(file.read())
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                imported.add((node.module or "").split(".")[0])
+        self.assertEqual(imported, {"argparse", "os", "re", "sys", "yaml"})
+
+    def test_script_extensions_match_loader(self):
+        self.assertEqual(split_yaml.YAML_EXTENSIONS, YAML_EXTENSIONS)

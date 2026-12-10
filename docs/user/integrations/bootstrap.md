@@ -190,7 +190,7 @@ scheduled_job:
 
 ### Splitting the YAML Files
 
-A long `global_settings.yml` can be replaced by a `global_settings/` directory with one file per top-level key. The file name is the key and the file holds only that key's value. The job merges the files back into the same settings as a single `global_settings.yml`.
+A long `global_settings.yml` can be replaced by a `global_settings/` directory with one file per top-level key. Each file is named after its key and contains only that key's value. The job merges the files back into the same settings as a single `global_settings.yml`.
 
 ```yaml
 # global_settings.yml
@@ -241,11 +241,15 @@ The app includes a script that splits existing files for you. Run it once on a l
 python -m nautobot_ssot.integrations.bootstrap.split_yaml global_settings.yml develop.yml staging.yml production.yml
 ```
 
-The script only needs PyYAML, so it can also be run as a plain file with `python split_yaml.py <files>`.
+The `-m` form imports the app, so it needs Nautobot and Nautobot SSoT installed. On a machine without them, copy `nautobot_ssot/integrations/bootstrap/split_yaml.py` from the app and run it as a plain file. Run that way, it needs only PyYAML.
 
-Each file is split into a directory named after it. The split is done on the text, so comments and formatting are kept. Comment lines at the start of a line directly above a key move with that key, and anything before the first key goes into the first key's file. Before writing, the script checks that the new files load to the same data as the original and stops if they don't.
+```bash
+python split_yaml.py global_settings.yml develop.yml staging.yml production.yml
+```
 
-The script won't overwrite existing files. It keeps the original file unless you pass `--remove`. Remove the original before the next sync, because the job fails when both the file and the directory exist.
+Each file is split into a directory named after it. The script splits the text directly instead of loading and re-dumping the YAML, so comments and formatting are kept. Comment lines that start in the first column directly above a key move with that key, and anything before the first key goes into the first key's file. Before writing, the script checks that the new files load to the same data as the original and stops if they don't.
+
+The script won't overwrite existing files. It keeps the original file unless you pass `--remove`. Delete the original file before the next sync, because the job fails when both the file and the directory exist.
 
 ```bash
 python -m nautobot_ssot.integrations.bootstrap.split_yaml --remove global_settings.yml develop.yml

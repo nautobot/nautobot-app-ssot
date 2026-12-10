@@ -5,12 +5,14 @@ Run it once on a local checkout of the Bootstrap Git repository:
     python -m nautobot_ssot.integrations.bootstrap.split_yaml global_settings.yml develop.yml
 
 Each file is split into a subdirectory named after it, so `global_settings.yml` becomes
-`global_settings/tenant.yml`, `global_settings/vlan.yml` and so on. Each new file holds only the
-value of its key. The split is done on the text, so comments and formatting are kept. Comment lines
-at column 0 directly above a key move with that key. Anything before the first key goes with the
-first key.
+`global_settings/tenant.yml`, `global_settings/vlan.yml` and so on. Each new file contains only the
+value of its key. The script splits the text directly instead of loading and re-dumping the YAML, so
+comments and formatting are kept. Comment lines at column 0 directly above a key move with that key.
+Anything before the first key goes into the first key's file.
 
-The script only needs PyYAML, so it can also be run as a plain file with `python split_yaml.py`.
+The `-m` form imports the `nautobot_ssot` package, so it needs Nautobot and this app installed. Run
+as a plain file with `python split_yaml.py`, the script needs only PyYAML. Keep this file free of
+imports from Nautobot, Django or this app so that it can still run on its own.
 """
 
 import argparse
@@ -20,6 +22,7 @@ import sys
 
 import yaml
 
+# Same value as constants.YAML_EXTENSIONS. It is repeated here so this script can run as a plain file.
 YAML_EXTENSIONS = (".yml", ".yaml")
 TOP_LEVEL_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:(?:[ \t]+(.*))?$")
 
@@ -70,7 +73,7 @@ def _value_text(head, key_line, body):
     """Return the text of one key's file from the lines above the key, the key line and the lines under it."""
     inline = (TOP_LEVEL_KEY.match(key_line).group(2) or "").strip()
     if inline and not inline.startswith("#"):
-        # An inline value such as `[]` or `|` starts the file and the indented lines under it stay as they are.
+        # Keep an inline value such as `[]` or `|` as the first line, and keep the indented lines under it unchanged.
         body = [inline] + body
     else:
         # A comment after the key moves to its own line.
@@ -79,13 +82,13 @@ def _value_text(head, key_line, body):
 
 
 def split_text(text):
-    """Split YAML text into a dict of key to the text of that key's value.
+    """Split YAML text into a dict that maps each top-level key to the text of its value.
 
     Raises SplitError if the text isn't a mapping or the split files wouldn't load back to the same data.
     """
     original = yaml.safe_load(text)
     if not isinstance(original, dict):
-        raise SplitError("the file does not hold a mapping of keys")
+        raise SplitError("the file does not contain a mapping of keys")
 
     lines = text.splitlines()
     key_lines = [index for index, line in enumerate(lines) if TOP_LEVEL_KEY.match(line)]

@@ -14,7 +14,7 @@ from nautobot.extras.datasources.git import ensure_git_repository
 from nautobot.extras.models import GitRepository
 from nautobot.extras.registry import registry
 
-from nautobot_ssot.integrations.bootstrap.constants import DEFAULT_COLOR
+from nautobot_ssot.integrations.bootstrap.constants import DEFAULT_COLOR, YAML_EXTENSIONS
 from nautobot_ssot.integrations.bootstrap.diffsync.models.bootstrap import (  # noqa: F401
     BootstrapCircuit,
     BootstrapCircuitTermination,
@@ -49,7 +49,6 @@ from nautobot_ssot.integrations.bootstrap.diffsync.models.bootstrap import (  # 
     BootstrapVLANGroup,
     BootstrapVRF,
 )
-from nautobot_ssot.integrations.bootstrap.split_yaml import YAML_EXTENSIONS
 from nautobot_ssot.integrations.bootstrap.utils import (
     get_scheduled_start_time,
     is_running_tests,
@@ -79,8 +78,8 @@ def read_bootstrap_files(directory_path, split_names):
     """Read the Bootstrap YAML files in a directory into a dict keyed by file name.
 
     Every top-level .yml or .yaml file is loaded under its name without the extension. Each name in
-    `split_names` may instead be a subdirectory holding one file per top-level key, which is merged
-    into a single dict. Having both the file and the subdirectory for a name is an error.
+    `split_names` may instead be a subdirectory that contains one file per top-level key. Those files
+    are merged into a single dict. Having both the file and the subdirectory for a name is an error.
     """
     data = {}
     sources = {}
@@ -1258,7 +1257,7 @@ class BootstrapAdapter(Adapter, LabelMixin):
             except BootstrapFileError as err:
                 self.job.logger.error(str(err))
                 raise
-            # generates a variable for each file named the same as the file name less .yaml
+            # Create a module-level variable for each file, named after the file without its extension.
             globals().update(bootstrap_data)
             self.branch_vars = globals()[environment_label]
             global_settings = globals().get("global_settings")
