@@ -89,6 +89,19 @@ class TestRenderDiff(TestCase):
         self.assertIn('<ul><li class="diff-added">ams</li></ul>', result)
         self.assertEqual(result.count("<details open>"), 1)
 
+    def test_render_diff_model_type_without_objects(self):
+        """A model type with no objects is not collapsible."""
+        html = render_diff({"region": {}})
+        self.assertIn("<li>region</li>", html)
+        self.assertNotIn("<summary>region</summary>", html)
+
+    def test_render_diff_escapes_summary_text(self):
+        """Model type and object names are escaped in the summary text."""
+        html = render_diff({"<script>type</script>": {"<script>obj</script>": {"+": {"name": "a"}}}})
+        self.assertNotIn("<script>", html)
+        self.assertIn("<summary>&lt;script&gt;type&lt;/script&gt;</summary>", html)
+        self.assertIn("<summary>&lt;script&gt;obj&lt;/script&gt;</summary>", html)
+
     def test_render_diff_empty(self):
         """Empty diff returns empty string."""
         self.assertEqual(render_diff({}), "")

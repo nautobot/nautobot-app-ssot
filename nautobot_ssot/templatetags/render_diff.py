@@ -23,6 +23,38 @@ _DIFF_TOGGLE_BUTTONS = mark_safe(  # noqa: S308
 )
 
 
+def _render_diff_object(child, child_diffs):
+    """Render one object in a DiffSync diff, with its attributes and nested children."""
+    if "+" in child_diffs and "-" not in child_diffs:
+        child_class = "diff-added"
+    elif "-" in child_diffs and "+" not in child_diffs:
+        child_class = "diff-subtracted"
+    elif not child_diffs.get("+") and not child_diffs.get("-"):
+        child_class = "diff-unchanged"
+    else:
+        child_class = "diff-changed"
+    grandchild_result = ""
+    for attr, value in child_diffs.get("+", {}).items():
+        grandchild_result += format_html('<li class="diff-added">{}: {}</li>', attr, value)
+
+    for attr, value in child_diffs.get("-", {}).items():
+        grandchild_result += format_html('<li class="diff-subtracted">{}: {}</li>', attr, value)
+
+    nested = {k: v for k, v in child_diffs.items() if k not in ("+", "-")}
+    if nested:
+        grandchild_result += render_diff_recursive(nested)
+
+    if not grandchild_result:
+        # Nothing to expand, so skip the toggle.
+        return format_html('<li class="{}">{}</li>', child_class, child)
+    return format_html(
+        '<li class="{}"><details open><summary>{}</summary><ul>{}</ul></details></li>',
+        child_class,
+        child,
+        mark_safe(grandchild_result),  # noqa: S308
+    )
+
+
 def render_diff_recursive(diff):
     """Recursively render a DiffSync diff dictionary representation to nested list elements.
 
@@ -46,47 +78,22 @@ def render_diff_recursive(diff):
             * device
               + ams01
 
-    Each model type, and each object with attributes or children, is wrapped in an open
+    Each model type with objects, and each object with attributes or children, is wrapped in an open
     <details> element so it can be collapsed in the browser.
     """
     result = ""
     for record_type, children in diff.items():
         child_result = ""
         for child, child_diffs in children.items():
-            if "+" in child_diffs and "-" not in child_diffs:
-                child_class = "diff-added"
-            elif "-" in child_diffs and "+" not in child_diffs:
-                child_class = "diff-subtracted"
-            elif not child_diffs.get("+") and not child_diffs.get("-"):
-                child_class = "diff-unchanged"
-            else:
-                child_class = "diff-changed"
-            grandchild_result = ""
-            for attr, value in child_diffs.get("+", {}).items():
-                grandchild_result += format_html('<li class="diff-added">{}: {}</li>', attr, value)
-
-            for attr, value in child_diffs.get("-", {}).items():
-                grandchild_result += format_html('<li class="diff-subtracted">{}: {}</li>', attr, value)
-
-            nested = {k: v for k, v in child_diffs.items() if k not in ("+", "-")}
-            if nested:
-                grandchild_result += render_diff_recursive(nested)
-
-            if grandchild_result:
-                child_result += format_html(
-                    '<li class="{}"><details open><summary>{}</summary><ul>{}</ul></details></li>',
-                    child_class,
-                    child,
-                    mark_safe(grandchild_result),  # noqa: S308
-                )
-            else:
-                # Nothing to expand, so skip the toggle.
-                child_result += format_html('<li class="{}">{}</li>', child_class, child)
-        result += format_html(
-            "<li><details open><summary>{}</summary><ul>{}</ul></details></li>",
-            record_type,
-            mark_safe(child_result),  # noqa: S308
-        )
+            child_result += _render_diff_object(child, child_diffs)
+        if child_result:
+            result += format_html(
+                "<li><details open><summary>{}</summary><ul>{}</ul></details></li>",
+                record_type,
+                mark_safe(child_result),  # noqa: S308
+            )
+        else:
+            result += format_html("<li>{}</li>", record_type)
     return result
 
 
