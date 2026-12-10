@@ -52,7 +52,7 @@ class NautobotAdapter(Adapter):
     def device_in_scope(self, name: str) -> bool:
         """Return True if the device with this name is part of the sync.
 
-        The CloudVision controller device is always kept when `create_controller` is enabled, since the
+        The CloudVision controller device is always included when `create_controller` is enabled, because the
         CloudVision adapter always loads it.
         """
         if not self.device_filter:
@@ -62,9 +62,10 @@ class NautobotAdapter(Adapter):
         return self.device_filter.matches(name)
 
     def ip_in_scope(self, mappings) -> bool:
-        """Return True if an IP address with these interface assignments can be deleted by this sync.
+        """Return True if this sync may delete an IP address that has these interface assignments.
 
-        With a device filter set, only addresses assigned to in-scope devices and no other devices qualify.
+        When a device filter is set, the address must be assigned to at least one device, and every device it is
+        assigned to must pass the filter.
         """
         if not self.device_filter:
             return True

@@ -296,12 +296,21 @@ class CloudVisionJobDeviceFilterTest(TestCase):
         self.assertFalse(job.device_filter)
         job.logger.info.assert_not_called()
 
+    @patch("nautobot_ssot.integrations.aristacv.jobs.DataTarget.run")
     @patch("nautobot_ssot.integrations.aristacv.jobs.DataSource.run")
-    def test_run_rejects_invalid_pattern(self, mock_run):
-        job = self._make_job(jobs.CloudVisionDataSource)
-        with self.assertRaisesRegex(ValueError, "Invalid include pattern"):
-            job.run(device_include_pattern="leaf(")
-        mock_run.assert_not_called()
+    def test_run_rejects_invalid_pattern(self, mock_source_run, mock_target_run):
+        for job_class, mock_run in (
+            (jobs.CloudVisionDataSource, mock_source_run),
+            (jobs.CloudVisionDataTarget, mock_target_run),
+        ):
+            with self.subTest(job_class=job_class.__name__):
+                job = self._make_job(job_class)
+                job.logger.error = Mock()
+                with self.assertRaisesRegex(ValueError, "Invalid exclude pattern"):
+                    job.run(device_exclude_pattern="leaf(")
+                mock_run.assert_not_called()
+                job.logger.error.assert_called_once()
+                self.assertIn("Invalid exclude pattern 'leaf('", job.logger.error.call_args.args[0])
 
     @patch("nautobot_ssot.integrations.aristacv.jobs.NautobotAdapter")
     @patch("nautobot_ssot.integrations.aristacv.jobs.CloudvisionAdapter")

@@ -282,7 +282,7 @@ class CloudvisionAdapterDeviceFilterTestCase(TestCase):
         self.client.get_inventory.return_value = fixtures.INVENTORY_FIXTURE
 
     def _load(self, device_filter=None):
-        """Load the adapter with the per-device calls mocked and return it with the load_interfaces mock."""
+        """Load the adapter with the per-device calls mocked. Return the adapter and the load_interfaces mock."""
         adapter = CloudvisionAdapter(job=self.job, conn=self.client, device_filter=device_filter)
         with (
             patch.object(adapter, "load_interfaces") as load_interfaces,
