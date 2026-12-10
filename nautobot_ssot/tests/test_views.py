@@ -309,11 +309,16 @@ class SSoTViewHelpersTestCase(TestCase):
         saves_diff.job_result.job_model.job_class = type("SavesDiff", (), {"save_diff": True})
         skips_diff = MagicMock()
         skips_diff.job_result.job_model.job_class = type("SkipsDiff", (), {"save_diff": False})
-        self.assertFalse(job_skips_diff(no_job_result))
-        self.assertFalse(job_skips_diff(no_job_model))
-        self.assertFalse(job_skips_diff(no_job_class))
-        self.assertFalse(job_skips_diff(saves_diff))
-        self.assertTrue(job_skips_diff(skips_diff))
+        cases = [
+            ("no job result", no_job_result, False),
+            ("no job model", no_job_model, False),
+            ("no job class", no_job_class, False),
+            ("job saves diff", saves_diff, False),
+            ("job skips diff", skips_diff, True),
+        ]
+        for label, sync, expected in cases:
+            with self.subTest(label):
+                self.assertEqual(job_skips_diff(sync), expected)
 
     def test_statistics_panel_render_value_fallthrough(self):
         """StatisticsObjectPanel delegates unknown keys to the parent renderer."""

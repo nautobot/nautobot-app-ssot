@@ -186,7 +186,7 @@ class MySSoTJob(DataSource):
     save_diff = False
 ```
 
-The diff is still calculated and used to run the sync, and the summary is still saved. The changes to each object are still recorded in the Sync Logs. The Diff tab shows a note that the job does not store the diff.
+The diff is still calculated and used to run the sync, and the summary is still saved. The changes to each object are still recorded in the Sync Logs. The Diff tab shows a note that the job does not store the diff. The note depends on the current value of `save_diff`, so after you set it to False, older Syncs of that job with an empty diff also show the note.
 
 ### Extra Step 1: Implementing `create`, `update` and `delete`
 

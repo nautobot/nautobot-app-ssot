@@ -170,7 +170,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         `nautobot.apps.dcim.SkipAutoComponentCreation`; on older Nautobot versions the opt-in
         is a no-op and a one-shot warning is logged.
       - `save_diff` - if False, the consolidated diff is not stored on the Sync record. The diff is
-        still calculated and used for the sync, and per-object diffs are still kept in the sync logs.
+        still calculated and used for the sync, and the changes to each object are still recorded in the
+        sync logs.
         Defaults to True.
     """
 

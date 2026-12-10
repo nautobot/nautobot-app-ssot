@@ -130,7 +130,16 @@ class StatisticsObjectPanel(ObjectFieldsPanel):
 
 
 def job_skips_diff(sync):
-    """Return True if the job behind this sync is set not to store its diff."""
+    """Return True if the job that ran this Sync has `save_diff` set to False.
+
+    Args:
+        sync (Sync): The Sync record to check.
+
+    Returns:
+        bool: True if the job class is found and sets `save_diff` to False, otherwise False.
+    """
+    # The flag is read from the current job class, not stored on the Sync. If a job changes `save_diff` to False,
+    # older Syncs of that job with an empty diff also show the note.
     job_model = sync.job_result.job_model if sync.job_result else None
     job_class = job_model.job_class if job_model else None
     return job_class is not None and not getattr(job_class, "save_diff", True)
