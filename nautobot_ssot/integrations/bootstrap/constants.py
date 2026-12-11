@@ -8,6 +8,9 @@ from nautobot_ssot.utils import (
 # Fallback color for Roles and Tags when none is provided. Nautobot's ColorField expects 6 hex chars without "#".
 DEFAULT_COLOR = "9e9e9e"
 
+# File extensions read as Bootstrap YAML files.
+YAML_EXTENSIONS = (".yml", ".yaml")
+
 SCOPED_FIELDS_MAPPING = {
     "circuits.circuit": [
         "cid",
