@@ -639,7 +639,7 @@ class ServiceNowDiffSyncTestCase(TestCase):
         snds = ServiceNowDiffSync(job=job, sync=None, client=mock_snow_client)
 
         snds.load()
-        self.assertEqual(mock_snow_client.query_params["core_company"], [{"manufacturer": True}])
+        self.assertEqual(mock_snow_client.query_params["core_company"], [{"manufacturer": "true"}])
         self.assertEqual(mock_snow_client.field_params["core_company"], [["manufacturer", "name", "sys_id"]])
 
 
@@ -666,6 +666,21 @@ class ServiceNowDeleteQueueTestCase(TestCase):
         adapter.sync_complete(source=MagicMock(), diff=MagicMock())
         record.delete.assert_called_once()
         self.assertEqual(adapter.objects_to_delete["device"], [])
+
+    def test_refused_delete_is_logged_and_the_remaining_deletions_still_run(self):
+        adapter = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
+        refused, interface, device = MagicMock(), MagicMock(), MagicMock()
+        response = MagicMock(status_code=403, **{"json.return_value": {"error": {"message": "Insufficient rights"}}})
+        refused.delete.side_effect = requests.exceptions.HTTPError("403 Client Error", response=response)
+        refused.__getitem__.side_effect = {"sys_id": "int123"}.__getitem__
+        adapter.objects_to_delete["interface"].extend([refused, interface])
+        adapter.objects_to_delete["device"].append(device)
+        adapter.sync_complete(source=MagicMock(), diff=MagicMock())
+        interface.delete.assert_called_once()
+        device.delete.assert_called_once()
+        error = adapter.job.logger.error.call_args.args[0]
+        self.assertIn("interface record int123: HTTP 403 (Insufficient rights)", error)
+        self.assertEqual(adapter.objects_to_delete["interface"], [])
 
 
 class ServiceNowClientPaginationTestCase(TestCase):
@@ -849,6 +864,24 @@ class ServiceNowClientReferenceTestCase(TestCase):
         client.worker = MagicMock()
         client.get_by_query(self.TABLE, self.QUERY)
         client.worker.logger.warning.assert_called_once()
+
+
+class NormalizeTableQueriesTestCase(TestCase):
+    """Test that `table_query` values are sent the way ServiceNow stores them."""
+
+    def test_booleans_become_lowercase_strings_and_other_values_are_kept(self):
+        mapping_data = {
+            "company": {
+                "table": "core_company",
+                "table_query": {"manufacturer": True, "active": False, "name": "Acme"},
+            },
+            "location": {"table": "cmn_location"},
+        }
+        ServiceNowDiffSync.normalize_table_queries(mapping_data)
+        self.assertEqual(
+            mapping_data["company"]["table_query"], {"manufacturer": "true", "active": "false", "name": "Acme"}
+        )
+        self.assertNotIn("table_query", mapping_data["location"])
 
 
 class FieldsForMappingsTestCase(TestCase):

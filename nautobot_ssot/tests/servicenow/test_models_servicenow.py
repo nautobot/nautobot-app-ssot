@@ -5,6 +5,7 @@ from base64 import b64decode
 from copy import deepcopy
 from unittest.mock import MagicMock
 
+import requests
 from diffsync.enum import DiffSyncStatus
 from diffsync.exceptions import ObjectNotCreated, ObjectNotDeleted, ObjectNotUpdated
 from nautobot.apps.testing import TestCase
@@ -477,3 +478,101 @@ class AmbiguityRemedyTestCase(TestCase):
         """With nothing to narrow by, adding a `match` clause is the actionable advice."""
         message = self._ambiguity(device_entry(), {"model_name": "C9300-48P"})
         self.assertIn("Add a `match` clause", message)
+
+
+def http_error(status_code, body):
+    """Build the `requests.HTTPError` that pysnow raises for a non-2xx ServiceNow response."""
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = body if isinstance(body, bytes) else json.dumps(body).encode()  # pylint: disable=protected-access
+    return requests.exceptions.HTTPError(f"{status_code} Client Error", response=response)
+
+
+BUSINESS_RULE_ABORT = {"error": {"message": "Operation Failed", "detail": "Error during insert of core_company"}}
+
+
+class HTTPErrorTestCase(TestCase):
+    """Test that ServiceNow refusing a write fails that one object instead of ending the whole sync."""
+
+    def test_refused_create_fails_the_object_with_servicenows_reason(self):
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.create.return_value.one.side_effect = http_error(403, BUSINESS_RULE_ABORT)
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Device.create(adapter, ids={"name": "switch1"}, attrs={})
+        self.assertIn("HTTP 403 (Operation Failed: Error during insert of core_company)", str(context.exception))
+
+    def test_refused_update_fails_the_object(self):
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.update.side_effect = http_error(
+            403, {"error": {"message": "Insufficient rights"}}
+        )
+        with self.assertRaises(ObjectNotUpdated) as context:
+            models.Device(name="switch1", adapter=adapter, sys_id="abc123").update({"asset_tag": "NEW-TAG"})
+        self.assertIn("HTTP 403 (Insufficient rights)", str(context.exception))
+
+    def test_refused_put_fails_the_object(self):
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.update.return_value.one.side_effect = http_error(403, BUSINESS_RULE_ABORT)
+        with self.assertRaises(ObjectNotUpdated) as context:
+            models.Device(name="switch1", adapter=adapter, sys_id="abc123").update({"asset_tag": "NEW-TAG"})
+        self.assertIn("HTTP 403 (Operation Failed: Error during insert of core_company)", str(context.exception))
+
+    def test_refused_delete_lookup_fails_the_object_and_queues_nothing(self):
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.get.return_value.one.side_effect = http_error(403, BUSINESS_RULE_ABORT)
+        with self.assertRaises(ObjectNotDeleted):
+            models.Device(name="switch1", adapter=adapter, sys_id="abc123").delete()
+        self.assertEqual(adapter.objects_to_delete["device"], [])
+
+    def test_error_without_a_json_object_body_is_still_described(self):
+        for body in (b"<html>gateway</html>", b'["blocked"]'):
+            with self.subTest(body=body):
+                self.assertEqual(models.describe_http_error(http_error(500, body)), "HTTP 500")
+
+
+class CompanyCreateTestCase(TestCase):
+    """Test that a company the load filtered out is reported rather than created again."""
+
+    COMPANY_ENTRY = {
+        "table": "core_company",
+        "table_query": {"manufacturer": True},
+        "mappings": [{"field": "name", "column": "name"}, {"field": "manufacturer", "column": "manufacturer"}],
+    }
+
+    def _adapter(self, existing):
+        adapter = build_adapter(
+            device_entry(),
+            candidates=existing,
+            result={"sys_id": "co123", "name": "Aruba", "manufacturer": "true"},
+        )
+        adapter.mapping_data["company"] = self.COMPANY_ENTRY
+        return adapter
+
+    def test_existing_company_outside_the_table_query_is_reported_not_created(self):
+        adapter = self._adapter(existing=[{"sys_id": "old123", "name": "Aruba", "manufacturer": "false"}])
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        adapter.client.resource.return_value.create.assert_not_called()
+        adapter.client.get_all_by_query.assert_called_once_with("core_company", {"name": "Aruba"})
+        for expected in ("Aruba", "old123", "manufacturer=false", "set manufacturer to true"):
+            self.assertIn(expected, str(context.exception))
+
+    def test_existing_company_named_differently_is_reported_as_a_name_mismatch(self):
+        adapter = self._adapter(existing=[{"sys_id": "old123", "name": "ARUBA", "manufacturer": "true"}])
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        adapter.client.resource.return_value.create.assert_not_called()
+        for expected in ("'ARUBA' (sys_id old123)", "names differ"):
+            self.assertIn(expected, str(context.exception))
+        self.assertNotIn("set manufacturer to true", str(context.exception))
+
+    def test_new_company_is_created(self):
+        adapter = self._adapter(existing=[])
+        resource = adapter.client.resource.return_value
+        sent = []
+        response = resource.create.return_value
+        # create() rewrites the payload dict after sending it, so record what was sent at call time.
+        resource.create.side_effect = lambda payload: sent.append(deepcopy(payload)) or response
+        model = models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        self.assertEqual(model.sys_id, "co123")
+        self.assertEqual(sent, [{"name": "Aruba", "manufacturer": True}])

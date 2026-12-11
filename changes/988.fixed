@@ -1,0 +1,3 @@
+Fixed the ServiceNow sync stopping when ServiceNow refuses to create, update or delete a record; the refusal is now logged with ServiceNow's reason and the sync continues.
+Fixed the ServiceNow sync trying to create a company that already exists in ServiceNow but was not loaded, such as one not flagged as a manufacturer; the existing record is now reported instead.
+Fixed boolean `table_query` values being sent to ServiceNow as `True`/`False` instead of `true`/`false`.
