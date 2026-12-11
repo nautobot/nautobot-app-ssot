@@ -40,6 +40,10 @@ def render_diff_recursive(diff):
     for record_type, children in diff.items():
         child_result = ""
         for child, child_diffs in children.items():
+            if not isinstance(child_diffs, dict):
+                # Older LibreNMS Platform Consolidation diffs stored a plain value here, such as a refusal reason.
+                child_result += format_html('<li class="diff-unchanged">{}: {}</li>', child, child_diffs)
+                continue
             if "+" in child_diffs and "-" not in child_diffs:
                 child_class = "diff-added"
             elif "-" in child_diffs and "+" not in child_diffs:

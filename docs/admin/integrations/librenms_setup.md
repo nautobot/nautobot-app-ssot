@@ -63,7 +63,9 @@ To build it, create Secrets for your network service account's username and pass
 Leaving the field blank is supported; Devices are then created without a Secrets Group, as before.
 
 #### LibreNMS as DataTarget
-NotYetImplemented
+The `Nautobot to LibreNMS` job uses the same External Integration. Its API token needs permission to add devices.
+
+To send SNMP credentials when devices are added, create a Secrets Group with the SNMP secrets and reference it in a `librenms` config context. To place devices on a distributed poller, set the `LibreNMS Poller Group` custom field on the Device, or set a default poller group on the job. The app creates this custom field for Devices when it starts. See [SNMP settings](../../user/integrations/librenms.md#snmp-settings) and [Poller group](../../user/integrations/librenms.md#poller-group).
 
 
 ### LibreNMS API

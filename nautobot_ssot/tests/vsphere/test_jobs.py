@@ -107,3 +107,23 @@ class VsphereJobNameFilterTest(TestCase):
         self.job.vm_name_filter = NameFilter(include="web")
         self.job.load_target_adapter()
         self.assertIs(mock_adapter.call_args.kwargs["vm_name_filter"], self.job.vm_name_filter)
+
+
+class VsphereJobRunTest(TestCase):
+    """Test the checks the Job runs before it starts the sync."""
+
+    def setUp(self):
+        self.job = jobs.VsphereDataSource()
+        self.config = create_default_vsphere_config()
+
+    @patch("nautobot_ssot.integrations.vsphere.jobs.DataSource.run")
+    def test_run_syncs_once(self, mock_run):
+        self.job.run(config=self.config, cluster_filters=Cluster.objects.none(), dryrun=True, debug=False)
+        mock_run.assert_called_once()
+
+    @patch("nautobot_ssot.integrations.vsphere.jobs.DataSource.run")
+    def test_run_stops_when_sync_to_nautobot_disabled(self, mock_run):
+        self.config.enable_sync_to_nautobot = False
+        with self.assertRaisesRegex(ValueError, "Config not enabled for sync to Nautobot."):
+            self.job.run(config=self.config, cluster_filters=Cluster.objects.none(), dryrun=True, debug=False)
+        mock_run.assert_not_called()

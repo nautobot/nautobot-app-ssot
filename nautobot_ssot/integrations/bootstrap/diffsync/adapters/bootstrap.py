@@ -14,7 +14,7 @@ from nautobot.extras.datasources.git import ensure_git_repository
 from nautobot.extras.models import GitRepository
 from nautobot.extras.registry import registry
 
-from nautobot_ssot.integrations.bootstrap.constants import DEFAULT_COLOR
+from nautobot_ssot.integrations.bootstrap.constants import DEFAULT_COLOR, YAML_EXTENSIONS
 from nautobot_ssot.integrations.bootstrap.diffsync.models.bootstrap import (  # noqa: F401
     BootstrapCircuit,
     BootstrapCircuitTermination,
@@ -65,6 +65,58 @@ if validate_dlm_installed():
     from nautobot_ssot.integrations.bootstrap.diffsync.models.bootstrap import (  # noqa: F401
         BootstrapValidatedSoftware,
     )
+
+
+FIXTURES_PATH = "nautobot_ssot/integrations/bootstrap/fixtures"
+
+
+class BootstrapFileError(Exception):
+    """Raised when the Bootstrap YAML files are laid out in a way the loader can't use."""
+
+
+def read_bootstrap_files(directory_path, split_names):
+    """Read the Bootstrap YAML files in a directory into a dict keyed by file name.
+
+    Every top-level .yml or .yaml file is loaded under its name without the extension. Each name in
+    `split_names` may instead be a subdirectory that contains one file per top-level key. Those files
+    are merged into a single dict. Having both the file and the subdirectory for a name is an error.
+    """
+    data = {}
+    sources = {}
+    for filename in os.listdir(directory_path):
+        if filename.endswith(YAML_EXTENSIONS):
+            path = os.path.join(directory_path, filename)
+            with open(path, "r") as file:
+                yaml_data = yaml.safe_load(file)
+            variable_name = os.path.splitext(filename)[0]
+            data[variable_name] = yaml_data
+            sources[variable_name] = path
+
+    for name in split_names:
+        subdirectory = os.path.join(directory_path, name)
+        if not os.path.isdir(subdirectory):
+            continue
+        if name in sources:
+            raise BootstrapFileError(f"Found both {sources[name]} and {subdirectory}/. Use one or the other, not both.")
+        data[name] = read_split_directory(subdirectory)
+    return data
+
+
+def read_split_directory(directory_path):
+    """Read a directory of per-key YAML files into one dict, using each file name as the key."""
+    data = {}
+    sources = {}
+    for filename in sorted(os.listdir(directory_path)):
+        key, extension = os.path.splitext(filename)
+        path = os.path.join(directory_path, filename)
+        if extension not in YAML_EXTENSIONS or not os.path.isfile(path):
+            continue
+        if key in sources:
+            raise BootstrapFileError(f"Found both {sources[key]} and {path} for `{key}`. Keep only one.")
+        with open(path, "r") as file:
+            data[key] = yaml.safe_load(file)
+        sources[key] = path
+    return data
 
 
 class LabelMixin:
@@ -1178,20 +1230,9 @@ class BootstrapAdapter(Adapter, LabelMixin):
         global global_settings
         global_settings = None
 
+        directory_path = None
         if load_type == "file":
-            directory_path = "nautobot_ssot/integrations/bootstrap/fixtures"
-            # generates a variable for each file in fixtures named the same as the file name less .yaml
-            for filename in os.listdir(directory_path):
-                if filename.endswith(".yaml") or filename.endswith(".yml"):
-                    with open(os.path.join(directory_path, filename), "r") as file:
-                        yaml_data = yaml.safe_load(file)
-                    variable_name = os.path.splitext(filename)[0]
-                    globals()[variable_name] = yaml_data
-
-            branch_vars = globals()[environment_label]
-            self.branch_vars = branch_vars
-            global_settings = globals().get("global_settings")
-
+            directory_path = FIXTURES_PATH
         elif load_type == "git":
             repo = GitRepository.objects.filter(
                 name__icontains="Bootstrap",
@@ -1209,17 +1250,17 @@ class BootstrapAdapter(Adapter, LabelMixin):
                 self.job.logger.info(f"Parsing the {repo.name} GitRepository.")
                 os.chdir(f"{repo.filesystem_path}")
                 directory_path = "./"
-                # generates a variable for each file in fixtures named the same as the file name less .yaml
-                for filename in os.listdir("./"):
-                    if filename.endswith(".yaml") or filename.endswith(".yml"):
-                        with open(os.path.join(directory_path, filename), "r") as file:
-                            yaml_data = yaml.safe_load(file)
-                        variable_name = os.path.splitext(filename)[0]
-                        globals()[variable_name] = yaml_data
 
-                branch_vars = globals()[environment_label]
-                self.branch_vars = branch_vars
-                global_settings = globals().get("global_settings")
+        if directory_path is not None:
+            try:
+                bootstrap_data = read_bootstrap_files(directory_path, ["global_settings", environment_label])
+            except BootstrapFileError as err:
+                self.job.logger.error(str(err))
+                raise
+            # Create a module-level variable for each file, named after the file without its extension.
+            globals().update(bootstrap_data)
+            self.branch_vars = globals()[environment_label]
+            global_settings = globals().get("global_settings")
 
         # Ensure global_settings is loaded
         if global_settings is None:
