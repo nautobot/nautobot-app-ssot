@@ -6,9 +6,11 @@ This document describes common use-cases and scenarios for this App.
 
 ### Dashboard
 
-The dashboard UI can be accessed from the **Plugins > Single Source of Truth > Dashboard** menu item in Nautobot.
+The dashboard UI can be accessed from the **Apps > Single Source of Truth > Dashboard** menu item in Nautobot.
 
-![Dashboard](../images/dashboard_initial.png)
+![Dashboard](../images/dashboard_initial_light.png#only-light){ .on-glb }
+![Dashboard](../images/dashboard_initial_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/`"
 
 The left side of the dashboard lists all discovered Data Sources and Data Targets. In a fresh installation this will include the "Example Data Source" and "Example Data Target"; when you install additional data synchronization Jobs they will be automatically discovered and included in the dashboard as well.
 
@@ -18,7 +20,9 @@ The right side of the dashboard lists the ten most recent data syncs executed (i
 
 From the dashboard UI, you can click on the name of any given Data Source or Data Target to access a detailed view of the integration between this system and Nautobot.
 
-![Data Source detail view](../images/data_source_detail.png)
+![Data Source detail view](../images/data_source_detail_light.png#only-light){ .on-glb }
+![Data Source detail view](../images/data_source_detail_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-sources/nautobot_ssot.jobs.examples.ExampleDataSource/`"
 
 This view lists the configuration (if any) of the Data Source or Data Target, provides a table describing the types of data being mapped between Nautobot and the other system, and, at the bottom of the page, lists the history of data synchronization involving this system.
 
@@ -26,27 +30,35 @@ This view lists the configuration (if any) of the Data Source or Data Target, pr
 
 To synchronize data between Nautobot and a given Data Source or Data Target, select the **Sync** button for the desired integration from either the Dashboard view or the detailed view. This will bring up a form similar to that of executing any other Nautobot Job.
 
-![Job submission form](../images/run_job.png)
+![Job submission form](../images/run_job_light.png#only-light){ .on-glb }
+![Job submission form](../images/run_job_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/jobs/<id>/run/`"
 
-Enter any appropriate parameters here, including selecting whether to execute the synchronization as a "dry run" (identifying data to be synchronized, but not actually making any changes to the system) or as an actual database update, and select **Run Job**.
+Enter any appropriate parameters here, including selecting whether to execute the synchronization as a "dry run" (identifying data to be synchronized, but not actually making any changes to the system) or as an actual database update, and select **Run Job Now**.
 
 You will be redirected to a standard Nautobot "Job Result" view, which will update as the Job is enqueued, begins execution, and eventually completes. When execution is complete, an **SSoT Sync Details** button will appear at the top right of the page; you can select this button for a more detailed view of the outcome.
 
-![Job Result view](../images/job_result.png)
+![Job Result view](../images/job_result_light.png#only-light){ .on-glb }
+![Job Result view](../images/job_result_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/job-results/<id>/`"
 
 ### Viewing a data sync record
 
-The detailed view of a single data synchronization attempt between Nautobot and a Data Source/Target can be accessed from the Job Result view as described in the previous section, or by navigating to **Plugins > Single Source of Truth > History** and selecting the desired record from the table presented in that view.
+The detailed view of a single data synchronization attempt between Nautobot and a Data Source/Target can be accessed from the Job Result view as described in the previous section, or by navigating to **Apps > Single Source of Truth > History** and selecting the desired record from the table presented in that view.
 
-![Sync detail view](../images/sync_detail.png)
+![Sync detail view](../images/sync_detail_light.png#only-light){ .on-glb }
+![Sync detail view](../images/sync_detail_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/history/<id>/`"
 
-This view describes in detail everything that occurred during the data synchronization attempt. The primary **Data Sync** tab summarizes the overall outcome of the sync attempt, including a view of the diffs (if any) identified by DiffSync and a summary of the actions taken (create, update, delete) and their outcomes (success, failure, error).
+This view describes in detail everything that occurred during the data synchronization attempt. The primary **Data Sync** tab summarizes the overall outcome of the sync attempt, including a summary of the actions taken (create, update, delete) and their outcomes (success, failure, error). A sync can complete with some errors: each error is a record that could not be synchronized, for example because a related object it refers to was not found. The **Sync Logs** tab shows the record and the reason for each error. The **Diff** tab shows the diffs (if any) identified by DiffSync.
 
 The **Job Logs** tab shows any general status messages generated by the data synchronization Job as it executed; this is equivalent to the Nautobot "Job Result" view.
 
-The **Sync Logs** tab shows the logs captured from DiffSync regarding the individual data records being synchronized, details of any contents or changes of these records, and other detailed information. Sync logs can also be accessed directly via the **Plugins > Single Source of Truth > Logs** menu item if desired.
+The **Sync Logs** tab shows the logs captured from DiffSync regarding the individual data records being synchronized, details of any contents or changes of these records, and other detailed information. Sync logs can also be accessed directly via the **Apps > Single Source of Truth > Logs** menu item if desired.
 
-![Sync logs view](../images/sync_logs.png)
+![Sync logs view](../images/sync_logs_light.png#only-light){ .on-glb }
+![Sync logs view](../images/sync_logs_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/history/<id>/logs/`"
 
 ### Object Metadata Support
 
@@ -71,35 +83,49 @@ Here is a consolidated view of all the pages within the SSoT Nautobot app.
 ---
 
 Initial dashboard showing the data targets, data sources and the last 10 syncs.
-![Initial Dashboard](../images/dashboard_initial.png)
+![Initial Dashboard](../images/dashboard_initial_light.png#only-light){ .on-glb }
+![Initial Dashboard](../images/dashboard_initial_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/`"
 
 ---
 
 The detail page of the example data source.
-![Example Data Source Detail](../images/data_source_detail.png)
+![Example Data Source Detail](../images/data_source_detail_light.png#only-light){ .on-glb }
+![Example Data Source Detail](../images/data_source_detail_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-sources/nautobot_ssot.jobs.examples.ExampleDataSource/`"
 
 ---
 
 The detailed page of the ServiceNow Data Target.
-![ServiceNow Data Target Detail](../images/example_servicenow.png)
+![ServiceNow Data Target Detail](../images/example_servicenow_light.png#only-light){ .on-glb }
+![ServiceNow Data Target Detail](../images/example_servicenow_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-targets/nautobot_ssot.integrations.servicenow.jobs.ServiceNowDataTarget/`"
 
 ---
 
 The job form page shown prior to running a job. The fields shown here depend on the job developed.
-![Job Form](../images/run_job.png)
+![Job Form](../images/run_job_light.png#only-light){ .on-glb }
+![Job Form](../images/run_job_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/jobs/<id>/run/`"
 
 ---
 
 The job result page of running a sync.
-![Example Sync Result](../images/job_result.png)
+![Example Sync Result](../images/job_result_light.png#only-light){ .on-glb }
+![Example Sync Result](../images/job_result_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/job-results/<id>/`"
 
 ---
 
 The sync detail page for a given sync.
-![Sync Detail](../images/sync_detail.png)
+![Sync Detail](../images/sync_detail_light.png#only-light){ .on-glb }
+![Sync Detail](../images/sync_detail_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/history/<id>/`"
 
 ---
 
 The sync logs page for a given sync.
-![Sync Logs](../images/sync_logs.png)
+![Sync Logs](../images/sync_logs_light.png#only-light){ .on-glb }
+![Sync Logs](../images/sync_logs_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/history/<id>/logs/`"
 

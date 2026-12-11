@@ -71,8 +71,12 @@ Adding a mapping for a field that the model does not have, or an entry for a new
 
 ## Screenshots
 
-![Detail View](../../images/servicenow-detail-view.png)
+![Detail View](../../images/servicenow-detail-view_light.png#only-light){ .on-glb }
+![Detail View](../../images/servicenow-detail-view_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-targets/nautobot_ssot.integrations.servicenow.jobs.ServiceNowDataTarget/`"
 
 ---
 
-![Results View](../../images/servicenow-result-view.png)
+![Results View](../../images/servicenow-result-view_light.png#only-light){ .on-glb }
+![Results View](../../images/servicenow-result-view_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/history/<id>/`"
