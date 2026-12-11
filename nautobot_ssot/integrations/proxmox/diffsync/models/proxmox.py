@@ -52,6 +52,30 @@ class InterfacesDict(TypedDict):
     virtual_machine__name: str
 
 
+def vm_interface_sort_key(item):
+    """Return the key that orders an IP address's VM interfaces by VM name, then interface name.
+
+    Args:
+        item (dict): A VM interface reference with `virtual_machine__name` and `name`.
+
+    Returns:
+        tuple[str, str]: The lowercase VM name and interface name.
+    """
+    return (item["virtual_machine__name"].lower(), item["name"].lower())
+
+
+def device_interface_sort_key(item):
+    """Return the key that orders an IP address's node interfaces by Device name, then interface name.
+
+    Args:
+        item (dict): A node interface reference with `device__name` and `name`.
+
+    Returns:
+        tuple[str, str]: The lowercase Device name and interface name.
+    """
+    return (item["device__name"].lower(), item["name"].lower())
+
+
 class ClusterRefDict(TypedDict):
     """Typed dict to relate a node Device to its Cluster (many-to-many)."""
 

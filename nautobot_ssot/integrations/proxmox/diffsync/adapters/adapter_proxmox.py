@@ -27,6 +27,8 @@ from nautobot_ssot.integrations.proxmox.diffsync.models.proxmox import (
     TagModel,
     VirtualMachineModel,
     VMInterfaceModel,
+    device_interface_sort_key,
+    vm_interface_sort_key,
 )
 
 MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
@@ -650,12 +652,8 @@ class ProxmoxDiffSync(Adapter):
                 },
                 {
                     "status__name": info["status__name"],
-                    "vm_interfaces": sorted(
-                        info["vm_interfaces"], key=lambda item: item["virtual_machine__name"].lower()
-                    ),
-                    "interfaces": sorted(
-                        info["interfaces"], key=lambda item: (item["device__name"].lower(), item["name"].lower())
-                    ),
+                    "vm_interfaces": sorted(info["vm_interfaces"], key=vm_interface_sort_key),
+                    "interfaces": sorted(info["interfaces"], key=device_interface_sort_key),
                 },
             )
 

@@ -26,6 +26,8 @@ from nautobot_ssot.integrations.proxmox.diffsync.models.proxmox import (
     TagModel,
     VirtualMachineModel,
     VMInterfaceModel,
+    device_interface_sort_key,
+    vm_interface_sort_key,
 )
 
 
@@ -86,7 +88,8 @@ class NBAdapter(NautobotAdapter):
     def _handle_single_parameter(self, parameters, parameter_name, database_object, diffsync_model):
         """Load the parameters that are not plain model fields, and pass every other parameter to the parent class.
 
-        These are a VM's managed tags, a VM interface's VM key, and an IP address's namespace.
+        These are a VM's managed tags, a VM interface's VM key, an IP address's namespace, and an IP address's
+        interfaces, sorted.
 
         Args:
             parameters (dict[str, Any]): The parameters being built for the DiffSync model.
@@ -104,6 +107,10 @@ class NBAdapter(NautobotAdapter):
             parameters[parameter_name] = database_object.parent.namespace.name
             return
         super()._handle_single_parameter(parameters, parameter_name, database_object, diffsync_model)
+        # The database returns related interfaces in no fixed order, so sort them as the Proxmox VE adapter does.
+        if diffsync_model is IPAddressModel and parameter_name in ("vm_interfaces", "interfaces"):
+            sort_key = vm_interface_sort_key if parameter_name == "vm_interfaces" else device_interface_sort_key
+            parameters[parameter_name] = sorted(parameters[parameter_name], key=sort_key)
 
     def _load_managed_vm_tags(self, virtual_machine):
         """Load the VM tags the sync manages, leaving out tags made in Nautobot.
