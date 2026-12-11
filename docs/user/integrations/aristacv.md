@@ -52,6 +52,17 @@ You can watch the below video for an example.
 
 ![fromcv_sync](../../images/aristacv-fromcv-sync.gif)
 
+#### Syncing a Subset of Devices
+
+Both jobs have two optional inputs to limit the sync to some devices by hostname. This is useful to quickly sync a few devices after a change and leave the full sync for a scheduled run.
+
+- `Include Devices` - A regular expression. Only devices whose hostname matches it are synced. It can match anywhere in the hostname, so use `^` and `$` to match the whole name.
+- `Exclude Devices` - A regular expression. Devices whose hostname matches it are not synced, even if they match `Include Devices`.
+
+The filter is applied to the CloudVision inventory before the interfaces, IP addresses and tags of each device are requested, so devices that are filtered out don't slow the sync down. The same filter is applied to the devices loaded from Nautobot, along with their interfaces, IP address assignments and custom fields. A device that is filtered out is left as it is in Nautobot. It is not updated, and it is not deleted because it is missing from the sync.
+
+When a filter is set, Namespaces and Prefixes are never deleted, and an IP address is only deleted when every device it is assigned to passes the filter. An IP address that is not assigned to an interface on an Arista device is never deleted. The `CloudVision` controller device is always included when `aristacv_create_controller` is enabled.
+
 When syncing data from Nautobot to CloudVision, the tag data in Nautobot is copied into User Tags in CloudVision. You can watch the video below for an example.
 
 ![tocv_sync](../../images/aristacv-tocv-sync.gif)
