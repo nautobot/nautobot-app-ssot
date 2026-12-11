@@ -96,6 +96,8 @@ If you wish to just test the synchronization but not have any data created in Na
 
 - The Location Mapping allows you to define a dictionary of Location mappings. This feature is intended for specifying parent Locations for the Areas and Building locations in DNA Center. This is useful if this information is missing from DNA Center but required for Nautobot or to allow you to change the information as it's imported to match information from another System of Record. The expected pattern for this field is `{"<Location Name>": {"parent": "<Parent location Name>"}}`.
 
+- The Location Override lets you pick one Nautobot Location for every imported Device instead of the Building or Floor it has in DNA Center. Its LocationType must allow Devices or the Job will fail. When it's set, the Job doesn't load Areas, Buildings, or Floors from DNA Center or Nautobot, so it doesn't create, update, or delete any Locations. The Area, Building, and Floor LocationType fields are still required on the form, but the Job doesn't check or use them. Devices that have no Building in DNA Center are imported too. Clear the field to go back to syncing Locations from DNA Center.
+
 - Finally there is an option to specify a Tenant to be assigned to the imported Devices, Prefixes, and IPAddreses. This is handy for cases where you have multiple DNA Center instances that are used by differing business units.
 
 Running this Job will redirect you to a `Nautobot Job Result` view.

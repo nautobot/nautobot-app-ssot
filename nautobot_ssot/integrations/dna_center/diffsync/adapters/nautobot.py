@@ -51,18 +51,29 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
 
     top_level = ["area", "building", "device", "prefix", "ipaddress", "ip_on_intf"]
 
-    def __init__(self, *args, job, sync=None, tenant: Optional[OrmTenant] = None, **kwargs):
+    def __init__(
+        self,
+        *args,
+        job,
+        sync=None,
+        tenant: Optional[OrmTenant] = None,
+        location_override: Optional[OrmLocation] = None,
+        **kwargs,
+    ):
         """Initialize Nautobot.
 
         Args:
             job (DataSource): Nautobot job.
             sync (object, optional): Nautobot DiffSync. Defaults to None.
             tenant (OrmTenant, optional): Tenant defined in Job form that all non-location objects should belong to.
+            location_override (OrmLocation, optional): Location every Device is assigned to. If set, the adapter does
+                not load Areas, Buildings, or Floors. Defaults to None.
         """
         super().__init__(*args, **kwargs)
         self.job = job
         self.sync = sync
         self.tenant = tenant
+        self.location_override = location_override
         self.objects_to_create = defaultdict(list)
         self.objects_to_delete = defaultdict(list)
         # Lookup maps of the Nautobot objects this sync loads. Each adapter has its own maps, so IDs loaded by
@@ -182,12 +193,17 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
             version = None
             if getattr(dev, "software_version"):
                 version = dev.software_version.version
-            bldg_name, floor_name = None, None
-            if dev.location.location_type == self.job.floor_loctype:
+            area_name, bldg_name, floor_name = "", None, None
+            if self.location_override:
+                # Use the same site and area names that the DNA Center adapter sets for the override, so repeat runs
+                # don't show a diff.
+                bldg_name = dev.location.name
+                area_name = dev.location.parent.name if dev.location.parent else ""
+            elif dev.location.location_type == self.job.floor_loctype:
                 floor_name = dev.location.name
                 bldg_name = dev.location.parent.name
                 area_name = dev.location.parent.parent.name
-            if dev.location.location_type == self.job.building_loctype:
+            elif dev.location.location_type == self.job.building_loctype:
                 bldg_name = dev.location.name
                 area_name = dev.location.parent.name
             new_dev = self.device(
@@ -413,9 +429,10 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
             platform.network_driver: platform.id for platform in Platform.objects.only("id", "network_driver")
         }
 
-        self.load_areas()
-        self.load_buildings()
-        self.load_floors()
+        if not self.location_override:
+            self.load_areas()
+            self.load_buildings()
+            self.load_floors()
         self.load_devices()
         self.load_ports()
         self.load_prefixes()

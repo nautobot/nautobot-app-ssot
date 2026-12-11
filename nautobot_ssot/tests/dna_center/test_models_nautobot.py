@@ -304,6 +304,7 @@ class TestNautobotDevice(TestCase):
         cls.adapter.device_map = {}
         cls.adapter.floor_map = {}
         cls.adapter.site_map = {}
+        cls.adapter.location_override = None
         ios_platform = Platform.objects.get_or_create(name="IOS", network_driver="cisco_ios")[0]
         cls.adapter.platform_map = {"cisco_ios": ios_platform.id}
         cls.adapter.status_map = {"Active": cls.status_active.id}

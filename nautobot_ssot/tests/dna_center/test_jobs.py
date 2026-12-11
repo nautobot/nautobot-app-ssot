@@ -219,3 +219,37 @@ class DnaCenterMultiLevelLocationJobTest(TransactionTestCase):  # pylint: disabl
         mock_client.connect.assert_called()
         created_devs = Device.objects.all()
         self.assertEqual(created_devs.count(), 3)
+
+    @patch.dict(os.environ, {"NB_TEST_ENV_USER": "testuser", "NB_TEST_ENV_PASS": "testpass"}, clear=True)
+    @patch("nautobot_ssot.integrations.dna_center.jobs.verify_controller_managed_device_group")
+    @patch("nautobot_ssot.integrations.dna_center.jobs.DnaCenterClient")
+    def test_job_with_location_override(self, mock_client_instance, mock_verify):
+        """Validate that every Device is assigned to the Location Override and no Locations are synced."""
+        mock_verify.return_value = self.cmdg
+        mock_client = MagicMock()
+        mock_client.get_devices.return_value = DEVICE_FIXTURE
+        mock_client.get_device_detail.side_effect = DEVICE_DETAIL_MULTI_LEVEL_FIXTURE
+        mock_client.get_model_name.return_value = "WS-C3850-24P-L"
+        mock_client.get_port_info.return_value = PORT_FIXTURE
+        mock_client.get_port_type.return_value = "virtual"
+        mock_client.get_port_status.return_value = "Active"
+        mock_client_instance.return_value = mock_client
+        run_job_for_testing(
+            self.job,
+            dnac=self.dnac.id,
+            area_loctype=self.area_loctype.id,
+            building_loctype=self.building_loctype.id,
+            floor_loctype=self.floor_loctype.id,
+            location_override=self.test_loc.id,
+            location_map={},
+            hostname_map="[]",
+            bulk_import=False,
+            debug=False,
+            tenant=None,
+            dryrun=False,
+            memory_profiling=False,
+        )
+        mock_client.get_locations.assert_not_called()
+        self.assertEqual(Location.objects.count(), 2)
+        self.assertEqual(Device.objects.count(), 3)
+        self.assertEqual(Device.objects.exclude(location=self.test_loc).count(), 0)
