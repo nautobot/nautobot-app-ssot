@@ -11,7 +11,9 @@ To install the App, please follow the instructions detailed in the [Installation
 By default this Nautobot app provides an example Data Source Job and example Data Target Job. You can run this example job to get a feel for the capabilities of the Nautobot app.
 
 ---
-![Example Jobs](../images/example_jobs.png)
+![Example Jobs](../images/example_jobs_light.png#only-light){ .on-glb }
+![Example Jobs](../images/example_jobs_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/`"
 
 
 However, to get the most out of this Nautobot app you will want to find other existing Jobs and/or [create your own Jobs](../dev/jobs.md). Such Jobs can be installed like any other Nautobot Job:
@@ -25,11 +27,15 @@ Example screenshots of possible Data Sources and Data Targets are shown below.
 
 ---
 
-![Example data source - Arista CloudVision](../images/example_cloudvision.png)
+![Example data source - Arista CloudVision](../images/example_cloudvision_light.png#only-light){ .on-glb }
+![Example data source - Arista CloudVision](../images/example_cloudvision_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-sources/nautobot_ssot.integrations.aristacv.jobs.CloudVisionDataSource/`"
 
 ---
 
-![Example data target - ServiceNow](../images/example_servicenow.png)
+![Example data target - ServiceNow](../images/example_servicenow_light.png#only-light){ .on-glb }
+![Example data target - ServiceNow](../images/example_servicenow_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-targets/nautobot_ssot.integrations.servicenow.jobs.ServiceNowDataTarget/`"
 
 Once you have other, more useful Jobs installed, these example Jobs can be disabled and removed from the UI by configuring `"hide_example_jobs"` to `True` in your `nautobot_config.py`:
 

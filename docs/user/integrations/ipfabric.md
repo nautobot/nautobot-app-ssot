@@ -8,11 +8,15 @@ You can navigate to the SSoT Dashboard with the following steps:
 
 1. Click the **Apps** menu and select **Dashboard** under *Single Source of Truth*.
 
-![SSoT Dashboard Nav Menu](../../images/ipfabric-nav-dashboard.png)
+![SSoT Dashboard Nav Menu](../../images/ipfabric-nav-dashboard_light.png#only-light){ .on-glb }
+![SSoT Dashboard Nav Menu](../../images/ipfabric-nav-dashboard_dark.png#only-dark){ .on-glb }
+[//]: # "`/`"
 
 Now you should see the dashboard with information pertaining to **IP Fabric**.
 
-![SSoT Dashboard](../../images/ipfabric-dashboard.png)
+![SSoT Dashboard](../../images/ipfabric-dashboard_light.png#only-light){ .on-glb }
+![SSoT Dashboard](../../images/ipfabric-dashboard_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/`"
 
 We can see **IPFabric ⟹ Nautobot** under **Data Sources** with some quick information such as the results of the latest synchronizations and the ability to launch the synchronization job.
 
@@ -20,17 +24,23 @@ On the right-hand side, we're provided with additional information such as the s
 
 Let's go ahead and click on **IPFabric ⟹ Nautobot** under **Data Sources**.
 
-![IPFabric Data Source](../../images/ipfabric-datasource.png)
+![IPFabric Data Source](../../images/ipfabric-datasource_light.png#only-light){ .on-glb }
+![IPFabric Data Source](../../images/ipfabric-datasource_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-sources/nautobot_ssot.integrations.ipfabric.jobs.IpFabricDataSource/`"
 
 Now we can see additional details as to which IP Fabric host we're syncing from and the models that get mapped between the source and destination. We can also kick off sync job by clicking on **Sync Now**, but we will revisit that shortly.
 
 Below, the sync history is provided with more details of what happened during each synchronization job.
 
-![IPFabric Sync History](../../images/ipfabric-sync-history.png)
+![IPFabric Sync History](../../images/ipfabric-sync-history_light.png#only-light){ .on-glb }
+![IPFabric Sync History](../../images/ipfabric-sync-history_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-sources/nautobot_ssot.integrations.ipfabric.jobs.IpFabricDataSource/`"
 
 Now back to running the job. Let's click on **Sync Now**.
 
-![Sync Run](../../images/ipfabric-sync-run.png)
+![Sync Run](../../images/ipfabric-sync-run_light.png#only-light){ .on-glb }
+![Sync Run](../../images/ipfabric-sync-run_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/jobs/<id>/run/`"
 
 There are several options available.
 
@@ -69,11 +79,15 @@ After a job is launched, you will be redirected to the job results page which wi
 
 If you're interested in more details, click **SSoT Sync Details**.
 
-![Job Results](../../images/ipfabric-job-results.png)
+![Job Results](../../images/ipfabric-job-results_light.png#only-light){ .on-glb }
+![Job Results](../../images/ipfabric-job-results_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/job-results/<id>/`"
 
 You can then view the details of each object on the **Diff** tab.
 
-![Sync Details](../../images/ipfabric-sync-details.png)
+![Sync Details](../../images/ipfabric-sync-details_light.png#only-light){ .on-glb }
+![Sync Details](../../images/ipfabric-sync-details_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/history/<id>/diff/`"
 
 ## DiffSync Models
 
@@ -859,19 +873,27 @@ The default status change of an object were to be `deleted` by SSoT DiffSync ope
 
 If you would like to change the default status change value, ensure you provide a valid status name available for the referenced object. Not all objects share the same `Status`.
 
-![Safe Delete](../../images/ipfabric-safe-delete.png)
+![Safe Delete](../../images/ipfabric-safe-delete_light.png#only-light){ .on-glb }
+![Safe Delete](../../images/ipfabric-safe-delete_dark.png#only-dark){ .on-glb }
+[//]: # "`/dcim/interfaces/<id>/`"
 
 An example object that's been modified by SSoT App and tagged as `SSoT Safe Delete` and `SSoT Synced from IPFabric`. Notice the Status and child object, IPAddress has also changed to Deprecated and, it's status changed and tagged as well.
 
-![Safe Delete Address](../../images/ipfabric-safe-delete-ipaddress.png)
+![Safe Delete Address](../../images/ipfabric-safe-delete-ipaddress_light.png#only-light){ .on-glb }
+![Safe Delete Address](../../images/ipfabric-safe-delete-ipaddress_dark.png#only-dark){ .on-glb }
+[//]: # "`/ipam/ip-addresses/<id>/`"
 
-During job execution, a warning will be provided to show the status change of an object.
+During job execution, a warning reports, per object type, how many objects had their status changed and how many were tagged.
 
-![Safe Delete Status Change](../../images/ipfabric-safe-delete-log.png)
+![Safe Delete Status Change](../../images/ipfabric-safe-delete-log_light.png#only-light){ .on-glb }
+![Safe Delete Status Change](../../images/ipfabric-safe-delete-log_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/job-results/<id>/`"
 
-If an object has already been updated with the tag, a warning message will be displayed and the object will not be modified (including sync date).
+If an object has already been updated with the tag, it is not modified (including sync date), and a warning reports, per object type, how many objects were left alone.
 
-![Safe Delete Status Change](../../images/ipfabric-safe-delete-debug-skip.png)
+![Safe Delete Status Change](../../images/ipfabric-safe-delete-debug-skip_light.png#only-light){ .on-glb }
+![Safe Delete Status Change](../../images/ipfabric-safe-delete-debug-skip_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/job-results/<id>/`"
 
 ## ChatOps
 
@@ -883,8 +905,12 @@ As part of the SSoT synchronization capabilities with IP Fabric, this integratio
 
 Main SSoT IPFabric Dashboard:
 
-![Dashboard](../../images/ipfabric-dashboard.png)
+![Dashboard](../../images/ipfabric-dashboard_light.png#only-light){ .on-glb }
+![Dashboard](../../images/ipfabric-dashboard_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/`"
 
 Sync Details:
 
-![Dashboard](../../images/ipfabric-sync-details.png)
+![Dashboard](../../images/ipfabric-sync-details_light.png#only-light){ .on-glb }
+![Dashboard](../../images/ipfabric-sync-details_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/history/<id>/diff/`"

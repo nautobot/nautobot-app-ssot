@@ -66,9 +66,13 @@ An Extensibility Attribute named `vrf` on a Network is matched (by value) to a N
 
 ## Screenshots
 
-![Infoblox SSoT Status](../../images/infoblox-ssot-status.png)
+![Infoblox SSoT Status](../../images/infoblox-ssot-status_light.png#only-light){ .on-glb }
+![Infoblox SSoT Status](../../images/infoblox-ssot-status_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/`"
 
-![Infoblox SSoT Logs](../../images/infoblox-ssot-logs.png)
+![Infoblox SSoT Logs](../../images/infoblox-ssot-logs_light.png#only-light){ .on-glb }
+![Infoblox SSoT Logs](../../images/infoblox-ssot-logs_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/logs/?action=update`"
 
 ![DiffSync Model - Network](../../images/infoblox-diffsyncmodel-network.png)
 

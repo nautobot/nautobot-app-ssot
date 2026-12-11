@@ -35,8 +35,12 @@ There are several options available for the sync Job:
 
 ## Screenshots
 
-![Detail View](../../images/slurpit-detail-view.png)
+![Detail View](../../images/slurpit-detail-view_light.png#only-light){ .on-glb }
+![Detail View](../../images/slurpit-detail-view_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-sources/nautobot_ssot.integrations.slurpit.jobs.SlurpitDataSource/`"
 
 ---
 
-![Results View](../../images/slurpit-result-view.png)
+![Results View](../../images/slurpit-result-view_light.png#only-light){ .on-glb }
+![Results View](../../images/slurpit-result-view_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/history/<id>/`"

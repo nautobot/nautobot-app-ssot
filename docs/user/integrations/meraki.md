@@ -22,51 +22,79 @@ Networks that have no named Devices are not synchronized, so no empty Locations 
 
 Once the app is installed and configured, you will be able to perform an inventory ingestion from Meraki into Nautobot. From the Nautobot SSoT Dashboard view (`/plugins/ssot/`), Meraki will show as a Data Source.
 
-![Dashboard View](../../images/meraki_dashboard.png)
+![Dashboard View](../../images/meraki_dashboard_light.png#only-light){ .on-glb }
+![Dashboard View](../../images/meraki_dashboard_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/`"
 
 From the Dashboard, you can also view more information about the App by clicking on the `Meraki => Nautobot` link and see the Detail view. This view will show the mappings of Meraki objects to Nautobot objects, the sync history, and other configuration details for the App:
 
-![Detail View](../../images/meraki_detail-view.png)
+![Detail View](../../images/meraki_detail-view_light.png#only-light){ .on-glb }
+![Detail View](../../images/meraki_detail-view_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-sources/nautobot_ssot.integrations.meraki.jobs.MerakiDataSource/`"
 
-In order to utilize this integration you must first enable the Job. You can find the available installed Jobs under Jobs -> Jobs:
+In order to utilize this integration you must first enable the Job. You can find the available installed Jobs under **Jobs > Jobs**:
 
-![Job List](../../images/meraki_job_list.png)
+![Job List](../../images/meraki_job_list_light.png#only-light){ .on-glb }
+![Job List](../../images/meraki_job_list_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/jobs/?grouping=Meraki+SSoT`"
 
 To enable the Job, hover over the Job row, open the actions dropdown (⋮) that appears at the right of the `Meraki => Nautobot` Job row and select `Edit job`. You will be presented with the settings for the Job as shown below:
 
-![Job Settings](../../images/meraki_job_settings.png)
+![Job Settings](../../images/meraki_job_settings_light.png#only-light){ .on-glb }
+![Job Settings](../../images/meraki_job_settings_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/jobs/<id>/edit/`"
 
 You'll need to check the `Enabled` checkbox and then the `Update` button at the bottom of the page. You will then see that the play button next to the Job changes to blue and becomes functional, linking to the Job form.
 
-![Enabled Job](../../images/meraki_enabled_job.png)
+![Enabled Job](../../images/meraki_enabled_job_light.png#only-light){ .on-glb }
+![Enabled Job](../../images/meraki_enabled_job_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/jobs/?grouping=Meraki+SSoT`"
 
 Once the Job is enabled, you'll need to manually create a few objects in Nautobot to use with the Job. First, you'll need to create a Secret that contains your organization ID and token for authenticating to your desired Meraki instance:
 
-![Org ID Secret](../../images/meraki_org_id_secret.png)
+![Org ID Secret](../../images/meraki_org_id_secret_light.png#only-light){ .on-glb }
+![Org ID Secret](../../images/meraki_org_id_secret_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/secrets/<id>/edit/`"
 
-![Token Secret](../../images/meraki_token_secret.png)
+![Token Secret](../../images/meraki_token_secret_light.png#only-light){ .on-glb }
+![Token Secret](../../images/meraki_token_secret_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/secrets/<id>/edit/`"
 
 Once the required Secrets are created, you'll need to create a SecretsGroup that pairs them together and defines the Access Type of HTTP(S) like shown below:
 
-![DNAC SecretsGroup](../../images/meraki_secretsgroup.png)
+![Meraki SecretsGroup](../../images/meraki_secretsgroup_light.png#only-light){ .on-glb }
+![Meraki SecretsGroup](../../images/meraki_secretsgroup_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/secrets-groups/<id>/edit/`"
 
 With the SecretsGroup defined containing your instance credentials you'll then need to create an ExternalIntegration object to store the information about the Meraki instance you wish to synchronize with.
 
-![DNAC ExternalIntegration](../../images/meraki_external_integration.png)
+![Meraki ExternalIntegration](../../images/meraki_external_integration_light.png#only-light){ .on-glb }
+![Meraki ExternalIntegration](../../images/meraki_external_integration_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/external-integrations/<id>/edit/`"
 
 > The only required portions are the Name, Remote URL, Verify SSL, and Secrets Group.
 
 The final step before running the Job is to create a Controller that references the ExternalIntegration that you just created. You can attach a `Managed Device Group` to the Controller for all imported Devices to be placed in. If you don't create a Managed Device Group, one will be created automatically and associated to the specified Controller with the name of `<Controller name> Managed Devices`.
 
-![DNAC Controller](../../images/meraki_controller.png)
+![Meraki Controller](../../images/meraki_controller_light.png#only-light){ .on-glb }
+![Meraki Controller](../../images/meraki_controller_dark.png#only-dark){ .on-glb }
+[//]: # "`/dcim/controllers/<id>/edit/`"
 
 > You can utilize multiple Meraki Controllers with this integration as long as you specify a unique Tenant per Controller. The failure to use differing Tenants will have the Devices, Prefixes, and IPAddresses potentially removed if they are non-existent on the additional Controller. Locations should remain unaffected.
 
-With those configured, you will then need to define a LocationType to use for the imported Networks. With those created, you can run the Job to start the synchronization:
+With those configured, you will then need to define a LocationType to use for the imported Networks, for example:
 
-![Job Form](../../images/meraki_job_form.png)
+![Network LocationType](../../images/meraki_network_loctype_light.png#only-light){ .on-glb }
+![Network LocationType](../../images/meraki_network_loctype_dark.png#only-dark){ .on-glb }
+[//]: # "`/dcim/location-types/<id>/`"
 
-If you wish to just test the synchronization but not have any data created in Nautobot you'll want to select the `Dryrun` toggle. Clicking the `Debug` toggle will enable more verbose logging to inform you of what is occuring behind the scenes. The job will only sync IP Addresses/Prefixes from WAN interfaces by default. If you wish to sync LAN interfaces you'll want to select the `Sync Firewall LAN SVIs` toggle. After those toggles there are also dropdowns that allow you to specify the Meraki Controller to synchronize with and to define the LocationType to use for the imported Networks from Meraki. In addition, there are also some optional settings on the Job form:
+With those created, you can run the Job to start the synchronization:
+
+![Job Form](../../images/meraki_job_form_light.png#only-light){ .on-glb }
+![Job Form](../../images/meraki_job_form_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/jobs/<id>/run/`"
+
+The `Dryrun` checkbox is selected by default, so the Job only reports the changes and creates no data in Nautobot; clear it to write the data. Clicking the `Debug` toggle will enable more verbose logging to inform you of what is occuring behind the scenes. The job will only sync IP Addresses/Prefixes from WAN interfaces by default. If you wish to sync LAN interfaces you'll want to select the `Sync Firewall LAN SVIs` toggle. After those toggles there are also dropdowns that allow you to specify the Meraki Controller to synchronize with and to define the LocationType to use for the imported Networks from Meraki. In addition, there are also some optional settings on the Job form:
 
 - Should the LocationType that you specify for the imported Networks require a parent Location to be assigned, you can define this parent one of two ways:
 
@@ -100,7 +128,9 @@ SVIs are only imported when the `Sync Firewall LAN SVIs` toggle is enabled. When
 
 Running this Job will redirect you to a `Nautobot Job Result` view.
 
-![JobResult View](../../images/meraki_jobresult.png)
+![JobResult View](../../images/meraki_jobresult_light.png#only-light){ .on-glb }
+![JobResult View](../../images/meraki_jobresult_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/job-results/<id>/`"
 
 Once the Job has finished you can click on the `SSoT Sync Details` button at the top right of the Job Result page to see detailed information about the data that was synchronized from Meraki and the outcome of the sync Job.
 

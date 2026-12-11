@@ -53,19 +53,28 @@ Read more about integrations [here](https://docs.nautobot.com/projects/ssot/en/l
 
 The dashboard view of the app.
 
-![Dashboard View](https://raw.githubusercontent.com/nautobot/nautobot-app-ssot/develop/docs/images/dashboard_initial.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nautobot/nautobot-app-ssot/develop/docs/images/dashboard_initial_dark.png">
+  <img alt="Dashboard View" src="https://raw.githubusercontent.com/nautobot/nautobot-app-ssot/develop/docs/images/dashboard_initial_light.png">
+</picture>
 
 ---
 
 The detailed view of the example data source that is prepackaged within this app.
 
-![Data Source Detail View](https://raw.githubusercontent.com/nautobot/nautobot-app-ssot/develop/docs/images/data_source_detail.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nautobot/nautobot-app-ssot/develop/docs/images/data_source_detail_dark.png">
+  <img alt="Data Source Detail View" src="https://raw.githubusercontent.com/nautobot/nautobot-app-ssot/develop/docs/images/data_source_detail_light.png">
+</picture>
 
 ---
 
 The detailed view of an executed sync.
 
-![Sync Detail View](https://raw.githubusercontent.com/nautobot/nautobot-app-ssot/develop/docs/images/sync_detail.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nautobot/nautobot-app-ssot/develop/docs/images/sync_detail_dark.png">
+  <img alt="Sync Detail View" src="https://raw.githubusercontent.com/nautobot/nautobot-app-ssot/develop/docs/images/sync_detail_light.png">
+</picture>
 
 ---
 

@@ -141,7 +141,9 @@ Upon installation, this integration creates the following custom fields in Nauto
 
 Other custom fields may need to be created by the user. When a sync is run and a system tag for a device in CloudVision is found without a corresponding custom field, the sync log will display a message. To have that data synced, a custom field must be created under **Extensibility > Custom Fields** using the given name in the message.
 
-![Custom_Fields_Arista](../../images/aristacv-custom-fields.png)
+![Custom_Fields_Arista](../../images/aristacv-custom-fields_light.png#only-light){ .on-glb }
+![Custom_Fields_Arista](../../images/aristacv-custom-fields_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/custom-fields/`"
 
 ## Upgrading from `nautobot-plugin-ssot-aristacv` App
 
