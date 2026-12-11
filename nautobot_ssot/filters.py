@@ -6,6 +6,7 @@ from nautobot.apps.filters import BaseFilterSet, NautobotFilterSet, SearchFilter
 from nautobot_ssot import models
 from nautobot_ssot.integrations.infoblox.filters import SSOTInfobloxConfigFilterSet
 from nautobot_ssot.integrations.itential.filters import AutomationGatewayModelFilterSet
+from nautobot_ssot.integrations.proxmox.filters import SSOTProxmoxConfigFilterSet
 
 
 class SyncFilterSet(BaseFilterSet):  # pylint: disable=too-many-ancestors
@@ -54,6 +55,7 @@ class SyncLogEntryFilterSet(NautobotFilterSet):  # pylint: disable=too-many-ance
 __all__ = (
     "AutomationGatewayModelFilterSet",
     "SSOTInfobloxConfigFilterSet",
+    "SSOTProxmoxConfigFilterSet",
     "SyncFilterSet",
     "SyncLogEntryFilterSet",
 )

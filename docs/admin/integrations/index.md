@@ -14,6 +14,7 @@ This Nautobot app supports the following integrations:
 - [Itential](./itential_setup.md)
 - [LibreNMS](./librenms_setup.md)
 - [Cisco Meraki](./meraki_setup.md)
+- [Proxmox VE](./proxmox_setup.md)
 - [ServiceNow](./servicenow_setup.md)
 - [Slurpit](./slurpit_setup.md)
 - [SolarWinds](./solarwinds_setup.md)
@@ -37,6 +38,7 @@ The table below lists the Python package extra that installs each integration's 
 | Itential           | None           | `requests`                                                                          | Automation Gateway REST API v2.0 (`/api/v2.0`)                                               |
 | LibreNMS           | None           | `requests`                                                                          | REST API v0 (`/api/v0/`)                                                                     |
 | Cisco Meraki       | `meraki`       | `meraki` `>=1.37.2,<1.46.0` on Python 3.10, `>=3.0.2,<4` on Python 3.11 and later  | Dashboard API v1                                                                             |
+| Proxmox VE         | `proxmox`      | `proxmoxer` `^2.0.1`                                                                | Proxmox VE REST API (`/api2/json/`) through `proxmoxer`, authenticated with an API token     |
 | ServiceNow         | `servicenow`   | A bundled copy of `pysnow`                                                          | Table API (`/api/now/table/`)                                                                |
 | Slurpit            | `slurpit`      | `slurpit-sdk` `0.9.107`                                                             | Slurpit REST API through the SDK                                                             |
 | SolarWinds         | None           | `requests`                                                                          | SolarWinds Information Service (SWIS) v3 JSON API, on port 17774 by default                  |

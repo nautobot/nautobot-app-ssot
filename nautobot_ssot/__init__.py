@@ -123,6 +123,7 @@ class NautobotSSOTAppConfig(NautobotAppConfig):
         "enable_ipfabric": False,
         "enable_librenms": False,
         "enable_meraki": False,
+        "enable_proxmox": False,
         "enable_servicenow": False,
         "enable_slurpit": False,
         "enable_solarwinds": False,
@@ -140,6 +141,9 @@ class NautobotSSOTAppConfig(NautobotAppConfig):
         "librenms_network_driver_map": {},
         "librenms_permitted_values": {},
         "librenms_show_failures": True,
+        # When False, the Proxmox integration does not create its default Secrets, SecretsGroup,
+        # ExternalIntegration, or SSOTProxmoxConfig, for operators who manage those objects themselves.
+        "proxmox_create_default_secrets": True,
         "servicenow_instance": "",
         "servicenow_password": "",
         "servicenow_username": "",
