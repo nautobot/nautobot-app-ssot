@@ -177,6 +177,17 @@ The methods [`calculate_diff`][nautobot_ssot.jobs.base.DataSyncBaseJob.calculate
 Optionally, on your Job class, also implement the [`lookup_object`][nautobot_ssot.jobs.base.DataSyncBaseJob.lookup_object], [`data_mapping`][nautobot_ssot.jobs.base.DataSyncBaseJob.data_mappings], and/or [`config_information`][nautobot_ssot.jobs.base.DataSyncBaseJob.config_information] APIs (to provide more information to the end user about the details of this Job), as well as the various metadata properties on your Job's Meta inner class. Refer to the example Jobs provided in this Nautobot app for examples and further details.
 Install your Job via any of the supported Nautobot methods (installation into the `JOBS_ROOT` directory, inclusion in a Git repository, or packaging as part of an app) and it should automatically become available!
 
+#### Not Saving the Diff
+
+By default, `calculate_diff` stores the whole diff on the Sync record so it can be viewed in the Diff tab. For very large syncs this diff can take up a lot of database space and is slow to render. Set `save_diff = False` on your Job class to skip storing it:
+
+```python
+class MySSoTJob(DataSource):
+    save_diff = False
+```
+
+The diff is still calculated and used to run the sync, and the summary is still saved. The changes to each object are still recorded in the Sync Logs. The Diff tab shows a note that the job does not store the diff. The note depends on the current value of `save_diff`, so after you set it to False, older Syncs of that job with an empty diff also show the note.
+
 ### Extra Step 1: Implementing `create`, `update` and `delete`
 
 If you are synchronizing data _to_ Nautobot and not _from_ Nautobot, you can entirely skip this step. The `nautobot_ssot.contrib.NautobotModel` class provides this functionality automatically.

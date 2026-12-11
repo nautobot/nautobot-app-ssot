@@ -3,7 +3,7 @@
 import re
 from datetime import datetime
 from unittest import skip
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
@@ -26,6 +26,7 @@ from nautobot_ssot.views import (
     DiffPanel,
     StatisticsObjectPanel,
     SyncLogEntryUIViewSet,
+    job_skips_diff,
 )
 
 
@@ -140,6 +141,27 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
             with self.subTest(target=target):
                 self.assertEqual(len(re.findall(rf'\sid="{re.escape(target)}"', content)), 1)
                 self.assertIn(f'<div class="collapse show" id="{target}">', content)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_sync_diff_tab_job_does_not_save_diff(self):
+        """The diff tab explains that the diff is not stored when the job sets save_diff to False."""
+        self.add_permissions("nautobot_ssot.view_sync")
+
+        url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": self.sync.pk})
+        with patch.object(ExampleDataSource, "save_diff", False):
+            response = self.client.get(url)
+        self.assertHttpStatus(response, 200)
+        self.assertIn(DiffPanel.NOT_SAVED_MESSAGE, response.content.decode())
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_sync_diff_tab_job_saves_diff(self):
+        """The diff tab shows the usual empty state when the job saves its diff."""
+        self.add_permissions("nautobot_ssot.view_sync")
+
+        url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": self.sync.pk})
+        content = self.client.get(url).content.decode()
+        self.assertNotIn(DiffPanel.NOT_SAVED_MESSAGE, content)
+        self.assertIn("No diff data available.", content)
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
     def test_sync_logentries_tab(self):
@@ -267,6 +289,36 @@ class SSoTViewHelpersTestCase(TestCase):
         )
         result = panel.get_value({"object": self.sync})
         self.assertIn("region", str(result))
+
+    def test_diff_panel_get_value_job_does_not_save_diff(self):
+        """DiffPanel shows a note instead of an empty diff when the job does not save it."""
+        self.sync.diff = {}
+        panel = DiffPanel(weight=300, section=SectionChoices.FULL_WIDTH, label="Diff", object_field="diff")
+        with patch("nautobot_ssot.views.job_skips_diff", return_value=True):
+            result = panel.get_value({"object": self.sync})
+        self.assertIn(DiffPanel.NOT_SAVED_MESSAGE, result)
+
+    def test_job_skips_diff(self):
+        """job_skips_diff() is True only when the job class is found and has save_diff set to False."""
+        no_job_result = MagicMock(job_result=None)
+        no_job_model = MagicMock()
+        no_job_model.job_result.job_model = None
+        no_job_class = MagicMock()
+        no_job_class.job_result.job_model.job_class = None
+        saves_diff = MagicMock()
+        saves_diff.job_result.job_model.job_class = type("SavesDiff", (), {"save_diff": True})
+        skips_diff = MagicMock()
+        skips_diff.job_result.job_model.job_class = type("SkipsDiff", (), {"save_diff": False})
+        cases = [
+            ("no job result", no_job_result, False),
+            ("no job model", no_job_model, False),
+            ("no job class", no_job_class, False),
+            ("job saves diff", saves_diff, False),
+            ("job skips diff", skips_diff, True),
+        ]
+        for label, sync, expected in cases:
+            with self.subTest(label):
+                self.assertEqual(job_skips_diff(sync), expected)
 
     def test_statistics_panel_render_value_fallthrough(self):
         """StatisticsObjectPanel delegates unknown keys to the parent renderer."""
