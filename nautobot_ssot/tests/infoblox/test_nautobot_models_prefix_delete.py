@@ -1,0 +1,94 @@
+"""Tests for deleting Prefixes that are no longer in Infoblox (GitHub issue #1424)."""
+
+from unittest.mock import Mock
+
+from nautobot.apps.testing import TestCase
+from nautobot.extras.models import Status
+from nautobot.ipam.models import IPAddress, Namespace, Prefix
+
+from nautobot_ssot.integrations.infoblox.choices import NautobotDeletableModelChoices
+from nautobot_ssot.integrations.infoblox.diffsync.adapters.infoblox import InfobloxAdapter
+from nautobot_ssot.integrations.infoblox.diffsync.adapters.nautobot import NautobotAdapter
+from nautobot_ssot.tests.infoblox.fixtures_infoblox import create_default_infoblox_config, create_prefix_relationship
+
+
+class TestNautobotNetworkDelete(TestCase):
+    """Verify Prefixes missing from Infoblox are deleted only when Prefix is a Nautobot deletable model."""
+
+    def setUp(self):
+        """Create a config that syncs the dev network view and an Infoblox adapter holding that namespace."""
+        create_prefix_relationship()
+        self.config = create_default_infoblox_config()
+        self.config.infoblox_sync_filters = [{"network_view": "dev"}]
+        self.config.import_subnets = True
+        self.config.import_ip_addresses = False
+        self.status = Status.objects.get_or_create(name="Active")[0]
+        self.namespace = Namespace.objects.get_or_create(name="dev")[0]
+        self.infoblox_adapter = InfobloxAdapter(conn=Mock(), config=self.config)
+        self.infoblox_adapter.add(self.infoblox_adapter.namespace(name="dev", ext_attrs={}))
+
+    def _infoblox_network(self, network):
+        self.infoblox_adapter.add(
+            self.infoblox_adapter.prefix(
+                network=network,
+                description="",
+                namespace="dev",
+                status="Active",
+                network_type="network",
+                ext_attrs={},
+                vlans={},
+            )
+        )
+
+    def _nautobot_prefix(self, prefix):
+        return Prefix.objects.create(prefix=prefix, status=self.status, type="network", namespace=self.namespace)
+
+    def _sync(self, deletable_models):
+        self.config.nautobot_deletable_models = deletable_models
+        nb_adapter = NautobotAdapter(config=self.config)
+        nb_adapter.job = Mock(debug=False, logger=Mock())
+        nb_adapter.load()
+        self.infoblox_adapter.sync_to(nb_adapter)
+        return nb_adapter
+
+    def _prefixes(self):
+        return {str(prefix.prefix) for prefix in Prefix.objects.filter(namespace=self.namespace)}
+
+    def test_resubnetted_prefix_is_deleted(self):
+        self._nautobot_prefix("10.10.10.0/24")
+        self._infoblox_network("10.10.10.0/25")
+        self._infoblox_network("10.10.10.128/25")
+        nb_adapter = self._sync([NautobotDeletableModelChoices.PREFIX])
+        self.assertEqual(self._prefixes(), {"10.10.10.0/25", "10.10.10.128/25"})
+        self.assertNotIn(("dev", "10.10.10.0/24"), nb_adapter.prefix_map)
+
+    def test_prefix_is_kept_when_prefix_is_not_deletable(self):
+        self._nautobot_prefix("10.10.10.0/24")
+        self._infoblox_network("10.10.10.0/25")
+        self._sync([NautobotDeletableModelChoices.IP_ADDRESS])
+        self.assertEqual(self._prefixes(), {"10.10.10.0/24", "10.10.10.0/25"})
+
+    def test_ip_addresses_move_to_the_parent_prefix(self):
+        parent = self._nautobot_prefix("10.0.0.0/8")
+        self._nautobot_prefix("10.1.0.0/16")
+        ip_address = IPAddress.objects.create(address="10.1.0.5/16", status=self.status, namespace=self.namespace)
+        self._infoblox_network("10.0.0.0/8")
+        self._sync([NautobotDeletableModelChoices.PREFIX])
+        self.assertEqual(self._prefixes(), {"10.0.0.0/8"})
+        ip_address.refresh_from_db()
+        self.assertEqual(ip_address.parent, parent)
+
+    def test_prefix_without_parent_holding_ip_addresses_is_kept(self):
+        self._nautobot_prefix("10.1.0.0/16")
+        IPAddress.objects.create(address="10.1.0.5/16", status=self.status, namespace=self.namespace)
+        nb_adapter = self._sync([NautobotDeletableModelChoices.PREFIX])
+        self.assertEqual(self._prefixes(), {"10.1.0.0/16"})
+        self.assertTrue(IPAddress.objects.filter(host="10.1.0.5").exists())
+        warnings = [call.args[0] for call in nb_adapter.job.logger.warning.call_args_list]
+        (warning,) = [message for message in warnings if message.startswith("Unable to delete Prefix 10.1.0.0/16")]
+        self.assertEqual(
+            warning,
+            "Unable to delete Prefix 10.1.0.0/16 in dev. It has no parent Prefix and still holds IP Addresses or "
+            "IP Address Ranges.",
+        )
+        self.assertIn(("dev", "10.1.0.0/16"), nb_adapter.prefix_map)
