@@ -9,7 +9,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from nautobot.core.models.utils import slugify
 from nautobot.core.settings_funcs import is_truthy
-from nautobot.dcim.models import Device, DeviceType, Location, LocationType, Manufacturer, SoftwareVersion
+from nautobot.dcim.models import Device, DeviceType, Location, LocationType, Manufacturer, Platform, SoftwareVersion
 from nautobot.extras.choices import SecretsGroupAccessTypeChoices, SecretsGroupSecretTypeChoices
 from nautobot.extras.models import (
     ExternalIntegration,
@@ -230,6 +230,51 @@ def verify_device_type_object(device_type):
         device_type_obj = DeviceType(manufacturer=Manufacturer.objects.get(name="Arista"), model=device_type)
         device_type_obj.validated_save()
     return device_type_obj
+
+
+def verify_platform(platform_name, platform_model=Platform, manufacturer_model=Manufacturer):
+    """Return the Platform for devices synced from CloudVision, and create it if it doesn't exist.
+
+    A new Platform gets the Arista Manufacturer and the EOS drivers. On an existing Platform, only the
+    blank fields are set, so a Platform that the user set up keeps its own values.
+
+    Args:
+        platform_name (str): Name of the Platform.
+        platform_model (Model): Platform model class. The post_migrate signal passes the historical model.
+        manufacturer_model (Model): Manufacturer model class. The post_migrate signal passes the historical model.
+
+    Returns:
+        Platform: The existing or new Platform.
+    """
+    platform, _ = platform_model.objects.get_or_create(name=platform_name)
+    defaults = {
+        "manufacturer": manufacturer_model.objects.get_or_create(name="Arista")[0],
+        "napalm_driver": "eos",
+        "network_driver": "arista_eos",
+    }
+    blank_fields = {field: value for field, value in defaults.items() if not getattr(platform, field)}
+    if blank_fields:
+        for field, value in blank_fields.items():
+            setattr(platform, field, value)
+        platform.save()
+    return platform
+
+
+def verify_controller_platform(platform_model=Platform, manufacturer_model=Manufacturer):
+    """Return the Platform for the CloudVision controller device, and create it if it doesn't exist.
+
+    Args:
+        platform_model (Model): Platform model class. The post_migrate signal passes the historical model.
+        manufacturer_model (Model): Manufacturer model class. The post_migrate signal passes the historical model.
+
+    Returns:
+        Platform: The existing or new Platform.
+    """
+    platform = platform_model.objects.filter(name=constants.CLOUDVISION_PLATFORM).first()
+    if not platform:
+        manufacturer = manufacturer_model.objects.get_or_create(name="Arista")[0]
+        platform = platform_model.objects.create(name=constants.CLOUDVISION_PLATFORM, manufacturer=manufacturer)
+    return platform
 
 
 def verify_software_version_object(version, platform):

@@ -47,3 +47,23 @@ class TestPostMigrateCreatePlatform(TestCase):
         self.assertEqual(existing.network_driver, "arista_eos")
         self.assertEqual(existing.napalm_driver, "eos")
         self.assertFalse(Platform.objects.filter(name="arista.eos.eos").exists())
+
+    @override_settings(
+        PLUGINS_CONFIG={
+            "nautobot_ssot": {
+                "aristacv_cvaas_url": "https://www.arista.io",
+                "aristacv_cvp_user": "admin",
+                "aristacv_platform_name": "Arista EOS",
+            },
+        },
+    )
+    def test_keeps_values_on_existing_platform(self):
+        other_manu = Manufacturer.objects.create(name="Other")
+        existing = Platform.objects.create(
+            name="Arista EOS", manufacturer=other_manu, napalm_driver="custom", network_driver="custom_eos"
+        )
+        post_migrate_create_platform()
+        existing.refresh_from_db()
+        self.assertEqual(existing.manufacturer, other_manu)
+        self.assertEqual(existing.napalm_driver, "custom")
+        self.assertEqual(existing.network_driver, "custom_eos")
