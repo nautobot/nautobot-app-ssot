@@ -1,0 +1,1 @@
+Moved the IP Fabric integration's per object type toggles onto the framework's `nautobot_ssot.utils.sync_scope`, with no change to its job form, settings or behaviour.

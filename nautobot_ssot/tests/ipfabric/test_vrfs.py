@@ -23,7 +23,7 @@ from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import DELETE
 from nautobot_ssot.integrations.ipfabric.diffsync.adapters_shared import DiffSyncModelAdapters
 from nautobot_ssot.integrations.ipfabric.jobs import IpFabricDataSource
 from nautobot_ssot.integrations.ipfabric.signals import nautobot_database_ready_callback
-from nautobot_ssot.integrations.ipfabric.sync_scope import SYNCABLE_OBJECTS, SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY, SYNCABLE_OBJECTS
 from nautobot_ssot.integrations.ipfabric.utilities.nbutils import VRF_CONFLICT_CF_NAME
 from nautobot_ssot.integrations.ipfabric.utilities.utils import job_scoped_cache
 from nautobot_ssot.tests.ipfabric.job_log import job_log_text
@@ -55,7 +55,7 @@ def full_scope(**overrides):
     """Return a scope with every object type selected, less whatever the caller turns off."""
     selected = {syncable.key: True for syncable in SYNCABLE_OBJECTS}
     selected.update(overrides)
-    return SyncScope(key for key, enabled in selected.items() if enabled)
+    return REGISTRY.scope(key for key, enabled in selected.items() if enabled)
 
 
 def nautobot_adapter(**overrides):

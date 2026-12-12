@@ -12,7 +12,7 @@ from nautobot.dcim.models import Platform, SoftwareVersion
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import NautobotDiffSync
 from nautobot_ssot.integrations.ipfabric.diffsync.diffsync_models import Device as DeviceModel
 from nautobot_ssot.integrations.ipfabric.signals import nautobot_database_ready_callback
-from nautobot_ssot.integrations.ipfabric.sync_scope import SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY
 from nautobot_ssot.integrations.ipfabric.utilities import nbutils
 from nautobot_ssot.tests.ipfabric.job_log import job_log_text
 from nautobot_ssot.tests.ipfabric.supporting_objects import (
@@ -69,7 +69,7 @@ class TestWhichVersionIsLoaded(SupportingObjectTestCase):
         self.assertEqual(adapter.devices_without_a_software_version, set())
 
     def test_off_unless_selected(self):
-        self.assertFalse(SyncScope.from_job_kwargs({}).software_versions)
+        self.assertFalse(REGISTRY.scope_from_job_kwargs({}).software_versions)
 
     def test_the_platform_and_version_lookups_are_cached_for_the_run(self):
         """Every Device resolves both, and most of them resolve the same few."""

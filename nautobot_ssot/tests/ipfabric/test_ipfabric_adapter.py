@@ -22,9 +22,9 @@ from nautobot_ssot.integrations.ipfabric.diffsync.adapter_ipfabric import (
 from nautobot_ssot.integrations.ipfabric.jobs import IpFabricDataSource
 from nautobot_ssot.integrations.ipfabric.strict_mode import StrictObjects
 from nautobot_ssot.integrations.ipfabric.sync_scope import (
+    REGISTRY,
     UNSYNCED_LOCATION_ATTRS,
     UNSYNCED_LOCATION_FLAGS,
-    SyncScope,
 )
 from nautobot_ssot.tests.ipfabric.job_log import job_log_text, job_logger
 from nautobot_ssot.tests.ipfabric.supporting_objects import addresses_of
@@ -89,7 +89,7 @@ def build_adapter(client=None, logger=None, strict=("ip_addresses",), debug=True
         sync=None,
         client=client if client is not None else mock_ipfabric_client(),
         location_filter=None,
-        scope=SyncScope.from_job_kwargs(scope_kwargs),
+        scope=REGISTRY.scope_from_job_kwargs(scope_kwargs),
         strict=StrictObjects(strict),
     )
     adapter.load()

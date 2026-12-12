@@ -1,0 +1,1 @@
+Added `nautobot_ssot.utils.sync_scope`, which lets any sync job offer a toggle per object type on its form, with dependencies between types, settings for their defaults and an administrator deny list.

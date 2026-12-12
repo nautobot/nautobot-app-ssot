@@ -33,7 +33,7 @@ import nautobot_ssot.integrations.ipfabric.utilities.cables as tonb_cables
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import NautobotDiffSync
 from nautobot_ssot.integrations.ipfabric.diffsync.adapters_shared import DiffSyncModelAdapters
 from nautobot_ssot.integrations.ipfabric.strict_mode import StrictObjects
-from nautobot_ssot.integrations.ipfabric.sync_scope import SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY
 from nautobot_ssot.integrations.ipfabric.utilities.utils import job_scoped_cache
 from nautobot_ssot.tests.ipfabric.job_log import job_log_text
 from nautobot_ssot.tests.ipfabric.supporting_objects import addresses_of
@@ -422,7 +422,7 @@ class TestNautobotAdapter(TestCase):
         address another system put on a synced Interface is visible to the sync and so removable.
         """
         stack_master = self._address_a_primary_interface()
-        source = DiffSyncModelAdapters(scope=SyncScope.from_job_kwargs({"sync_vlans": False}))
+        source = DiffSyncModelAdapters(scope=REGISTRY.scope_from_job_kwargs({"sync_vlans": False}))
         location = source.location_model(self.stack_site.name, site_id=None, status="Active")
         source.add(location)
         device = source.device(
@@ -448,7 +448,7 @@ class TestNautobotAdapter(TestCase):
             source.add(interface)
             device.add_child(interface)
 
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_vlans": False})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_vlans": False})
         self.nb_adapter.location_filter = self.stack_site
         self.nb_adapter.load_data()
         diff = self.nb_adapter.diff_from(source)
@@ -462,7 +462,7 @@ class TestNautobotAdapter(TestCase):
 
     def _load_with_scope(self, **kwargs):
         """Load with the named object types selected, and return the Interfaces keyed by name."""
-        self.nb_adapter.scope = SyncScope.from_job_kwargs(kwargs)
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs(kwargs)
         self.nb_adapter.load_interfaces(
             device_record=self._address_a_primary_interface(), diffsync_device=unittest.mock.Mock()
         )
@@ -470,7 +470,7 @@ class TestNautobotAdapter(TestCase):
 
     def test_interfaces_out_of_scope_loads_none(self):
         """With Interfaces deselected, none are loaded, so none can diff against IP Fabric."""
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_interfaces": False})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_interfaces": False})
         self.nb_adapter.load_data()
 
         self.assertEqual(self.nb_adapter.get_all("interface"), [])
@@ -493,7 +493,7 @@ class TestNautobotAdapter(TestCase):
 
     def test_addresses_out_of_scope_still_loads_interfaces(self):
         """Interfaces stay in scope on their own, so the load prefetches them without their addresses."""
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_ip_addresses": False})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_ip_addresses": False})
         self.nb_adapter.load_data()
 
         self.assertNotEqual(self.nb_adapter.get_all("interface"), [], "Interfaces should still load.")
@@ -513,7 +513,7 @@ class TestNautobotAdapter(TestCase):
             status=self.active_status,
         )
 
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_ip_addresses": False})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_ip_addresses": False})
         self.nb_adapter.load_interfaces(device_record=stack_master, diffsync_device=unittest.mock.Mock())
 
         loaded = {interface.name for interface in self.nb_adapter.get_all("interface")}
@@ -547,7 +547,7 @@ class TestNautobotAdapter(TestCase):
             type="virtual",
             status=self.active_status,
         )
-        scope = SyncScope.from_job_kwargs({"sync_ip_addresses": False, "sync_vlans": False})
+        scope = REGISTRY.scope_from_job_kwargs({"sync_ip_addresses": False, "sync_vlans": False})
 
         # A source that reports the Device but, being out of scope for addresses, no pseudo interface.
         source = DiffSyncModelAdapters(scope=scope)
@@ -621,7 +621,7 @@ class TestNautobotAdapter(TestCase):
     def test_the_pseudo_interface_is_not_deleted_when_interfaces_become_strict(self):
         """The consequence the symmetry exists to prevent, asserted on the diff itself."""
         stack_master = self._leave_a_placeholder_interface()
-        scope = SyncScope.from_job_kwargs({"sync_vlans": False})
+        scope = REGISTRY.scope_from_job_kwargs({"sync_vlans": False})
         strict = StrictObjects(("interfaces",))
 
         # A source that reports the Device but, being strict, no fabricated pseudo interface.
@@ -665,7 +665,7 @@ class TestNautobotAdapter(TestCase):
         site_vlan = VLAN.objects.create(name="vlan1", vid=1, status=self.active_status)
         site_vlan.locations.add(self.site1)
 
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_vlans": False})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_vlans": False})
         self.nb_adapter.load_data()
 
         self.assertEqual(self.nb_adapter.get_all("vlan"), [])
@@ -731,7 +731,7 @@ class TestNautobotAdapter(TestCase):
         # Cabled with dev2 as Nautobot's A side; the loaded model should still order dev1 first.
         cable = self._cable(int_dev2, int_dev1)
 
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_cables": True})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_cables": True})
         self.nb_adapter.load_data()
 
         cables = self.nb_adapter.get_all("cable")
@@ -756,7 +756,7 @@ class TestNautobotAdapter(TestCase):
         """A Cable model carrying `cable_pk` resolves back to the Nautobot Cable it was loaded from."""
         cable = self._cable(self._interface("dev1", "eth0"), self._interface("dev2", "eth0"))
 
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_cables": True})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_cables": True})
         self.nb_adapter.load_data()
 
         loaded = self.nb_adapter.get_all("cable")[0]
@@ -766,7 +766,7 @@ class TestNautobotAdapter(TestCase):
         """A link whose far end is outside the Location filter is left alone rather than loaded."""
         self._cable(self._interface("dev1", "eth0"), self._interface("dev3", "eth0"))
 
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_cables": True})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_cables": True})
         self.nb_adapter.location_filter = self.site1
         self.nb_adapter.load_data()
 
@@ -776,7 +776,7 @@ class TestNautobotAdapter(TestCase):
         """A link between two in-scope Locations is loaded, since Cables are not children of one."""
         self._cable(self._interface("dev1", "eth0"), self._interface("dev3", "eth0"))
 
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_cables": True})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_cables": True})
         self.nb_adapter.load_data()
 
         cables = self.nb_adapter.get_all("cable")

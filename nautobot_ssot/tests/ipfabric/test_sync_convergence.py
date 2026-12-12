@@ -27,7 +27,7 @@ from nautobot_ssot.integrations.ipfabric.diffsync.adapter_ipfabric import IPFabr
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import NautobotDiffSync
 from nautobot_ssot.integrations.ipfabric.jobs import IpFabricDataSource
 from nautobot_ssot.integrations.ipfabric.signals import nautobot_database_ready_callback
-from nautobot_ssot.integrations.ipfabric.sync_scope import SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY
 from nautobot_ssot.integrations.ipfabric.utilities.utils import job_scoped_cache
 
 FIXTURES = "./nautobot_ssot/tests/ipfabric/fixtures"
@@ -119,7 +119,7 @@ class SyncConvergenceTestCase(TestCase):  # pylint: disable=too-many-public-meth
     def sync_once(self, bulk_write_mode=False):
         """Sync the fixtures into Nautobot, and return the summary of what it did."""
         job = self.job()
-        scope = SyncScope.from_job_kwargs({})
+        scope = REGISTRY.scope_from_job_kwargs({})
         source = self.source(job, scope)
         destination = self.destination(job, scope, bulk_write_mode=bulk_write_mode, source=source)
         destination.sync_from(source, flags=DiffSyncFlags.CONTINUE_ON_FAILURE)
@@ -128,7 +128,7 @@ class SyncConvergenceTestCase(TestCase):  # pylint: disable=too-many-public-meth
     def remaining_diff(self):
         """Return the summary of a diff taken against a freshly loaded Nautobot."""
         job = self.job()
-        scope = SyncScope.from_job_kwargs({})
+        scope = REGISTRY.scope_from_job_kwargs({})
         source = self.source(job, scope)
         destination = self.destination(job, scope, source=source)
         return destination.diff_from(source)
@@ -174,7 +174,7 @@ class SyncConvergenceTestCase(TestCase):  # pylint: disable=too-many-public-meth
         self.assertIsNone(predating.vlan_group, "It starts outside any group, as an upgrade finds it.")
 
         # What the Nautobot side reports before anything is written: ungrouped, so the diff says so.
-        loaded = self.destination(self.job(), SyncScope.from_job_kwargs({})).get(
+        loaded = self.destination(self.job(), REGISTRY.scope_from_job_kwargs({})).get(
             "vlan", {"vid": reported["vlanId"], "location": reported["siteName"]}
         )
         self.assertFalse(loaded.in_vlan_group)
