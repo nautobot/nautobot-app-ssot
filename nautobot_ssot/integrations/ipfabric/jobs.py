@@ -20,15 +20,11 @@ from nautobot.tenancy.models import Tenant
 from nautobot_ssot.integrations.ipfabric import constants, strict_mode
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_ipfabric import IPFabricDiffSync
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import NautobotDiffSync
-from nautobot_ssot.integrations.ipfabric.sync_scope import (
-    SyncScope,
-    disabled_keys,
-    form_fields,
-    scope_field_order,
-)
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY
 from nautobot_ssot.integrations.ipfabric.utilities import nbutils
 from nautobot_ssot.integrations.ipfabric.utilities.utils import job_scoped_cache
 from nautobot_ssot.jobs.base import DataMapping, DataSource
+from nautobot_ssot.utils.sync_scope import SyncScope
 
 LAST = "$last"
 PREV = "$prev"
@@ -171,7 +167,7 @@ class IpFabricDataSource(DataSource):
             "namespace",
             "bulk_write_mode",
             strict_mode.FIELD_NAME,
-            *scope_field_order(),
+            *REGISTRY.field_order(),
             "dryrun",
         )
 
@@ -238,7 +234,7 @@ class IpFabricDataSource(DataSource):
 
         # Built here rather than declared on the class so that an object type an administrator has
         # disabled is absent from the form, not merely defaulted off.
-        got_vars.update(form_fields())
+        got_vars.update(REGISTRY.form_fields())
         got_vars[strict_mode.FIELD_NAME] = strict_mode.form_field()
 
         return got_vars
@@ -282,7 +278,7 @@ class IpFabricDataSource(DataSource):
             "Safe Delete VLAN status": constants.SAFE_DELETE_VLAN_STATUS,
             "Safe Delete Cable Status": constants.SAFE_DELETE_CABLE_STATUS,
             "Safe Delete Prefix Status": constants.SAFE_DELETE_PREFIX_STATUS,
-            "Disabled Sync Objects": ", ".join(disabled_keys()) or "None",
+            "Disabled Sync Objects": ", ".join(REGISTRY.disabled_keys()) or "None",
         }
 
     # pylint: disable-next=too-many-arguments, arguments-differ
@@ -299,7 +295,7 @@ class IpFabricDataSource(DataSource):
             "tenant": kwargs.get("tenant"),
             "namespace": kwargs.get("namespace"),
             "debug": kwargs.get("debug"),
-            "scope": SyncScope.from_job_kwargs(kwargs),
+            "scope": REGISTRY.scope_from_job_kwargs(kwargs),
         }
         self.dryrun = kwargs.get("dryrun")
         self.memory_profiling = kwargs.get("memory_profiling")

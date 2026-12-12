@@ -10,13 +10,14 @@ from nautobot.tenancy.models import Tenant
 from nautobot_ssot.integrations.ipfabric.diffsync import diffsync_models
 from nautobot_ssot.integrations.ipfabric.strict_mode import StrictObjects
 from nautobot_ssot.integrations.ipfabric.sync_scope import (
+    REGISTRY,
     UNSYNCED_LOCATION_ATTRS,
     UNSYNCED_LOCATION_FLAGS,
-    SyncScope,
 )
 from nautobot_ssot.integrations.ipfabric.utilities.nbutils import BULK_WRITTEN_LOOKUPS, DeviceScope
 from nautobot_ssot.integrations.ipfabric.utilities.utils import job_scoped_cache
 from nautobot_ssot.integrations.ipfabric.writers import BatchedWriter, ImmediateWriter
+from nautobot_ssot.utils.sync_scope import SyncScope
 
 
 # One register per value a run reports absent on both sides, which is how the two adapters agree.
@@ -153,7 +154,7 @@ class DiffSyncModelAdapters(Adapter):  # pylint: disable=too-many-instance-attri
         # is over. A job log entry is a database write, so naming every object would turn a teardown
         # of a large estate into one write per object, for a list nobody reads.
         self.safe_delete_tally = Counter()
-        self.scope = scope if scope is not None else SyncScope.from_job_kwargs({})
+        self.scope = scope if scope is not None else REGISTRY.scope_from_job_kwargs({})
         self.strict = strict if strict is not None else StrictObjects.from_job_kwargs({})
         self.addresses_without_a_subnet = set() if addresses_without_a_subnet is None else addresses_without_a_subnet
         self.interfaces_without_admin_state = (

@@ -19,7 +19,7 @@ from nautobot_ssot.integrations.ipfabric.bulk_writes import PendingWrites
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_ipfabric import switchport_vlans, vlan_id_of
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import NautobotDiffSync
 from nautobot_ssot.integrations.ipfabric.diffsync.diffsync_models import InterfaceVlan as InterfaceVlanModel
-from nautobot_ssot.integrations.ipfabric.sync_scope import SYNCABLE_OBJECTS, SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY, SYNCABLE_OBJECTS
 from nautobot_ssot.integrations.ipfabric.utilities.nbutils import (
     DeviceScope,
     create_interface,
@@ -201,7 +201,7 @@ class TestLoadingInterfaceVlans(_InterfaceVlanTestCase):
             sync=MagicMock(),
             sync_ipfabric_tagged_only=False,
             location_filter=None,
-            scope=SyncScope(syncable.key for syncable in SYNCABLE_OBJECTS),
+            scope=REGISTRY.scope(syncable.key for syncable in SYNCABLE_OBJECTS),
         )
         adapter.load_interface_vlans(Device.objects.filter(pk=self.device.pk))
         return adapter
@@ -762,7 +762,7 @@ class TestLoadingInterfaceVlansThroughLoadData(_InterfaceVlanTestCase):
             sync=MagicMock(),
             sync_ipfabric_tagged_only=False,
             location_filter=None,
-            scope=SyncScope.from_job_kwargs(scope_kwargs),
+            scope=REGISTRY.scope_from_job_kwargs(scope_kwargs),
         )
         adapter.load_data()
         return adapter

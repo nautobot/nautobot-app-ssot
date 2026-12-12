@@ -18,7 +18,7 @@ from nautobot_ssot.integrations.ipfabric.diffsync.adapter_ipfabric import (
     reported_hosts,
 )
 from nautobot_ssot.integrations.ipfabric.strict_mode import StrictObjects
-from nautobot_ssot.integrations.ipfabric.sync_scope import SYNCABLE_OBJECTS
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY, SYNCABLE_OBJECTS
 from nautobot_ssot.integrations.ipfabric.utilities import nbutils
 from nautobot_ssot.tests.ipfabric.job_log import job_log_text
 from nautobot_ssot.tests.ipfabric.test_prefixes import PrefixTestCase, full_scope, nautobot_adapter, summary_row
@@ -66,7 +66,7 @@ class HostAddressScopeTestCase(SimpleTestCase):
         self.assertFalse(syncable.default)
         self.assertIn(
             "Skipped unless 'prefixes' and 'ip_addresses' are also selected",
-            syncable.form_field().field_attrs["help_text"],
+            REGISTRY.form_field(syncable).field_attrs["help_text"],
         )
         self.assertFalse(full_scope(prefixes=False).host_addresses)
 

@@ -212,3 +212,42 @@ class TagDict(TypedDict):
 ```
 
 The SSoT process will look through the `TypedDict`, find the metadata containing the `SortKey` class, and then sort by that key on both the source and target adapters. It currently only supports 
+
+### Extra Step 3: Letting Users Choose What to Sync
+
+A job that syncs many object types can offer a checkbox per type on its form. Register the types once in a `SyncScopeRegistry` from `nautobot_ssot.utils.sync_scope`:
+
+```python
+from django.conf import settings
+
+from nautobot_ssot.utils.sync_scope import SyncableObject, SyncScopeRegistry
+
+SYNC_SCOPE = SyncScopeRegistry(
+    (
+        SyncableObject(key="prefixes", label="Sync Prefixes", description="Sync Prefixes.", default=True),
+        SyncableObject(
+            key="ip_addresses",
+            label="Sync IP Addresses",
+            description="Sync IP Addresses.",
+            default=False,
+            requires=("prefixes",),
+        ),
+    ),
+    settings=lambda: settings.PLUGINS_CONFIG.get("example_ssot_app", {}),
+    setting_prefix="example_sync_",
+    disabled_setting="example_disabled_sync_objects",
+)
+```
+
+Then, in the job:
+
+1. Override the `_get_vars()` classmethod, call `super()._get_vars()`, and add `SYNC_SCOPE.form_fields()` to the result. Building the fields there, not declaring them on the class, is what keeps a denied type off the form. Add `SYNC_SCOPE.field_order()` to `Meta.field_order`.
+2. In `run()`, build the run's scope with `SYNC_SCOPE.scope_from_job_kwargs(kwargs)`, and log `scope.describe()` and each of `scope.explanations()`.
+3. Pass the scope to both adapters, and have each skip a type that is out of scope, for example `if scope.prefixes:` or `if scope.is_enabled("prefixes"):`.
+
+A type whose `requires` are not all in scope is dropped with them. The app settings can change a type's default with `<setting_prefix><key>`, and deny types for the whole Nautobot instance with the list in `disabled_setting`.
+
+!!! warning
+    Gate **both** adapters on the same scope. If the source adapter skips a type that the target adapter loads, every record of that type looks absent from the source, and the sync deletes it from the target. If only the target adapter skips it, the sync tries to create every record of it again.
+
+The IP Fabric job is the reference implementation: see `nautobot_ssot/integrations/ipfabric/sync_scope.py` and its `jobs.py`.

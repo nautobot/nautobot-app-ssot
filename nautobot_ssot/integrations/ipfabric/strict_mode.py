@@ -29,6 +29,7 @@ from nautobot.extras.jobs import MultiChoiceVar
 
 from nautobot_ssot.integrations.ipfabric import sync_scope
 from nautobot_ssot.integrations.ipfabric.constants import CONFIG
+from nautobot_ssot.utils.sync_scope import SyncScope
 
 # Name of the job form field and of the job keyword argument.
 FIELD_NAME = "strict_objects"
@@ -160,13 +161,13 @@ def validate_registry(objects: Iterable[StrictObject]) -> Dict[str, StrictObject
     for strict_object in objects:
         if strict_object.key in by_key:
             raise ValueError(f"Duplicate object type {strict_object.key!r}")
-        if strict_object.scoped != sync_scope.is_registered(strict_object.key):
+        if strict_object.scoped != sync_scope.REGISTRY.is_registered(strict_object.key):
             raise ValueError(
                 f"{strict_object.key!r} declares scoped={strict_object.scoped}, which disagrees with "
                 f"the sync scope registry"
             )
         for acted_on in strict_object.acts_on:
-            if not sync_scope.is_registered(acted_on):
+            if not sync_scope.REGISTRY.is_registered(acted_on):
                 raise ValueError(f"{strict_object.key!r} acts on unknown object type {acted_on!r}")
         by_key[strict_object.key] = strict_object
     return by_key
@@ -252,7 +253,7 @@ class StrictObjects:
         """Return a one line summary for the job log."""
         return ", ".join(self) or "nothing"
 
-    def explanations(self, scope: sync_scope.SyncScope) -> List[str]:
+    def explanations(self, scope: SyncScope) -> List[str]:
         """Return a message for each selection this run's scope has left nothing to check.
 
         Strictness checks what the sync was going to write, so a type out of scope has nothing for it

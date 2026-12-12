@@ -20,7 +20,7 @@ from nautobot.tenancy.models import Tenant
 
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import NautobotDiffSync
 from nautobot_ssot.integrations.ipfabric.diffsync.adapters_shared import DiffSyncModelAdapters
-from nautobot_ssot.integrations.ipfabric.sync_scope import SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY
 from nautobot_ssot.integrations.ipfabric.utilities import nbutils
 from nautobot_ssot.integrations.ipfabric.utilities.utils import job_scoped_cache
 from nautobot_ssot.tests.ipfabric.job_log import job_log_text
@@ -111,7 +111,7 @@ class LocationScopeTestCase(TestCase):
         Built through `location_model` rather than by hand, so the placeholders the test relies on are
         the ones the real adapters use.
         """
-        source = DiffSyncModelAdapters(scope=SyncScope.from_job_kwargs({"sync_locations": locations_in_scope}))
+        source = DiffSyncModelAdapters(scope=REGISTRY.scope_from_job_kwargs({"sync_locations": locations_in_scope}))
         for site_name in (KNOWN_TO_BOTH, UNLOADED_FROM_NAUTOBOT):
             location = source.location_model(site_name, site_id="ipf-id", status="Active")
             source.add(location)
@@ -131,7 +131,7 @@ class LocationScopeTestCase(TestCase):
 
     def _load(self, locations_in_scope):
         """Load Nautobot with the given Location scope."""
-        self.nb_adapter.scope = SyncScope.from_job_kwargs(
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs(
             {"sync_locations": locations_in_scope, "sync_interfaces": False, "sync_vlans": False}
         )
         self.nb_adapter.load_data()
@@ -290,7 +290,7 @@ class SiteWrittenInFullTestCase(LocationScopeTestCase):
             location_filter=None,
             bulk_write_mode=bulk_write_mode,
         )
-        adapter.scope = SyncScope.from_job_kwargs({"sync_locations": locations_in_scope, "sync_vlans": False})
+        adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_locations": locations_in_scope, "sync_vlans": False})
         adapter.load_data()
         source = self._source(locations_in_scope=locations_in_scope, with_device_at=(UNLOADED_FROM_NAUTOBOT,))
         device = source.get("device", {"name": self.NEW_DEVICE})
@@ -358,7 +358,7 @@ class VlansAtAnotherAppsSitesTestCase(LocationScopeTestCase):
             vlan.locations.add(location)
             if tagged:
                 vlan.tags.add(self.ssot_tag)
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_locations": False, "sync_interfaces": False})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_locations": False, "sync_interfaces": False})
         self.nb_adapter.load_data()
         self.assertEqual({vlan.vid for vlan in self.nb_adapter.get_all("vlan")}, {10})
 
@@ -367,7 +367,7 @@ class LocationReadTestCase(LocationScopeTestCase):
     """Which Locations a tagged-only run reads when Locations are another App's."""
 
     def _load_with_locations_out_of_scope(self, vlans=False):
-        self.nb_adapter.scope = SyncScope.from_job_kwargs(
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs(
             {"sync_locations": False, "sync_interfaces": False, "sync_vlans": vlans}
         )
         self.nb_adapter.load_data()
@@ -470,7 +470,7 @@ class UnreportedSiteDependentsTestCase(LocationScopeTestCase):
 
     def _removed(self, locations_in_scope):
         """Diff a source reporting only the shared site, and return what it would remove, by model."""
-        self.nb_adapter.scope = SyncScope.from_job_kwargs({"sync_locations": locations_in_scope})
+        self.nb_adapter.scope = REGISTRY.scope_from_job_kwargs({"sync_locations": locations_in_scope})
         for site_name in (KNOWN_TO_BOTH, UNKNOWN_TO_IPFABRIC):
             device_name = f"{site_name}-dev"
             self.nb_adapter.add(
