@@ -9,6 +9,7 @@ from diffsync.exceptions import ObjectAlreadyExists, ObjectNotFound
 from nautobot.core.settings_funcs import is_truthy
 from pydantic import ValidationError
 
+from nautobot_ssot.integrations.aristacv.constants import CUSTOM_FIELD_PREFIX
 from nautobot_ssot.integrations.aristacv.diffsync.models.cloudvision import (
     CloudvisionCustomField,
     CloudvisionDevice,
@@ -270,7 +271,7 @@ class CloudvisionAdapter(Adapter):
 
             try:
                 new_cf = self.cf(
-                    name=f"arista_{tag['label']}",
+                    name=f"{CUSTOM_FIELD_PREFIX}{tag['label']}",
                     value=tag["value"],
                     device_name=device.name,
                 )

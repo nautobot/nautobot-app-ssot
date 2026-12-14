@@ -3,8 +3,12 @@
 from django.test import override_settings
 from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import Manufacturer, Platform
+from nautobot.extras.models import CustomField
 
-from nautobot_ssot.integrations.aristacv.signals import post_migrate_create_platform
+from nautobot_ssot.integrations.aristacv.signals import (
+    post_migrate_create_custom_fields,
+    post_migrate_create_platform,
+)
 
 
 class TestPostMigrateCreatePlatform(TestCase):
@@ -47,3 +51,18 @@ class TestPostMigrateCreatePlatform(TestCase):
         self.assertEqual(existing.network_driver, "arista_eos")
         self.assertEqual(existing.napalm_driver, "eos")
         self.assertFalse(Platform.objects.filter(name="arista.eos.eos").exists())
+
+
+class TestPostMigrateCreateCustomFields(TestCase):
+    """Test the custom fields created by the post_migrate signal."""
+
+    def test_custom_fields_on_advanced_tab(self):
+        post_migrate_create_custom_fields()
+        custom_fields = CustomField.objects.filter(key__startswith="arista_")
+        self.assertTrue(custom_fields.exists())
+        self.assertFalse(custom_fields.filter(advanced_ui=False).exists())
+
+    def test_existing_custom_field_moved_to_advanced_tab(self):
+        CustomField.objects.create(key="arista_eos", label="EOS Version", type="text", advanced_ui=False)
+        post_migrate_create_custom_fields()
+        self.assertTrue(CustomField.objects.get(key="arista_eos").advanced_ui)

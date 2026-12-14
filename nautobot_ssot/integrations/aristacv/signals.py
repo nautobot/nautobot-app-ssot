@@ -108,9 +108,11 @@ def post_migrate_create_custom_fields(apps=global_apps, **kwargs):
             "label": "VXLAN Configured",
         },
     ]:
+        # These fields apply only to Arista devices, so they go on the Advanced tab of every Device. Devices that use
+        # the CloudVision Platform also show them in the CloudVision panel on the main tab.
         field, _ = CustomField.objects.update_or_create(
             key=device_cf_dict["key"],
-            defaults=device_cf_dict,
+            defaults={**device_cf_dict, "advanced_ui": True},
         )
         field.content_types.set([ContentType.objects.get_for_model(Device)])
 

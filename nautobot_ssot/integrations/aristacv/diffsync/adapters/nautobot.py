@@ -16,6 +16,7 @@ from nautobot.ipam.models import IPAddressToInterface
 from nautobot.ipam.models import Namespace as OrmNamespace
 from nautobot.ipam.models import Prefix as OrmPrefix
 
+from nautobot_ssot.integrations.aristacv.constants import CUSTOM_FIELD_PREFIX
 from nautobot_ssot.integrations.aristacv.diffsync.models.nautobot import (
     NautobotCustomField,
     NautobotDevice,
@@ -96,7 +97,7 @@ class NautobotAdapter(Adapter):
     def load_custom_fields(self, dev: OrmDevice):
         """Load device custom field data from Nautobot and populate DiffSync models."""
         for cf_name, cf_value in dev.custom_field_data.items():
-            if cf_name.startswith("arista_"):
+            if cf_name.startswith(CUSTOM_FIELD_PREFIX):
                 try:
                     new_cf = self.cf(
                         name=cf_name,
