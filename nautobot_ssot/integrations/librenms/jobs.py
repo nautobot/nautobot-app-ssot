@@ -10,6 +10,7 @@ from django.utils import timezone
 from nautobot.apps.jobs import (
     BooleanVar,
     ChoiceVar,
+    IntegerVar,
     Job,
     JSONVar,
     MultiObjectVar,
@@ -241,6 +242,15 @@ class LibrenmsDataTarget(DataTarget):  # pylint: disable=too-many-instance-attri
     )
     force_add = BooleanVar(description="Force add devices to LibreNMS (bypass ICMP check)", default=False)
     ping_fallback = BooleanVar(description="Fallback to ICMP check if device is not reachable via SNMP", default=False)
+    poller_group = IntegerVar(
+        label="Default Poller Group",
+        description=(
+            "LibreNMS poller group ID for new devices. "
+            "The Device's LibreNMS Poller Group custom field overrides this when set."
+        ),
+        required=False,
+        min_value=0,
+    )
     sync_locations = BooleanVar(description="Whether to Sync Locations from Nautobot to LibreNMS.", default=False)
     location_type = ObjectVar(
         model=LocationType,
@@ -319,6 +329,7 @@ class LibrenmsDataTarget(DataTarget):  # pylint: disable=too-many-instance-attri
         self.librenms_server = kwargs.get("librenms_server")
         self.force_add = kwargs.get("force_add")
         self.ping_fallback = kwargs.get("ping_fallback")
+        self.poller_group = kwargs.get("poller_group")
         self.sync_locations = kwargs.get("sync_locations")
         self.location_type = kwargs.get("location_type")
         self.tenant = kwargs.get("tenant")

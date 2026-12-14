@@ -102,6 +102,11 @@ class TestRenderDiff(TestCase):
         self.assertIn("<summary>&lt;script&gt;type&lt;/script&gt;</summary>", html)
         self.assertIn("<summary>&lt;script&gt;obj&lt;/script&gt;</summary>", html)
 
+    def test_render_diff_plain_value(self):
+        """A plain value where an object's diff is expected renders as text instead of failing."""
+        result = render_diff({"dcim.platform": {"ios": {"refused": {"reason": "<b>already used</b>"}}}})
+        self.assertIn('<li class="diff-unchanged">reason: &lt;b&gt;already used&lt;/b&gt;</li>', result)
+
     def test_render_diff_empty(self):
         """Empty diff returns empty string."""
         self.assertEqual(render_diff({}), "")

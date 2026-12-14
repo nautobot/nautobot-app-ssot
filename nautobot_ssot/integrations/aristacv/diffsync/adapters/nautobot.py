@@ -26,6 +26,7 @@ from nautobot_ssot.integrations.aristacv.diffsync.models.nautobot import (
     NautobotPrefix,
 )
 from nautobot_ssot.integrations.aristacv.types import CloudVisionAppConfig
+from nautobot_ssot.utils.name_filter import NameFilter
 
 
 class NautobotAdapter(Adapter):
@@ -41,15 +42,41 @@ class NautobotAdapter(Adapter):
 
     top_level = ["device", "namespace", "prefix", "ipaddr", "ipassignment", "cf"]
 
-    def __init__(self, *args, job=None, **kwargs):
+    def __init__(self, *args, job=None, device_filter=None, **kwargs):
         """Initialize the Nautobot DiffSync adapter."""
         super().__init__(*args, **kwargs)
         self.job = job
+        self.device_filter = device_filter or NameFilter()
         self.objects_to_delete = defaultdict(list)
+
+    def device_in_scope(self, name: str) -> bool:
+        """Return True if the device with this name is part of the sync.
+
+        The CloudVision controller device is always included when `create_controller` is enabled, because the
+        CloudVision adapter always loads it.
+        """
+        if not self.device_filter:
+            return True
+        if name == "CloudVision" and self.job.app_config.create_controller:
+            return True
+        return self.device_filter.matches(name)
+
+    def ip_in_scope(self, mappings) -> bool:
+        """Return True if this sync may delete an IP address that has these interface assignments.
+
+        When a device filter is set, the address must be assigned to at least one device, and every device it is
+        assigned to must pass the filter.
+        """
+        if not self.device_filter:
+            return True
+        device_names = {mapping.interface.device.name for mapping in mappings}
+        return bool(device_names) and all(self.device_in_scope(name) for name in device_names)
 
     def load_devices(self):
         """Add Nautobot Device objects as DiffSync Device models."""
         for dev in OrmDevice.objects.filter(device_type__manufacturer__name="Arista"):
+            if not self.device_in_scope(dev.name):
+                continue
             try:
                 new_device = self.device(
                     name=dev.name,
@@ -83,7 +110,11 @@ class NautobotAdapter(Adapter):
 
     def load_interfaces(self):
         """Add Nautobot Interface objects as DiffSync Port models."""
-        for intf in OrmInterface.objects.filter(device__device_type__manufacturer__name="Arista").select_related("lag"):
+        for intf in OrmInterface.objects.filter(device__device_type__manufacturer__name="Arista").select_related(
+            "lag", "device"
+        ):
+            if not self.device_in_scope(intf.device.name):
+                continue
             new_port = self.port(
                 name=intf.name,
                 device=intf.device.name,
@@ -113,7 +144,8 @@ class NautobotAdapter(Adapter):
                 name=ns.name,
                 uuid=ns.id,
             )
-            if not self.job.app_config.delete_namespaces_on_sync:
+            # A filtered sync only sees the namespaces of some devices, so it never deletes them.
+            if not self.job.app_config.delete_namespaces_on_sync or self.device_filter:
                 new_ns.model_flags = DiffSyncModelFlags.SKIP_UNMATCHED_DST
             self.add(new_ns)
 
@@ -125,7 +157,8 @@ class NautobotAdapter(Adapter):
                 namespace=pf.namespace.name,
                 uuid=pf.id,
             )
-            if not self.job.app_config.delete_prefixes_on_sync:
+            # A filtered sync only sees the prefixes of some devices, so it never deletes them.
+            if not self.job.app_config.delete_prefixes_on_sync or self.device_filter:
                 new_pf.model_flags = DiffSyncModelFlags.SKIP_UNMATCHED_DST
             self.add(new_pf)
 
@@ -138,13 +171,17 @@ class NautobotAdapter(Adapter):
                 namespace=ipaddr.parent.namespace.name,
                 uuid=ipaddr.id,
             )
-            if not self.job.app_config.delete_ipaddresses_on_sync:
+            ip_to_intfs = list(
+                IPAddressToInterface.objects.filter(
+                    ip_address=ipaddr, interface__device__device_type__manufacturer__name="Arista"
+                ).select_related("interface__device")
+            )
+            if not self.job.app_config.delete_ipaddresses_on_sync or not self.ip_in_scope(ip_to_intfs):
                 new_ip.model_flags = DiffSyncModelFlags.SKIP_UNMATCHED_DST
             self.add(new_ip)
-            ip_to_intfs = IPAddressToInterface.objects.filter(
-                ip_address=ipaddr, interface__device__device_type__manufacturer__name="Arista"
-            )
             for mapping in ip_to_intfs:
+                if not self.device_in_scope(mapping.interface.device.name):
+                    continue
                 new_map = self.ipassignment(
                     address=str(ipaddr.address),
                     namespace=mapping.ip_address.parent.namespace.name,

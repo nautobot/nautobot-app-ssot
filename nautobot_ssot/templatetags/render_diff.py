@@ -25,6 +25,9 @@ _DIFF_TOGGLE_BUTTONS = mark_safe(  # noqa: S308
 
 def _render_diff_object(child, child_diffs):
     """Render one object in a DiffSync diff, with its attributes and nested children."""
+    if not isinstance(child_diffs, dict):
+        # Older LibreNMS Platform Consolidation diffs stored a plain value here, such as a refusal reason.
+        return format_html('<li class="diff-unchanged">{}: {}</li>', child, child_diffs)
     if "+" in child_diffs and "-" not in child_diffs:
         child_class = "diff-added"
     elif "-" in child_diffs and "+" not in child_diffs:

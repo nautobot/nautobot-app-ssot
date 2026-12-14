@@ -20,6 +20,7 @@ from nautobot_ssot.integrations.aristacv.diffsync.models.cloudvision import (
 )
 from nautobot_ssot.integrations.aristacv.types import CloudVisionAppConfig
 from nautobot_ssot.integrations.aristacv.utils import cloudvision
+from nautobot_ssot.utils.name_filter import NameFilter
 
 
 class CloudvisionAdapter(Adapter):
@@ -35,11 +36,12 @@ class CloudvisionAdapter(Adapter):
 
     top_level = ["device", "namespace", "prefix", "ipaddr", "ipassignment", "cf"]
 
-    def __init__(self, *args, job=None, conn: cloudvision.CloudvisionApi, **kwargs):
+    def __init__(self, *args, job=None, conn: cloudvision.CloudvisionApi, device_filter=None, **kwargs):
         """Initialize the CloudVision DiffSync adapter."""
         super().__init__(*args, **kwargs)
         self.job = job
         self.conn = conn
+        self.device_filter = device_filter or NameFilter()
 
     def load_devices(self):
         """Load devices from CloudVision."""
@@ -77,6 +79,10 @@ class CloudvisionAdapter(Adapter):
             if self.job.debug:
                 self.job.logger.info(f"Loading {index + 1}° device")
             if dev["hostname"] != "":
+                if not self.device_filter.matches(dev["hostname"]):
+                    if self.job.debug:
+                        self.job.logger.debug(f"Skipping {dev['hostname']} due to the device name filter.")
+                    continue
                 new_device = self.device(
                     name=dev["hostname"],
                     serial=dev["serialNumber"],

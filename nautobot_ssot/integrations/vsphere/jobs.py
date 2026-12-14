@@ -175,7 +175,6 @@ class VsphereDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
         self.vm_name_filter = NameFilter(kwargs.get("vm_include_pattern"), kwargs.get("vm_exclude_pattern"))
         self.config = kwargs.get("config")
         self.parallel_loading = kwargs.get("parallel_loading")
-        super().run(*args, **kwargs)
         if not self.config.enable_sync_to_nautobot:
             self.logger.error("Can't run sync to Nautobot, provided config does not have it enabled.")
             raise ValueError("Config not enabled for sync to Nautobot.")

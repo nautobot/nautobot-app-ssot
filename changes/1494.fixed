@@ -1,0 +1,1 @@
+Fixed the Diff tab of a LibreNMS Platform Consolidation Sync failing with a server error when a plan was refused.
