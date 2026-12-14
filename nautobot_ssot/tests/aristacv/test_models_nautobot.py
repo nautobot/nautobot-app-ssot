@@ -498,6 +498,17 @@ class TestNautobotDevicePlatformName(TestCase):
         self.assertEqual(device.platform.name, "Arista EOS")
         self.assertEqual(device.platform.network_driver, "arista_eos")
 
+    def test_create_creates_missing_controller_platform(self):
+        Platform.objects.filter(name=CLOUDVISION_PLATFORM).delete()
+        adapter = MagicMock(spec=Adapter)
+        adapter.job = MagicMock()
+        adapter.job.debug = False
+        adapter.job.app_config = get_config()._replace(create_controller=True, controller_site="PlatformSite")
+        attrs = {"device_model": "DCS-7050SX-64", "serial": "XYZ794", "status": "Active", "version": None}
+        NautobotDevice.create(adapter=adapter, ids={"name": "CloudVision"}, attrs=attrs)
+        device = OrmDevice.objects.get(name="CloudVision")
+        self.assertEqual(device.platform.name, CLOUDVISION_PLATFORM)
+
     def test_update_assigns_configured_platform_when_missing(self):
         device = OrmDevice.objects.create(
             name="switch-04",
