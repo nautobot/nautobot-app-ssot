@@ -1,6 +1,7 @@
 """UI view classes and methods for nautobot-ssot-servicenow."""
 
 from django.contrib import messages
+from django.shortcuts import get_object_or_404
 from django.views.generic import UpdateView
 from nautobot.apps.utils import get_permission_for_model
 from nautobot.apps.views import ObjectPermissionRequiredMixin
@@ -18,15 +19,21 @@ class SSOTServiceNowConfigView(ObjectPermissionRequiredMixin, UpdateView):
     queryset = SSOTServiceNowConfig.objects.all()
 
     def get_object(self, queryset=None):  # pylint: disable=unused-argument
-        """Retrieve the SSOTServiceNowConfig singleton instance."""
-        return SSOTServiceNowConfig.load()
+        """Retrieve the SSOTServiceNowConfig singleton instance, if the user is permitted to change it."""
+        config = SSOTServiceNowConfig.load()
+        return get_object_or_404(self.queryset, pk=config.pk)
+
+    def get_form(self, form_class=None):
+        """Limit the form's related-object choices to those the user is permitted to view."""
+        form = super().get_form(form_class)
+        restrict_form_fields(form, self.request.user)
+        return form
 
     def get_context_data(self, **kwargs):
         """Get all necessary context for the view."""
         context = super().get_context_data(**kwargs)
-        restrict_form_fields(context["form"], self.request.user)
         context["editing"] = True
-        context["obj"] = self.get_object()
+        context["obj"] = self.object
         return context
 
     def form_valid(self, form):
