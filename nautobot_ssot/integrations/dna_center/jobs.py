@@ -38,27 +38,27 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
         queryset=LocationType.objects.all(),
         query_params={"parent__isnull": True, "nestable": True},
         display_field="display",
-        required=True,
+        required=False,
         label="Area LocationType",
-        description="LocationType to use for imported DNA Center Areas. Must allow nesting.",
+        description="LocationType to use for imported DNA Center Areas. Must allow nesting. Required unless a Location Override is set.",
     )
     building_loctype = ObjectVar(
         model=LocationType,
         queryset=LocationType.objects.all(),
         query_params={"parent__isnull": False},
         display_field="display",
-        required=True,
+        required=False,
         label="Building LocationType",
-        description="LocationType to use for imported DNA Center Buildings.",
+        description="LocationType to use for imported DNA Center Buildings. Required unless a Location Override is set.",
     )
     floor_loctype = ObjectVar(
         model=LocationType,
         queryset=LocationType.objects.all(),
         query_params={"parent__isnull": False},
         display_field="display",
-        required=True,
+        required=False,
         label="Floor LocationType",
-        description="LocationType to use for imported DNA Center Floors.",
+        description="LocationType to use for imported DNA Center Floors. Required unless a Location Override is set.",
     )
     location_override = ObjectVar(
         model=Location,
@@ -183,6 +183,20 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
             # LocationType of the override.
             self.validate_location_override()
             return
+        missing = [
+            label
+            for label, location_type in (
+                ("Area", self.area_loctype),
+                ("Building", self.building_loctype),
+                ("Floor", self.floor_loctype),
+            )
+            if not location_type
+        ]
+        if missing:
+            self.logger.error("No LocationType selected for %s and no Location Override is set.", ", ".join(missing))
+            raise ConfigurationError(
+                f"Select a LocationType for each of: {', '.join(missing)}. They are required unless a Location Override is set.",
+            )
         if not self.area_loctype.nestable:
             self.logger.error("Area LocationType is not nestable.")
             raise ConfigurationError(f"{self.area_loctype.name} LocationType is not nestable.")

@@ -311,6 +311,25 @@ class TestLocationOverrideValidation(LocationOverrideTestCase):
         self.job.building_loctype = LocationType.objects.create(name="Site")
         self.job.validate_locationtypes()
 
+    def test_override_without_location_types(self):
+        """With an override, the Area, Building, and Floor LocationTypes can be left empty."""
+        self.job.area_loctype = None
+        self.job.building_loctype = None
+        self.job.floor_loctype = None
+        self.job.validate_locationtypes()
+
+    def test_no_override_requires_location_types(self):
+        """Without an override, a missing LocationType raises an error that lists it."""
+        self.job.location_override = None
+        self.job.building_loctype = None
+        self.job.floor_loctype = None
+        with self.assertRaises(ConfigurationError) as err:
+            self.job.validate_locationtypes()
+        self.assertEqual(
+            str(err.exception),
+            "Select a LocationType for each of: Building, Floor. They are required unless a Location Override is set.",
+        )
+
     def test_no_override(self):
         """Validation doesn't raise an error when no override is set."""
         self.job.location_override = None
