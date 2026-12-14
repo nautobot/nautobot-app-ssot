@@ -10,10 +10,11 @@ class BaseAnsibleDeviceDiffsyncModel(DiffSyncModel):
 
     _modelname = "device"
     _identifiers = ("name",)
-    _attributes = ("variables",)
+    _attributes = ("variables", "credentials_fingerprint")
 
     name: str
     variables: Optional[dict] = None
+    credentials_fingerprint: Optional[str] = None
 
 
 class BaseAnsibleDefaultGroupDiffsyncModel(DiffSyncModel):
@@ -21,7 +22,8 @@ class BaseAnsibleDefaultGroupDiffsyncModel(DiffSyncModel):
 
     _modelname = "all_group"
     _identifiers = ("name",)
-    _attributes = ("variables",)
+    _attributes = ("variables", "credentials_fingerprint")
 
     name: str
     variables: Optional[dict] = None
+    credentials_fingerprint: Optional[str] = None
