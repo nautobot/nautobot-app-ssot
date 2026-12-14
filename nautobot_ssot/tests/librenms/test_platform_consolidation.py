@@ -830,8 +830,8 @@ class TestDiffReporting(ConsolidationTestCase):
         reason = next(iter(entry["refused"]))
         self.assertIn("already used", reason)
         html = render_diff(diff)
-        self.assertIn('<li class="diff-unchanged">cisco.ios.ios<ul>', html)
-        self.assertIn(f'<li class="diff-unchanged">{escape(reason)}<ul>', html)
+        self.assertIn('<li class="diff-unchanged"><details open><summary>cisco.ios.ios</summary>', html)
+        self.assertIn(f'<li class="diff-unchanged">{escape(reason)}</li>', html)
 
     def test_unchanged_platforms_are_omitted(self):
         """Only rows with a planned action reach the diff."""
