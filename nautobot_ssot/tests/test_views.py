@@ -14,6 +14,7 @@ from django.urls import reverse
 from nautobot.apps.testing import TestCase, ViewTestCases
 from nautobot.apps.ui import ObjectTextPanel, SectionChoices
 from nautobot.core.testing.utils import disable_warnings
+from nautobot.extras.choices import JobResultStatusChoices
 from nautobot.extras.models import Job, JobResult
 from nautobot.users.models import ObjectPermission
 
@@ -156,6 +157,68 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
         url = reverse("plugins:nautobot_ssot:sync_jobresult", kwargs={"pk": self.sync.pk})
         response = self.client.get(url)
         self.assertHttpStatus(response, 200)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_sync_logentries_tab_shows_only_permitted_log_entries(self):
+        sync = create_example_sync()
+        permitted, hidden = (
+            SyncLogEntry.objects.create(
+                sync=sync,
+                action=SyncLogEntryActionChoices.ACTION_NO_CHANGE,
+                status=SyncLogEntryStatusChoices.STATUS_SUCCESS,
+                message=message,
+            )
+            for message in ("Permitted log message", "Hidden log message")
+        )
+        self.add_permissions("nautobot_ssot.view_sync")
+        self.add_permissions("nautobot_ssot.view_synclogentry", constraints={"id": str(permitted.id)})
+
+        response = self.client.get(reverse("plugins:nautobot_ssot:sync_logentries", kwargs={"pk": sync.pk}))
+        self.assertHttpStatus(response, 200)
+        self.assertIn(permitted.message, response.content.decode())
+        self.assertNotIn(hidden.message, response.content.decode())
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_sync_jobresult_tab_requires_jobresult_permission(self):
+        job_result = JobResult.objects.create(
+            name="ExampleDataSource",
+            task_name="example",
+            worker="default",
+            status=JobResultStatusChoices.STATUS_SUCCESS,
+            date_done=datetime.now(),
+            result="Job result marker",
+        )
+        sync = create_example_sync(job_result=job_result)
+        self.add_permissions("nautobot_ssot.view_sync")
+        url = reverse("plugins:nautobot_ssot:sync_jobresult", kwargs={"pk": sync.pk})
+
+        response = self.client.get(url)
+        self.assertHttpStatus(response, 200)
+        self.assertNotIn("Job result marker", response.content.decode())
+
+        self.add_permissions("extras.view_jobresult")
+        response = self.client.get(url)
+        self.assertHttpStatus(response, 200)
+        self.assertIn("Job result marker", response.content.decode())
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_data_source_target_view_lists_only_permitted_syncs(self):
+        permitted, hidden = (
+            create_example_sync(source=ExampleDataSource.data_source, target=ExampleDataSource.data_target)
+            for _ in range(2)
+        )
+        self.add_permissions("extras.view_job")
+        self.add_permissions("nautobot_ssot.view_sync", constraints={"id": str(permitted.id)})
+
+        response = self.client.get(
+            reverse(
+                "plugins:nautobot_ssot:data_source",
+                kwargs={"class_path": "nautobot_ssot.jobs.examples.ExampleDataSource"},
+            )
+        )
+        self.assertHttpStatus(response, 200)
+        self.assertIn(str(permitted.pk), response.content.decode())
+        self.assertNotIn(str(hidden.pk), response.content.decode())
 
     def test_config_view_without_permission(self):
         """The SSOT config view enforces permissions."""
