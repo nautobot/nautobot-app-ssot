@@ -9,7 +9,7 @@ from nautobot.tenancy.models import Tenant
 
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import NautobotDiffSync
 from nautobot_ssot.integrations.ipfabric.signals import nautobot_database_ready_callback
-from nautobot_ssot.integrations.ipfabric.sync_scope import SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY
 from nautobot_ssot.integrations.ipfabric.utilities.utils import check_stack_name_formats, stack_device_name
 from nautobot_ssot.tests.ipfabric.job_log import job_log_text
 from nautobot_ssot.tests.ipfabric.supporting_objects import SupportingObjectTestCase
@@ -103,7 +103,7 @@ class RenameStackDevicesTestCase(SupportingObjectTestCase):
             sync=None,
             sync_ipfabric_tagged_only=False,
             location_filter=None,
-            scope=SyncScope([]),
+            scope=REGISTRY.scope([]),
             tenant=tenant,
             stack_device_names={"stack": names or {1: "stack-01", 2: "stack-02"}},
         )

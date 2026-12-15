@@ -30,7 +30,7 @@ from nautobot_ssot.integrations.ipfabric.diffsync.diffsync_models import (
     Vlan,
 )
 from nautobot_ssot.integrations.ipfabric.strict_mode import StrictObjects
-from nautobot_ssot.integrations.ipfabric.sync_scope import SYNCABLE_OBJECTS, SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY, SYNCABLE_OBJECTS
 from nautobot_ssot.integrations.ipfabric.writers import BatchedWriter, ImmediateWriter
 
 # ============================================================
@@ -62,7 +62,7 @@ def _make_adapter(scope=None, strict=None, bulk_write_mode=False):
     the real implementation rather than left as a mock, which would be truthy for every type.
     """
     adapter = mock.MagicMock()
-    adapter.scope = scope if scope is not None else SyncScope(syncable.key for syncable in SYNCABLE_OBJECTS)
+    adapter.scope = scope if scope is not None else REGISTRY.scope(syncable.key for syncable in SYNCABLE_OBJECTS)
     adapter.strict = strict if strict is not None else StrictObjects(())
     adapter.may_create = lambda key: DiffSyncModelAdapters.may_create(adapter, key)
     # Set explicitly because, left as a mock, it is truthy and every model here would queue its
@@ -308,7 +308,9 @@ class TestSupportingObjectResolvers(_ModelTestBase):
 
     def test_resolve_platform_out_of_scope_ignores_the_manufacturer(self):
         """Out of scope the Platform is matched on its name, so a missing Manufacturer is no obstacle."""
-        self.adapter.scope = SyncScope(syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key != "platforms")
+        self.adapter.scope = REGISTRY.scope(
+            syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key != "platforms"
+        )
         with _nb_patch("get_platform_object", return_value="found") as mock_lookup:
             self.assertEqual(diffsync_models.resolve_platform(self.adapter, "ios", None), "found")
         mock_lookup.assert_called_once_with("ios", logger=self.adapter.job.logger)
@@ -384,7 +386,9 @@ class TestDeviceModel(_ModelTestBase):  # pylint: disable=too-many-public-method
 
     def test_create_does_not_create_a_devicetype_out_of_scope(self):
         """Deselecting Device Types stops one being created for a model Nautobot does not have."""
-        self.adapter.scope = SyncScope(syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key != "device_types")
+        self.adapter.scope = REGISTRY.scope(
+            syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key != "device_types"
+        )
         with _patch_device_create_helpers(location=None) as helpers:
             result = self._call_device_create()
 
@@ -394,7 +398,9 @@ class TestDeviceModel(_ModelTestBase):  # pylint: disable=too-many-public-method
 
     def test_create_does_not_create_a_manufacturer_out_of_scope(self):
         """A sync told not to add vendors must not add one in order to add a Device Type."""
-        self.adapter.scope = SyncScope(syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key != "manufacturers")
+        self.adapter.scope = REGISTRY.scope(
+            syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key != "manufacturers"
+        )
         with _patch_device_create_helpers(location=None) as helpers:
             self._call_device_create()
 
@@ -637,7 +643,7 @@ class TestResolveLocation(_ModelTestBase):
     def test_creates_when_locations_are_in_scope(self):
         # A real scope rather than an attribute set on one: `may_create` asks `is_enabled`, which
         # reads the resolved set, so assigning the attribute would shadow the read and decide nothing.
-        self.adapter.scope = SyncScope(syncable.key for syncable in SYNCABLE_OBJECTS)
+        self.adapter.scope = REGISTRY.scope(syncable.key for syncable in SYNCABLE_OBJECTS)
 
         with _nb_patch("get_or_create_location_object", return_value="created") as mock_helper:
             resolved = diffsync_models.resolve_location(self.adapter, "loc", "site-id")
@@ -653,7 +659,9 @@ class TestResolveLocation(_ModelTestBase):
 
     def test_only_looks_up_when_locations_are_out_of_scope(self):
         """Another system owns Locations, so a missing one is theirs to create, not this sync's."""
-        self.adapter.scope = SyncScope(syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key != "locations")
+        self.adapter.scope = REGISTRY.scope(
+            syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key != "locations"
+        )
 
         with (
             _nb_patch("get_location_object", return_value="found") as mock_lookup,
