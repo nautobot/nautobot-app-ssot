@@ -12,6 +12,8 @@ This integration provides the ability to synchronize basic data from Nautobot in
 
 Once the integration is installed and configured, from the Nautobot SSoT dashboard view (`/plugins/ssot/`), ServiceNow will be shown as a Data Target. You can click the **Sync** button to access a form view from which you can run the Nautobot-to-ServiceNow synchronization Job. Running the job will redirect you to a Nautobot **Job Result** view, from which you can access the **SSoT Sync Details** view to see detailed information about the outcome of the sync Job.
 
+Records to delete from ServiceNow are deleted at the end of the run, after the other changes. The **SSoT Sync Details** view counts them as deleted when they are queued, so if ServiceNow refuses any of them, the Job log has one error that lists the records ServiceNow refused to delete. The Job itself does not fail.
+
 ## Reference resolution and duplicate ServiceNow records
 
 Several of the synchronized fields are ServiceNow reference (foreign key) columns: a Device's `model_id` points at a record in `cmdb_hardware_product_model`, its `location` at a record in `cmn_location`, and so on. To write one, the sync has to identify exactly one record in the referenced table.
@@ -55,7 +57,7 @@ An entry can have these keys:
 | ------------- | :------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `table`       |   Yes    | The ServiceNow table, such as `cmdb_ci_ip_switch`.                                                                                                                                                            |
 | `mappings`    |   Yes    | The list of fields to sync. See below.                                                                                                                                                                        |
-| `table_query` |    No    | Column values used to filter the records loaded from the table. The same filter is used when looking up references to this table. The stock file uses `manufacturer: true` so that only manufacturer Companies are loaded. |
+| `table_query` |    No    | Column values used to filter the records loaded from the table. The same filter is used when looking up references to this table. The stock file uses `manufacturer: true` so that only manufacturer Companies are loaded. A Company that exists in ServiceNow but is not loaded, for example because it is not flagged as a manufacturer, is reported in the Job log instead of being created again. |
 | `parent`      |    No    | Loads the table one parent at a time instead of all at once. `modelname` is the parent entry, `column` is the column in this table that holds the parent's `sys_id`, and `field` is the field on this model that names the parent. |
 | `fields`      |    No    | The columns to request from ServiceNow. By default these are worked out from `mappings`.                                                                                                                      |
 | `limit`       |    No    | Page size for requests to ServiceNow. Defaults to 10000.                                                                                                                                                      |

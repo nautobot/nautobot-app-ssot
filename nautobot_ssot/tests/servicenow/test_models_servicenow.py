@@ -5,14 +5,15 @@ from base64 import b64decode
 from copy import deepcopy
 from unittest.mock import MagicMock
 
-from diffsync.enum import DiffSyncStatus
+import requests
+from diffsync.enum import DiffSyncFlags, DiffSyncStatus
 from diffsync.exceptions import ObjectNotCreated, ObjectNotDeleted, ObjectNotUpdated
 from nautobot.apps.testing import TestCase
 
 from nautobot_ssot.integrations.servicenow.diffsync import models
 from nautobot_ssot.integrations.servicenow.diffsync.adapter_servicenow import ServiceNowDiffSync
 from nautobot_ssot.integrations.servicenow.exceptions import AmbiguousReferenceError, MissingReferenceError
-from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import MultipleResults
+from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import MultipleResults, NoResults
 
 MODELS_TABLE = "cmdb_hardware_product_model"
 DEVICE_TABLE = "cmdb_ci_ip_switch"
@@ -248,6 +249,18 @@ class CreateFailureTestCase(TestCase):
         for expected in ("device", "switch1", "model_name", "C9300-48P", MODELS_TABLE):
             self.assertIn(expected, logged)
 
+    def test_column_missing_from_the_result_fails_the_create(self):
+        """A response without a written column must fail this create, not raise a KeyError that stops the sync."""
+        entry = {"table": DEVICE_TABLE, "mappings": [{"field": "name", "column": "name"}]}
+        adapter = build_adapter(entry, result={"sys_id": "new123"})
+        adapter.mapping_data["device"] = entry
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Device.create(adapter, ids={"name": "switch1"}, attrs={})
+        self.assertIn("Column name written as switch1 is missing from ServiceNow's response", str(context.exception))
+        self.assertIn(
+            "ServiceNow created the record as sys_id new123 in table cmdb_ci_ip_switch", str(context.exception)
+        )
+
 
 class UpdateFailureTestCase(TestCase):
     """Test that a failed update is reported as a failure, not as a silent no-op."""
@@ -268,6 +281,43 @@ class UpdateFailureTestCase(TestCase):
         adapter.client.resource.return_value.update.side_effect = MultipleResults("got multiple")
         with self.assertRaises(ObjectNotUpdated):
             self._device(adapter).update({"asset_tag": "NEW-TAG"})
+
+    def test_record_no_longer_in_servicenow_fails_the_update(self):
+        """A record deleted in ServiceNow after the load must fail this update, not stop the sync."""
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.update.side_effect = NoResults("No records found")
+        with self.assertRaises(ObjectNotUpdated) as context:
+            self._device(adapter).update({"asset_tag": "NEW-TAG"})
+        self.assertIn("no longer in ServiceNow table cmdb_ci_ip_switch", str(context.exception))
+
+    def test_field_missing_from_the_result_fails_the_update(self):
+        """A response without the updated column must fail this update, not raise a KeyError that stops the sync."""
+        entry = {"table": DEVICE_TABLE, "mappings": [{"field": "asset_tag", "column": "asset_tag"}]}
+        adapter = build_adapter(entry, result={"sys_id": "abc123"})
+        adapter.mapping_data["device"] = entry
+        with self.assertRaises(ObjectNotUpdated) as context:
+            self._device(adapter).update({"asset_tag": "NEW-TAG"})
+        self.assertIn(
+            "Column asset_tag written as NEW-TAG is missing from ServiceNow's response", str(context.exception)
+        )
+
+    def test_value_servicenow_did_not_store_fails_the_update(self):
+        entry = {"table": DEVICE_TABLE, "mappings": [{"field": "asset_tag", "column": "asset_tag"}]}
+        adapter = build_adapter(entry, result={"sys_id": "abc123", "asset_tag": "OLD-TAG"})
+        adapter.mapping_data["device"] = entry
+        with self.assertRaises(ObjectNotUpdated) as context:
+            self._device(adapter).update({"asset_tag": "NEW-TAG"})
+        self.assertIn("Value NEW-TAG from SN record", str(context.exception))
+        self.assertIn("does not match result OLD-TAG", str(context.exception))
+
+    def test_empty_column_missing_from_the_result_does_not_fail_the_update(self):
+        """ServiceNow can leave out a column that was written empty, so only a warning is logged."""
+        entry = {"table": DEVICE_TABLE, "mappings": [{"field": "asset_tag", "column": "asset_tag"}]}
+        adapter = build_adapter(entry, result={"sys_id": "abc123"})
+        adapter.mapping_data["device"] = entry
+        device = self._device(adapter)
+        self.assertEqual(device.update({"asset_tag": ""}), device)
+        self.assertIn("Key asset_tag", adapter.job.logger.warning.call_args.args[0])
 
     def test_context_supplies_sibling_fields_absent_from_the_payload(self):
         """An update payload holds only the changed attribute, but the lookup still needs the manufacturer."""
@@ -292,6 +342,21 @@ class DeleteFailureTestCase(TestCase):
             models.Device(name="switch1", adapter=adapter, sys_id="abc123").delete()
         self.assertIn("delete", str(adapter.job.logger.error.call_args).lower())
         self.assertNotIn("record to update", str(adapter.job.logger.error.call_args))
+
+    def test_record_no_longer_in_servicenow_is_not_queued_for_deletion(self):
+        """A record that is already gone needs no delete, and must not stop the sync."""
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.get.return_value.one.side_effect = NoResults("No records found")
+        device = models.Device(name="switch1", adapter=adapter, sys_id="abc123")
+        self.assertEqual(device.delete(), device)
+        self.assertEqual(adapter.objects_to_delete["device"], [])
+        self.assertIn("no longer in ServiceNow", adapter.job.logger.warning.call_args.args[0])
+
+    def test_delete_looks_the_record_up_by_its_loaded_sys_id(self):
+        """Identifier values can contain query syntax, so a record loaded with a sys_id is looked up by it."""
+        adapter = build_adapter(device_entry())
+        models.Device(name="switch^1", adapter=adapter, sys_id="abc123").delete()
+        self.assertEqual(adapter.client.resource.return_value.get.call_args.kwargs["query"], {"sys_id": "abc123"})
 
     def test_unresolved_reference_fails_the_delete(self):
         """A reference that will not resolve makes the delete query match the wrong records, or none."""
@@ -477,3 +542,148 @@ class AmbiguityRemedyTestCase(TestCase):
         """With nothing to narrow by, adding a `match` clause is the actionable advice."""
         message = self._ambiguity(device_entry(), {"model_name": "C9300-48P"})
         self.assertIn("Add a `match` clause", message)
+
+
+def http_error(status_code, body):
+    """Build the `requests.HTTPError` that pysnow raises for a non-2xx ServiceNow response."""
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = body if isinstance(body, bytes) else json.dumps(body).encode()  # pylint: disable=protected-access
+    return requests.exceptions.HTTPError(f"{status_code} Client Error", response=response)
+
+
+BUSINESS_RULE_ABORT = {"error": {"message": "Operation Failed", "detail": "Error during insert of core_company"}}
+
+
+class HTTPErrorTestCase(TestCase):
+    """Test that ServiceNow refusing a write fails that one object instead of ending the whole sync."""
+
+    def test_refused_create_fails_the_object_with_servicenows_reason(self):
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.create.return_value.one.side_effect = http_error(403, BUSINESS_RULE_ABORT)
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Device.create(adapter, ids={"name": "switch1"}, attrs={})
+        self.assertIn("HTTP 403 (Operation Failed: Error during insert of core_company)", str(context.exception))
+
+    def test_refused_update_fails_the_object(self):
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.update.side_effect = http_error(
+            403, {"error": {"message": "Insufficient rights"}}
+        )
+        with self.assertRaises(ObjectNotUpdated) as context:
+            models.Device(name="switch1", adapter=adapter, sys_id="abc123").update({"asset_tag": "NEW-TAG"})
+        self.assertIn("HTTP 403 (Insufficient rights)", str(context.exception))
+
+    def test_refused_put_fails_the_object(self):
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.update.return_value.one.side_effect = http_error(403, BUSINESS_RULE_ABORT)
+        with self.assertRaises(ObjectNotUpdated) as context:
+            models.Device(name="switch1", adapter=adapter, sys_id="abc123").update({"asset_tag": "NEW-TAG"})
+        self.assertIn("HTTP 403 (Operation Failed: Error during insert of core_company)", str(context.exception))
+
+    def test_refused_delete_lookup_fails_the_object_and_queues_nothing(self):
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.get.return_value.one.side_effect = http_error(403, BUSINESS_RULE_ABORT)
+        with self.assertRaises(ObjectNotDeleted):
+            models.Device(name="switch1", adapter=adapter, sys_id="abc123").delete()
+        self.assertEqual(adapter.objects_to_delete["device"], [])
+
+    def test_error_without_a_json_object_body_is_still_described(self):
+        for body in (b"<html>gateway</html>", b'["blocked"]'):
+            with self.subTest(body=body):
+                self.assertEqual(models.describe_http_error(http_error(500, body)), "HTTP 500")
+
+
+class CompanyCreateTestCase(TestCase):
+    """Test that a company the load filtered out is reported rather than created again."""
+
+    COMPANY_ENTRY = {
+        "table": "core_company",
+        "table_query": {"manufacturer": True},
+        "mappings": [{"field": "name", "column": "name"}, {"field": "manufacturer", "column": "manufacturer"}],
+    }
+
+    def _adapter(self, existing):
+        adapter = build_adapter(
+            device_entry(),
+            candidates=existing,
+            result={"sys_id": "co123", "name": "Aruba", "manufacturer": "true"},
+        )
+        adapter.mapping_data["company"] = self.COMPANY_ENTRY
+        return adapter
+
+    def test_existing_company_outside_the_table_query_is_reported_not_created(self):
+        adapter = self._adapter(existing=[{"sys_id": "old123", "name": "Aruba", "manufacturer": "false"}])
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        adapter.client.resource.return_value.create.assert_not_called()
+        adapter.client.get_all_by_query.assert_called_once_with("core_company", {"name": "Aruba"}, raise_on_error=True)
+        for expected in ("Aruba", "old123", "manufacturer=false", "set manufacturer to true"):
+            self.assertIn(expected, str(context.exception))
+
+    def test_existing_company_named_differently_is_reported_as_a_name_mismatch(self):
+        adapter = self._adapter(existing=[{"sys_id": "old123", "name": "ARUBA", "manufacturer": "true"}])
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        adapter.client.resource.return_value.create.assert_not_called()
+        for expected in ("'ARUBA' (sys_id old123)", "none has an exact name match"):
+            self.assertIn(expected, str(context.exception))
+        self.assertNotIn("set manufacturer to true", str(context.exception))
+
+    def test_every_existing_company_is_named(self):
+        """With several existing records, the operator needs every sys_id to find and fix them."""
+        adapter = self._adapter(
+            existing=[
+                {"sys_id": "old123", "name": "Aruba", "manufacturer": "false"},
+                {"sys_id": "old456", "name": "Aruba", "manufacturer": "false"},
+            ]
+        )
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        adapter.client.resource.return_value.create.assert_not_called()
+        self.assertIn("'Aruba' (sys_id old123), 'Aruba' (sys_id old456)", str(context.exception))
+
+    def test_sync_continues_past_a_company_that_is_not_created(self):
+        """One refused company must fail on its own, and the companies after it must still be created."""
+        adapter = self._adapter(existing=[])
+        adapter.client.get_all_by_query.side_effect = lambda table, query, **kwargs: (
+            [{"sys_id": "old123", "name": "Aruba", "manufacturer": "false"}] if query["name"] == "Aruba" else []
+        )
+        adapter.client.resource.return_value.create.side_effect = lambda payload: MagicMock(
+            **{"one.return_value": {"sys_id": "co456", "name": payload["name"], "manufacturer": "true"}}
+        )
+        adapter.sync_complete = MagicMock()
+        source = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
+        source.add(models.Company(name="Aruba", manufacturer=True))
+        source.add(models.Company(name="Cisco", manufacturer=True))
+
+        source.sync_to(adapter, flags=DiffSyncFlags.CONTINUE_ON_FAILURE)
+
+        created = [
+            call.kwargs["payload"]["name"] for call in adapter.client.resource.return_value.create.call_args_list
+        ]
+        self.assertEqual(created, ["Cisco"])
+        self.assertIsNone(adapter.get_or_none("company", "Aruba"))
+        self.assertIsNotNone(adapter.get_or_none("company", "Cisco"))
+
+    def test_failed_lookup_is_reported_not_created(self):
+        """If ServiceNow refuses the lookup, the company may exist, so creating it could duplicate it."""
+        adapter = self._adapter(existing=[])
+        response = MagicMock(status_code=503, **{"json.return_value": {"error": {"message": "Service Unavailable"}}})
+        adapter.client.get_all_by_query.side_effect = requests.exceptions.HTTPError("503", response=response)
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        adapter.client.resource.return_value.create.assert_not_called()
+        for expected in ("'Aruba' was not created", "core_company", "HTTP 503 (Service Unavailable)"):
+            self.assertIn(expected, str(context.exception))
+
+    def test_new_company_is_created(self):
+        adapter = self._adapter(existing=[])
+        resource = adapter.client.resource.return_value
+        sent = []
+        response = resource.create.return_value
+        # create() rewrites the payload dict after sending it, so record what was sent at call time.
+        resource.create.side_effect = lambda payload: sent.append(deepcopy(payload)) or response
+        model = models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        self.assertEqual(model.sys_id, "co123")
+        self.assertEqual(sent, [{"name": "Aruba", "manufacturer": True}])

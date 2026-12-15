@@ -6,6 +6,7 @@ import os
 from base64 import b64encode
 from collections import Counter, defaultdict
 
+import requests
 import yaml
 from diffsync import Adapter
 from diffsync.enum import DiffSyncFlags, DiffSyncStatus
@@ -14,6 +15,7 @@ from jinja2 import Environment, FileSystemLoader
 
 from nautobot_ssot.contrib.model import DiffSyncModel
 from nautobot_ssot.integrations.servicenow.exceptions import ServiceNowReferenceError
+from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import NoResults
 
 from . import models
 
@@ -62,6 +64,7 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
     def load(self):
         """Load data via pysnow."""
         self.mapping_data = self.load_yaml_datafile("mappings.yaml")
+        self.normalize_table_queries(self.mapping_data)
 
         for modelname, entry in self.mapping_data.items():
             if modelname == "location" and self.site_filter is not None:
@@ -159,6 +162,20 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
         template = env.get_template(filename)
         populated = template.render(config)
         return yaml.safe_load(populated)
+
+    @staticmethod
+    def normalize_table_queries(mapping_data):
+        """Render boolean `table_query` values as ServiceNow stores them, `true`/`false`.
+
+        YAML reads `manufacturer: true` as a Python `True`, which the query would otherwise send as `True`.
+        """
+        for entry in mapping_data.values():
+            table_query = entry.get("table_query")
+            if table_query:
+                entry["table_query"] = {
+                    column: models.normalize_sn_value(value) if isinstance(value, bool) else value
+                    for column, value in table_query.items()
+                }
 
     @staticmethod
     def fields_for_mappings(mappings):
@@ -412,6 +429,7 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
 
         # If there are objects inside any of the lists in objects_to_delete then iterate over those objects
         # and remove them from ServiceNow
+        refused = []
         if (
             self.objects_to_delete["interface"]
             or self.objects_to_delete["device"]
@@ -427,8 +445,26 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
                 "company",
             ):
                 for sn_object in self.objects_to_delete[grouping]:
-                    sn_object.delete()
+                    try:
+                        sn_object.delete()
+                    except requests.exceptions.HTTPError as error:
+                        self.job.logger.error(
+                            f"ServiceNow refused to delete {grouping} record {sn_object['sys_id']}: "
+                            f"{models.describe_http_error(error)}"
+                        )
+                        refused.append(f"{grouping} {sn_object['sys_id']}")
+                    except NoResults:
+                        self.job.logger.warning(
+                            f"{grouping} record {sn_object['sys_id']} was not deleted, because it is no longer in "
+                            "ServiceNow."
+                        )
                 self.objects_to_delete[grouping] = []
+        if refused:
+            # diffsync counted these as deleted when they were queued, so the sync summary does not show them.
+            self.job.logger.error(
+                f"{len(refused)} record(s) are still in ServiceNow, because ServiceNow refused to delete them, "
+                f"although the sync summary counts them as deleted: {', '.join(refused)}"
+            )
 
         self.report_unresolved_references()
 

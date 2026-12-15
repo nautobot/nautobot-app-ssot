@@ -335,20 +335,32 @@ class ServiceNowClient(Client):
             self.logger.warning("Query %s did not match an object in table %s", query, table)
         return result
 
-    def get_all_by_query(self, table, query, limit=100):
+    def get_all_by_query(self, table, query, limit=100, raise_on_error=False):
         """Get every record matching a query in a given table.
 
         Unlike `get_by_query`, this never raises on ambiguity: it is used by the write path, which needs to
         report *which* records collided. The limit is intentionally small; callers only need to distinguish
         zero from one from many, and to name a handful of candidates in an error message.
 
+        Args:
+            table (str): ServiceNow table to query.
+            query (dict): Column values to match.
+            limit (int): Most records to return.
+            raise_on_error (bool): Raise an `HTTPError` from ServiceNow instead of returning an empty list. Set
+                it when an empty result would be acted on as "no such record".
+
         Returns:
-            list: Matching records, or an empty list if ServiceNow rejected the request.
+            list: Matching records, or an empty list if ServiceNow rejected the request and `raise_on_error` is False.
+
+        Raises:
+            requests.exceptions.HTTPError: If ServiceNow rejected the request and `raise_on_error` is True.
         """
         if self.worker and self.worker.debug:
             self.logger.debug("Querying table %s for all records matching query %s", table, query)
         try:
             return list(self.resource(api_path=f"/table/{table}").get(query=query, limit=limit).all())
         except requests.exceptions.HTTPError as exc:
+            if raise_on_error:
+                raise
             self.logger.error("HTTP error encountered: %s", exc)
             return []
