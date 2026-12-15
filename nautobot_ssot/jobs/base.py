@@ -169,9 +169,9 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         either source set to True opts in. Requires a Nautobot version that ships
         `nautobot.apps.dcim.SkipAutoComponentCreation`; on older Nautobot versions the opt-in
         is a no-op and a one-shot warning is logged.
-      - `save_diff` - if False, the consolidated diff is not stored on the Sync record. The diff is
-        still calculated and used for the sync, and the changes to each object are still recorded in the
-        sync logs.
+      - `save_diff` - if False, the consolidated diff is not stored on the Sync record of a real sync. The
+        diff is still calculated and used for the sync, and the changes to each object are recorded in the
+        sync logs. A dry run still stores the diff, because a dry run doesn't write sync logs.
         Defaults to True.
     """
 
@@ -180,7 +180,7 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
     # _maybe_suppress_auto_component_creation decorator applied to sync_data().
     skip_auto_component_creation: bool = False
 
-    # Set to False to skip storing the consolidated diff on the Sync record, e.g. for very large syncs.
+    # Set to False to skip storing the consolidated diff on the Sync record of a real sync, e.g. for very large syncs.
     save_diff: bool = True
 
     dryrun = DryRunVar(
@@ -222,7 +222,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             summary = self.diff.summary()
             self.sync.summary = summary
             self.sync.save()
-            if self.save_diff:
+            # A dry run doesn't write sync logs, so the stored diff is its only record of the changes to each object.
+            if self.save_diff or self.sync.dry_run:
                 try:
                     self.sync.diff = self.diff.dict()
                     self.sync.save()

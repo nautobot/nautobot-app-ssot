@@ -139,7 +139,8 @@ def job_skips_diff(sync):
         bool: True if the job class is found and sets `save_diff` to False, otherwise False.
     """
     # The flag is read from the current job class, not stored on the Sync. If a job changes `save_diff` to False,
-    # older Syncs of that job with an empty diff also show the note.
+    # older Syncs of that job with an empty diff also show the note. If it changes back to True, or the job is no
+    # longer installed, Syncs that skipped the diff show "No diff data available." instead.
     job_model = sync.job_result.job_model if sync.job_result else None
     job_class = job_model.job_class if job_model else None
     return job_class is not None and not getattr(job_class, "save_diff", True)

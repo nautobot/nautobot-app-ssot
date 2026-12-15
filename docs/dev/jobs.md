@@ -179,14 +179,20 @@ Install your Job via any of the supported Nautobot methods (installation into th
 
 #### Not Saving the Diff
 
-By default, `calculate_diff` stores the whole diff on the Sync record so it can be viewed in the Diff tab. For very large syncs this diff can take up a lot of database space and is slow to render. Set `save_diff = False` on your Job class to skip storing it:
+By default, `calculate_diff` stores the whole diff on the Sync record so it can be viewed in the Diff tab. For very large syncs this diff can take up a lot of database space and is slow to render. Set `save_diff = False` on your Job class to skip storing it for real syncs:
 
 ```python
 class MySSoTJob(DataSource):
     save_diff = False
 ```
 
-The diff is still calculated and used to run the sync, and the summary is still saved. The changes to each object are still recorded in the Sync Logs. The Diff tab shows a note that the job does not store the diff. The note depends on the current value of `save_diff`, so after you set it to False, older Syncs of that job with an empty diff also show the note.
+The diff is still calculated and used to run the sync, and the summary is still saved. The changes to each object are recorded in the Sync Logs, and the Diff tab shows a note that the job does not store the diff.
+
+A dry run still stores the diff. A dry run doesn't make changes, so it doesn't write Sync Logs, and the diff is the only record of what it would change.
+
+The note depends on the current value of `save_diff`. After you set it to False, older Syncs of that job with an empty diff also show the note. If you set it back to True, Syncs that skipped the diff show "No diff data available." instead.
+
+`save_diff` only applies to the default `calculate_diff`. If your Job overrides `calculate_diff` or sets `self.sync.diff` itself, check `self.save_diff` there too.
 
 ### Extra Step 1: Implementing `create`, `update` and `delete`
 

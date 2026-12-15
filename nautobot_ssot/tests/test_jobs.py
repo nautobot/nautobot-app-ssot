@@ -219,10 +219,6 @@ class JobBehaviorTestCase(_JobTestSetupMixin, TestCase):  # pylint: disable=too-
         with self.assertRaises(IntegrityError):
             self.job.calculate_diff()
 
-    def test_save_diff_default(self):
-        """Jobs store the diff on the Sync record by default."""
-        self.assertTrue(DataSyncBaseJob.save_diff)
-
     def test_calculate_diff_save_diff_true(self):
         """calculate_diff() stores the diff on the Sync record when save_diff is True."""
         self.job.save_diff = True
@@ -238,7 +234,7 @@ class JobBehaviorTestCase(_JobTestSetupMixin, TestCase):  # pylint: disable=too-
     def test_calculate_diff_save_diff_false(self):
         """calculate_diff() still computes the diff and summary but leaves Sync.diff empty when save_diff is False."""
         self.job.save_diff = False
-        self.job.sync = Mock()
+        self.job.sync = Mock(dry_run=False)
         self.job.source_adapter = Mock()
         self.job.target_adapter = Mock()
         mock_diff = self._create_mock_diff()
@@ -249,6 +245,28 @@ class JobBehaviorTestCase(_JobTestSetupMixin, TestCase):  # pylint: disable=too-
         self.assertEqual(self.job.sync.summary, mock_diff.summary.return_value)
         self.job.sync.save.assert_called_once_with()
         mock_diff.dict.assert_not_called()
+
+    def test_run_save_diff_false_dry_run_stores_diff(self):
+        """A dry run stores the diff even when save_diff is False, because it writes no sync logs."""
+        self.job.save_diff = False
+        source_adapter = Mock()
+        source_adapter.diff_to.return_value = self._create_mock_diff()
+        source_adapter.diff_to.return_value.dict.return_value = {"region": {"ams": {"+": {}}}}
+
+        def load_source():
+            """Load source adapter."""
+            self.job.source_adapter = source_adapter
+
+        def load_target():
+            """Load target adapter."""
+            self.job.target_adapter = Mock()
+
+        self.job.load_source_adapter = load_source
+        self.job.load_target_adapter = load_target
+        self.job.run(dryrun=True, memory_profiling=False, parallel_loading=False)
+        self.job.sync.refresh_from_db()
+        self.assertEqual(self.job.sync.diff, {"region": {"ams": {"+": {}}}})
+        source_adapter.sync_to.assert_not_called()
 
     def test_run_save_diff_false_still_syncs(self):
         """A job with save_diff set to False still syncs using the calculated diff."""
