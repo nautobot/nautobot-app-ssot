@@ -34,6 +34,7 @@ from nautobot_ssot.integrations.dna_center.diffsync.models.nautobot import (
     NautobotPort,
     NautobotPrefix,
 )
+from nautobot_ssot.integrations.dna_center.utils.nautobot import get_override_location_names
 from nautobot_ssot.integrations.metadata_utils import object_has_metadata
 
 
@@ -74,6 +75,7 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         self.sync = sync
         self.tenant = tenant
         self.location_override = location_override
+        self.override_location_names = get_override_location_names(location_override) if location_override else None
         self.objects_to_create = defaultdict(list)
         self.objects_to_delete = defaultdict(list)
         # Lookup maps of the Nautobot objects this sync loads. Each adapter has its own maps, so IDs loaded by
@@ -182,6 +184,29 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     f"Unable to load {self.job.building_loctype.name} {floor.parent.name} for {self.job.floor_loctype.name} {floor.name}. {err}"
                 )
 
+    def get_device_location_names(self, dev: OrmDevice) -> tuple:
+        """Get the area, building, and floor names that describe a Device's current Location.
+
+        Args:
+            dev (Device): The Device to describe.
+
+        Returns:
+            tuple: Area name, building name, and floor name. Floor name is None when the Device isn't on a floor.
+        """
+        location = dev.location
+        if self.location_override and location.id == self.location_override.id:
+            # Use the same names as the DNA Center adapter, so a Device already in the override shows no diff.
+            return self.override_location_names
+        if not self.location_override and location.location_type == self.job.floor_loctype:
+            return location.parent.parent.name, location.parent.name, location.name
+        # A Building, or a Location of any other type, for example one left behind by an earlier Location Override.
+        names = (location.parent.name if location.parent else "", location.name, None)
+        if names == self.override_location_names:
+            # A different Location with the same names as the override. Use its ID so the Device still shows a diff
+            # and is moved to the override.
+            return names[0], str(location.id), None
+        return names
+
     def load_devices(self):
         """Load Device data from Nautobot into DiffSync models."""
         if self.tenant:
@@ -193,19 +218,7 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
             version = None
             if getattr(dev, "software_version"):
                 version = dev.software_version.version
-            area_name, bldg_name, floor_name = "", None, None
-            if self.location_override:
-                # Use the same site and area names that the DNA Center adapter sets for the override, so repeat runs
-                # don't show a diff.
-                bldg_name = dev.location.name
-                area_name = dev.location.parent.name if dev.location.parent else ""
-            elif dev.location.location_type == self.job.floor_loctype:
-                floor_name = dev.location.name
-                bldg_name = dev.location.parent.name
-                area_name = dev.location.parent.parent.name
-            elif dev.location.location_type == self.job.building_loctype:
-                bldg_name = dev.location.name
-                area_name = dev.location.parent.name
+            area_name, bldg_name, floor_name = self.get_device_location_names(dev)
             new_dev = self.device(
                 name=dev.name,
                 status=dev.status.name,

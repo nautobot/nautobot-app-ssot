@@ -25,6 +25,7 @@ from nautobot_ssot.integrations.dna_center.diffsync.models.dna_center import (
     DnaCenterPrefix,
 )
 from nautobot_ssot.integrations.dna_center.utils.dna_center import DnaCenterClient
+from nautobot_ssot.integrations.dna_center.utils.nautobot import get_override_location_names
 from nautobot_ssot.utils import parse_hostname_for_role
 
 
@@ -72,6 +73,7 @@ class DnaCenterAdapter(Adapter):
         self.floors = []
         self.tenant = tenant
         self.location_override = location_override
+        self.override_location_names = get_override_location_names(location_override) if location_override else None
 
     def load_locations(self):
         """Load location data from DNA Center into DiffSync models."""
@@ -410,7 +412,9 @@ class DnaCenterAdapter(Adapter):
                     self.failed_import_devices.append(dev)
                     continue
             except ObjectNotFound:
-                area_name, building_name, floor_name = self.get_device_location_names(dev_details, loc_data)
+                area_name, building_name, floor_name = self.override_location_names or self.get_device_location_names(
+                    dev_details, loc_data
+                )
                 new_dev = self.device(
                     name=dev["hostname"],
                     status="Active" if dev.get("reachabilityStatus") != "Unreachable" else "Offline",
@@ -497,9 +501,6 @@ class DnaCenterAdapter(Adapter):
         Returns:
             tuple: Area name, building name, and floor name. Floor name is None when there is no floor.
         """
-        if self.location_override:
-            parent = self.location_override.parent
-            return parent.name if parent else "", self.location_override.name, None
         location_ids = dev_details["siteHierarchyGraphId"].lstrip("/").rstrip("/").split("/")
         floor_name = None
         if loc_data.get("floor"):

@@ -139,7 +139,7 @@ class TestDnaCenterAdapterLocationOverride(LocationOverrideTestCase):
         top_loctype.content_types.add(ContentType.objects.get_for_model(Device))
         campus = Location.objects.create(name="Campus 1", location_type=top_loctype, status=self.status_active)
         adapter = self.build_dnac_adapter(location_override=campus)
-        self.assertEqual(adapter.get_device_location_names(dev_details={}, loc_data={}), ("", "Campus 1", None))
+        self.assertEqual(adapter.override_location_names, ("", "Campus 1", None))
 
     @override_settings(PLUGINS_CONFIG={"nautobot_ssot": {"dna_center_import_global": False}})
     def test_device_location_data_missing_building(self):
@@ -190,21 +190,6 @@ class TestNautobotAdapterLocationOverride(LocationOverrideTestCase):
         adapter.load_devices()
         leaf1 = adapter.get("device", "leaf1.abc.inc")
         self.assertEqual((leaf1.area, leaf1.site, leaf1.floor), ("", "Campus 1", None))
-
-    def test_repeat_load_has_no_location_diff(self):
-        """Device Locations from both adapters match once Devices are in the override."""
-        for hostname in LOADED_HOSTNAMES:
-            self.create_device(name=hostname, location=self.override)
-        dnac_adapter = self.build_dnac_adapter(location_override=self.override)
-        dnac_adapter.load_devices()
-        nb_adapter = NautobotAdapter(job=self.job, sync=None, location_override=self.override)
-        nb_adapter.load_devices()
-        for dnac_dev in dnac_adapter.get_all("device"):
-            nb_dev = nb_adapter.get("device", dnac_dev.name)
-            self.assertEqual(
-                (dnac_dev.area, dnac_dev.site, dnac_dev.floor),
-                (nb_dev.area, nb_dev.site, nb_dev.floor),
-            )
 
     def test_load_without_override(self):
         """Locations are loaded from Nautobot when no override is set."""
@@ -334,3 +319,72 @@ class TestLocationOverrideValidation(LocationOverrideTestCase):
         """Validation doesn't raise an error when no override is set."""
         self.job.location_override = None
         self.job.validate_locationtypes()
+
+
+class TestLocationOverrideModeSwitch(LocationOverrideTestCase):
+    """Test switching the Location Override on, off, and between Locations."""
+
+    def location_diffs(self, nb_adapter, dnac_adapter):
+        """Return the area, site, and floor changes for each Device in a real diff."""
+        changes = {}
+        for element in nb_adapter.diff_from(dnac_adapter).get_children():
+            if element.type != "device":
+                continue
+            attrs = element.get_attrs_diffs()
+            changed = {key: attrs["+"][key] for key in ("area", "site", "floor") if key in attrs.get("+", {})}
+            if changed:
+                changes[element.name] = changed
+        return changes
+
+    def test_repeat_sync_has_no_location_diff(self):
+        for hostname in LOADED_HOSTNAMES:
+            self.create_device(name=hostname, location=self.override)
+        dnac_adapter = self.build_dnac_adapter(location_override=self.override)
+        dnac_adapter.load_devices()
+        nb_adapter = NautobotAdapter(job=self.job, sync=None, location_override=self.override)
+        nb_adapter.load_devices()
+        self.assertEqual(self.location_diffs(nb_adapter, dnac_adapter), {})
+
+    def test_change_override_moves_devices(self):
+        for hostname in LOADED_HOSTNAMES:
+            self.create_device(name=hostname, location=self.override)
+        dnac_adapter = self.build_dnac_adapter(location_override=self.other_building)
+        dnac_adapter.load_devices()
+        nb_adapter = NautobotAdapter(job=self.job, sync=None, location_override=self.other_building)
+        nb_adapter.load_devices()
+        self.assertEqual(
+            self.location_diffs(nb_adapter, dnac_adapter), {name: {"site": "HQ"} for name in LOADED_HOSTNAMES}
+        )
+        nb_adapter.get("device", LOADED_HOSTNAMES[0]).update(attrs={"site": "HQ"})
+        self.assertEqual(Device.objects.get(name=LOADED_HOSTNAMES[0]).location, self.other_building)
+
+    def test_clear_override_from_other_location_type(self):
+        campus_loctype = LocationType.objects.create(name="Campus")
+        campus_loctype.content_types.add(ContentType.objects.get_for_model(Device))
+        campus = Location.objects.create(name="Campus 1", location_type=campus_loctype, status=self.status_active)
+        device = self.create_device(name="leaf1.abc.inc", location=campus)
+        self.job.location_override = None
+        nb_adapter = NautobotAdapter(job=self.job, sync=None)
+        nb_adapter.load()
+        leaf1 = nb_adapter.get("device", "leaf1.abc.inc")
+        self.assertEqual((leaf1.area, leaf1.site, leaf1.floor), ("", "Campus 1", None))
+        leaf1.update(attrs={"area": "NY", "site": "HQ"})
+        device.refresh_from_db()
+        self.assertEqual(device.location, self.other_building)
+
+    def test_device_in_location_with_same_names_is_moved(self):
+        region = Location.objects.create(name="Europe", location_type=self.area_loctype, status=self.status_active)
+        other_area = Location.objects.create(
+            name="NY", parent=region, location_type=self.area_loctype, status=self.status_active
+        )
+        same_names = Location.objects.create(
+            name="Lab", parent=other_area, location_type=self.building_loctype, status=self.status_active
+        )
+        device = self.create_device(name="leaf1.abc.inc", location=same_names)
+        nb_adapter = NautobotAdapter(job=self.job, sync=None, location_override=self.override)
+        nb_adapter.load_devices()
+        leaf1 = nb_adapter.get("device", "leaf1.abc.inc")
+        self.assertEqual((leaf1.area, leaf1.site, leaf1.floor), ("NY", str(same_names.id), None))
+        leaf1.update(attrs={"site": "Lab"})
+        device.refresh_from_db()
+        self.assertEqual(device.location, self.override)

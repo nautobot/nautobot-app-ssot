@@ -6,6 +6,18 @@ from nautobot.dcim.models import Platform
 from netutils.lib_mapper import ANSIBLE_LIB_MAPPER_REVERSE, NAPALM_LIB_MAPPER_REVERSE
 
 
+def get_override_location_names(location) -> tuple:
+    """Return the area, building, and floor names to set on a Device that is assigned to the Location Override.
+
+    Args:
+        location (Location): The Location Override.
+
+    Returns:
+        tuple: The parent Location's name (or an empty string), the Location's name, and None for the floor.
+    """
+    return location.parent.name if location.parent else "", location.name, None
+
+
 def verify_platform(platform_name: str, manu: UUID) -> Platform:
     """Verifies Platform object exists in Nautobot. If not, creates it.
 
