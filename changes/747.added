@@ -1,1 +1,0 @@
-Added ServiceNow REST API key authentication, sent in the `x-sn-apikey` header.
