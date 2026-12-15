@@ -10,6 +10,14 @@ This document describes all new features and changes in the release. The format 
 <!-- towncrier release notes start -->
 
 
+## [v3.12.7 (2026-12-15)](https://github.com/nautobot/nautobot-app-ssot/releases/tag/v3.12.7)
+
+### Security
+
+- [#GHSA-hj4j-82pf-5v8p](https://github.com/nautobot/nautobot-app-ssot/issues/GHSA-hj4j-82pf-5v8p) - Fixed several Sync views showing related objects outside the user's view permissions.
+- [#GHSA-x947-gvrp-qmr3](https://github.com/nautobot/nautobot-app-ssot/issues/GHSA-x947-gvrp-qmr3) - Fixed the ServiceNow configuration view ignoring object permission constraints and accepting Secrets Groups the user is not permitted to view.
+- [#GHSA-x8gm-77h7-pr8c](https://github.com/nautobot/nautobot-app-ssot/issues/GHSA-x8gm-77h7-pr8c) - Fixed the Itential integration storing device and Automation Gateway credentials in Sync and Sync log entry diffs.
+
 ## [v3.12.6 (2026-09-17)](https://github.com/nautobot/nautobot-app-ssot/releases/tag/v3.12.6)
 
 ### Fixed
