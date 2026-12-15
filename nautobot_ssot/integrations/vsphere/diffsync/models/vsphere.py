@@ -24,8 +24,12 @@ from typing_extensions import TypedDict
 
 from nautobot_ssot.contrib import NautobotModel
 from nautobot_ssot.contrib.typeddicts import TagDict
+from nautobot_ssot.integrations.metadata_utils import set_managed_tags
 
 TODAY = datetime.date.today().isoformat()
+
+# Name used for the MetadataType that marks Tags managed by this integration.
+MANAGED_TAG_INTEGRATION = "vSphere"
 
 
 class vSphereModelDiffSync(NautobotModel):
@@ -233,6 +237,26 @@ class VirtualMachineModel(vSphereModelDiffSync):
     interfaces: List[VMInterface] = []
 
     @classmethod
+    def _update_obj_with_parameters(cls, obj, parameters, adapter):
+        """Update the Virtual Machine, setting only the Tags this integration manages.
+
+        Contrib would replace every Tag on the Virtual Machine with the Tags from vSphere. Instead, Tags from
+        vSphere are added and marked with object metadata, and only marked Tags that vSphere no longer reports
+        are removed. Tags added by users or other apps are kept.
+        """
+        parameters = dict(parameters)
+        tags = parameters.pop("tags", None)
+        super()._update_obj_with_parameters(obj, parameters, adapter)
+        if tags is None:
+            return
+        names = {tag["name"] for tag in tags}
+        tag_objects = list(Tag.objects.filter(name__in=names))
+        missing = names - {tag.name for tag in tag_objects}
+        if missing:
+            adapter.job.logger.warning(f"Tags {sorted(missing)} not found in Nautobot, not adding them to {obj}.")
+        set_managed_tags(obj, tag_objects, MANAGED_TAG_INTEGRATION)
+
+    @classmethod
     def create(cls, adapter, ids, attrs):
         """Create the device.
 
@@ -362,7 +386,13 @@ class ClusterGroupModel(vSphereModelDiffSync):
 
 
 class TagModel(NautobotModel):
-    """Tag Diffsync model."""
+    """Tag Diffsync model.
+
+    Nautobot Tags are a shared resource that may be created by users or other integrations. To avoid deleting Tags
+    that vSphere does not know about, unmatched Tags in Nautobot are never deleted by this integration.
+    """
+
+    model_flags: DiffSyncModelFlags = DiffSyncModelFlags.SKIP_UNMATCHED_DST
 
     _model = Tag
     _modelname = "tag"
@@ -424,5 +454,11 @@ class TagModel(NautobotModel):
 
     @classmethod
     def get_queryset(cls, config, cluster_filters):
-        """Return the queryset for the model. This is overriden to pass in the config object."""
+        """Return the queryset for the model. This is overriden to pass in the config object.
+
+        When vSphere tag sync is disabled, only the "SSoT Synced from vSphere" Tag is managed by this integration,
+        so no other Tags are loaded.
+        """
+        if not config.sync_vsphere_tags:
+            return cls._model.objects.filter(name="SSoT Synced from vSphere")
         return cls._model.objects.all()

@@ -4,11 +4,13 @@
 import os
 from ast import literal_eval
 
+from diffsync.enum import DiffSyncFlags
 from django.templatetags.static import static
 from django.utils import timezone
 from nautobot.apps.jobs import (
     BooleanVar,
     ChoiceVar,
+    IntegerVar,
     Job,
     JSONVar,
     MultiObjectVar,
@@ -98,6 +100,15 @@ class LibrenmsDataSource(DataSource):  # pylint: disable=too-many-instance-attri
         required=False,
         default=None,
     )
+    device_group = StringVar(
+        label="Device Group",
+        description=(
+            "Name or ID of a LibreNMS device group. When set, only that group's Devices and their Locations "
+            "are loaded from LibreNMS, and nothing is deleted from Nautobot."
+        ),
+        required=False,
+        default="",
+    )
     sync_locations = BooleanVar(description="Whether to Sync Locations from LibreNMS to Nautobot.", default=False)
     location_type = ObjectVar(
         model=LocationType,
@@ -169,7 +180,9 @@ class LibrenmsDataSource(DataSource):  # pylint: disable=too-many-instance-attri
             verify=self.librenms_server.verify_ssl,
         )
 
-        self.source_adapter = librenms.LibrenmsAdapter(job=self, sync=self.sync, librenms_api=librenms_api)
+        self.source_adapter = librenms.LibrenmsAdapter(
+            job=self, sync=self.sync, librenms_api=librenms_api, device_group=self.device_group
+        )
         self.source_adapter.load()
 
     def load_target_adapter(self):
@@ -192,6 +205,7 @@ class LibrenmsDataSource(DataSource):  # pylint: disable=too-many-instance-attri
         unpermitted_values,
         tenant,
         device_secrets_group=None,
+        device_group=None,
         *args,
         **kwargs,
     ):  # pylint: disable=arguments-differ, keyword-arg-before-vararg
@@ -209,6 +223,10 @@ class LibrenmsDataSource(DataSource):  # pylint: disable=too-many-instance-attri
         self.default_role = default_role
         self.device_secrets_group = device_secrets_group
         self.unpermitted_values = literal_eval(unpermitted_values)
+        self.device_group = (device_group or "").strip()
+        if self.device_group:
+            # The LibreNMS side only holds one group, so anything else missing from it is out of scope.
+            self.diffsync_flags |= DiffSyncFlags.SKIP_UNMATCHED_DST
         super().run(dryrun=self.dryrun, memory_profiling=self.memory_profiling, *args, **kwargs)
 
 
@@ -224,6 +242,15 @@ class LibrenmsDataTarget(DataTarget):  # pylint: disable=too-many-instance-attri
     )
     force_add = BooleanVar(description="Force add devices to LibreNMS (bypass ICMP check)", default=False)
     ping_fallback = BooleanVar(description="Fallback to ICMP check if device is not reachable via SNMP", default=False)
+    poller_group = IntegerVar(
+        label="Default Poller Group",
+        description=(
+            "LibreNMS poller group ID for new devices. "
+            "The Device's LibreNMS Poller Group custom field overrides this when set."
+        ),
+        required=False,
+        min_value=0,
+    )
     sync_locations = BooleanVar(description="Whether to Sync Locations from Nautobot to LibreNMS.", default=False)
     location_type = ObjectVar(
         model=LocationType,
@@ -302,6 +329,7 @@ class LibrenmsDataTarget(DataTarget):  # pylint: disable=too-many-instance-attri
         self.librenms_server = kwargs.get("librenms_server")
         self.force_add = kwargs.get("force_add")
         self.ping_fallback = kwargs.get("ping_fallback")
+        self.poller_group = kwargs.get("poller_group")
         self.sync_locations = kwargs.get("sync_locations")
         self.location_type = kwargs.get("location_type")
         self.tenant = kwargs.get("tenant")

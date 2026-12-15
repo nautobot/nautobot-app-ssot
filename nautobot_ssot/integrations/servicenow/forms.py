@@ -12,13 +12,17 @@ class SSOTServiceNowConfigForm(forms.ModelForm):
 
     servicenow_instance = forms.CharField(
         required=True,
-        help_text="ServiceNow instance name, will be used as <code>&lt;instance&gt;.servicenow.com</code>.",
+        help_text=SSOTServiceNowConfig._meta.get_field("servicenow_instance").help_text,
     )
     servicenow_secrets = DynamicModelChoiceField(
         queryset=SecretsGroup.objects.all(),
         required=True,
         null_option="None",
-        help_text="Secrets group for authentication to ServiceNow. Should contain a REST username and REST password.",
+        help_text=(
+            "Secrets group for authentication to ServiceNow. Should contain the REST secrets for one "
+            "authentication method: a Username and Password, a Token (API key), or a Key (client ID) and "
+            "Secret (client secret) for OAuth, optionally with a Username and Password."
+        ),
     )
 
     class Meta:

@@ -583,6 +583,85 @@ class TestInfobloxTest(unittest.TestCase):
 
         self.assertEqual(response, [])
 
+    def test_get_all_subnets_fail_raise_on_error(self):
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/network", json="", status_code=500)
+            with self.assertRaises(HTTPError):
+                self.infoblox_client.get_all_subnets(prefix="10.0.0.0/8", raise_on_error=True)
+
+    def test_get_all_subnets_non_json_raise_on_error(self):
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/network", text="<html>Service Unavailable</html>", status_code=200)
+            self.assertEqual(self.infoblox_client.get_all_subnets(), "<html>Service Unavailable</html>")
+            with self.assertRaises(ValueError):
+                self.infoblox_client.get_all_subnets(raise_on_error=True)
+
+    def test_get_child_subnets_from_container_non_json_raise_on_error(self):
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/network", text="<html>Service Unavailable</html>", status_code=200)
+            with self.assertRaises(ValueError):
+                self.infoblox_client.get_child_subnets_from_container(prefix="10.0.0.0/8", raise_on_error=True)
+
+    def test_get_child_subnets_from_container_follows_next_page_id(self):
+        page_1 = {"result": [{"network": "10.0.0.0/24"}], "next_page_id": "page-2"}
+        page_2 = {"result": [{"network": "10.0.1.0/24"}]}
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/network", [{"json": page_1}, {"json": page_2}])
+            resp = self.infoblox_client.get_child_subnets_from_container(prefix="10.0.0.0/8", raise_on_error=True)
+            queries = [request.qs for request in req.request_history]
+
+        self.assertEqual(resp, page_1["result"] + page_2["result"])
+        self.assertEqual(queries[0]["_paging"], ["1"])
+        self.assertNotIn("_page_id", queries[0])
+        self.assertEqual(queries[1]["_page_id"], ["page-2"])
+
+    def test_get_network_containers_follows_next_page_id(self):
+        page_1 = {"result": [{"network": "10.0.0.0/16"}], "next_page_id": "page-2"}
+        page_2 = {"result": [{"network": "10.1.0.0/16"}]}
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/networkcontainer", [{"json": page_1}, {"json": page_2}])
+            resp = self.infoblox_client.get_network_containers(network_view="default")
+
+        self.assertEqual(
+            resp,
+            [{"network": "10.0.0.0/16", "status": "container"}, {"network": "10.1.0.0/16", "status": "container"}],
+        )
+
+    def test_get_child_network_containers_follows_next_page_id(self):
+        page_1 = {"result": [{"network": "10.0.0.0/16"}], "next_page_id": "page-2"}
+        page_2 = {"result": [{"network": "10.1.0.0/16"}]}
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/networkcontainer", [{"json": page_1}, {"json": page_2}])
+            resp = self.infoblox_client.get_child_network_containers(prefix="10.0.0.0/8")
+
+        self.assertEqual([record["network"] for record in resp], ["10.0.0.0/16", "10.1.0.0/16"])
+
+    def test_get_network_containers_empty_body_raise_on_error(self):
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/networkcontainer", text="", status_code=200)
+            self.assertEqual(self.infoblox_client.get_network_containers(), "")
+            with self.assertRaises(ValueError):
+                self.infoblox_client.get_network_containers(raise_on_error=True)
+
+    def test_get_tree_from_container_non_json_child_response_raises(self):
+        root = {"result": [{"network": "10.0.0.0/8", "network_view": "default"}]}
+        with requests_mock.Mocker() as req:
+            req.get(
+                f"{LOCALHOST}/networkcontainer",
+                [{"json": root}, {"text": "<html>Bad Gateway</html>", "status_code": 200}],
+            )
+            with self.assertRaises(ValueError):
+                self.infoblox_client.get_tree_from_container(
+                    root_container="10.0.0.0/8", network_view="default", raise_on_error=True
+                )
+
+    def test_get_child_subnets_from_container_fail(self):
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/network", json="", status_code=500)
+            self.assertEqual(self.infoblox_client.get_child_subnets_from_container(prefix="10.0.0.0/8"), [])
+            with self.assertRaises(HTTPError):
+                self.infoblox_client.get_child_subnets_from_container(prefix="10.0.0.0/8", raise_on_error=True)
+
     def test_get_authoritative_zone_success(self):
         """Test get_authoritative_zone success."""
         mock_response = get_authoritative_zone()

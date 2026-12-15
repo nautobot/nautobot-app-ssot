@@ -54,7 +54,7 @@ The remote URL must include both the protocol (either http or https) and the TCP
 
 ### Automation Gateway Management
 
-To manage the Automation Gateway, navigate to Plugins -> Single Source of Truth -> Itential Automation Gateway in your application. From this interface, you can input details about the automation gateway, which include:
+To manage the Automation Gateway, navigate to **Apps > Single Source of Truth > Itential Automation Gateway** in your application. From this interface, you can input details about the automation gateway, which include:
 
 1. **Name**: Specify the name of the automation gateway.
 2. **Description**: Provide a brief description of what the automation gateway is used for.

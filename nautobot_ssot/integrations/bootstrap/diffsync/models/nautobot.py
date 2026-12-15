@@ -49,7 +49,7 @@ from nautobot.tenancy.models import Tenant as ORMTenant
 from nautobot.tenancy.models import TenantGroup as ORMTenantGroup
 from nautobot.users.models import User as ORMUser
 
-from nautobot_ssot.integrations.bootstrap.constants import SCOPED_FIELDS_MAPPING
+from nautobot_ssot.integrations.bootstrap.constants import DEFAULT_COLOR, SCOPED_FIELDS_MAPPING
 from nautobot_ssot.integrations.bootstrap.diffsync.models.base import (
     VLAN,
     VRF,
@@ -252,7 +252,7 @@ class NautobotRole(Role):
             name=ids["name"],
             weight=attrs["weight"],
             description=attrs["description"],
-            color=attrs.get("color", "#999999"),
+            color=attrs.get("color") or DEFAULT_COLOR,
         )
         _new_role.validated_save()
         _new_role.content_types.set(_content_types)
@@ -272,7 +272,7 @@ class NautobotRole(Role):
             _update_role.weight = attrs["weight"]
         if "description" in attrs:
             _update_role.description = attrs["description"]
-        if "color" in attrs:
+        if attrs.get("color"):
             _update_role.color = attrs["color"]
         if "content_types" in attrs:
             for _model in attrs["content_types"]:
@@ -446,7 +446,7 @@ class NautobotLocationType(LocationType):
         _new_location_type = ORMLocationType(
             name=ids["name"],
             parent=_parent,
-            nestable=attrs["nestable"] if not None else False,
+            nestable=bool(attrs.get("nestable")),
             description=attrs["description"],
         )
         _new_location_type.validated_save()
@@ -549,7 +549,7 @@ class NautobotLocation(Location):
             _new_location = ORMLocation(
                 name=ids["name"],
                 location_type=_location_type,
-                parent=_parent if not None else None,
+                parent=_parent,
                 status=_status,
                 facility=attrs["facility"],
                 asn=attrs["asn"],
@@ -628,16 +628,17 @@ class NautobotLocation(Location):
         if "contact_name" in attrs:
             _update_location.contact_name = attrs["contact_name"]
         if "contact_phone" in attrs:
-            _update_location.contact_name = attrs["contact_phone"]
+            _update_location.contact_phone = attrs["contact_phone"]
         if "contact_email" in attrs:
-            _update_location.contact_name = attrs["contact_email"]
+            _update_location.contact_email = attrs["contact_email"]
         if "tags" in attrs:
             _tags = []
             for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
-            _update_location.tags.clear()
-            for _tag in _tags:
-                _update_location.tags.add(_tag)
+                try:
+                    _tags.append(ORMTag.objects.get(name=_tag))
+                except ORMTag.DoesNotExist:
+                    self.adapter.job.logger.warning(f"Tag {_tag} does not exist in Nautobot.")
+            _update_location.tags.set(_tags)
         if not check_sor_field(_update_location):
             _update_location.custom_field_data.update({"system_of_record": os.getenv("SYSTEM_OF_RECORD", "Bootstrap")})
         _update_location.custom_field_data.update({"last_synced_from_sor": datetime.today().date().isoformat()})
@@ -803,10 +804,6 @@ class NautobotProvider(Provider):
     def create(cls, adapter, ids, attrs):
         """Create Provider in Nautobot from NautobotProvider object."""
         adapter.job.logger.info(f"Creating Nautobot Provider: {ids['name']}")
-        if "tags" in attrs:
-            _tags = []
-            for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
         _new_provider = ORMProvider(
             name=ids["name"],
             asn=attrs["asn"],
@@ -880,10 +877,6 @@ class NautobotProviderNetwork(ProviderNetwork):
     def create(cls, adapter, ids, attrs):
         """Create ProviderNetwork in Nautobot from NautobotProviderNetwork object."""
         adapter.job.logger.info(f"Creating Nautobot ProviderNetwork: {ids['name']}")
-        if "tags" in attrs:
-            _tags = []
-            for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
         _new_provider_network = ORMProviderNetwork(
             name=ids["name"],
             provider=ORMProvider.objects.get(name=ids["provider"]),
@@ -1001,10 +994,6 @@ class NautobotCircuit(Circuit):
     def create(cls, adapter, ids, attrs):
         """Create Circuit in Nautobot from NautobotCircuit object."""
         adapter.job.logger.info(f"Creating Nautobot Circuit: {ids['circuit_id']}")
-        if "tags" in attrs:
-            _tags = []
-            for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
         _provider = ORMProvider.objects.get(name=ids["provider"])
         _circuit_type = ORMCircuitType.objects.get(name=attrs["circuit_type"])
         _status = ORMStatus.objects.get(name=attrs["status"])
@@ -1099,53 +1088,53 @@ class NautobotCircuitTermination(CircuitTermination):
         _circuit_id = _name_parts[0]
         _provider_name = _name_parts[1]
         _term_side = _name_parts[2]
+        # Each missing reference is logged and the Circuit Termination is skipped, since it cannot be created
+        # without it.
         try:
             _provider = ORMProvider.objects.get(name=_provider_name)
         except ORMProvider.DoesNotExist:
             adapter.job.logger.warning(f"Provider {_provider_name} does not exist in Nautobot. Please create it.")
+            return None
         try:
             _circuit = ORMCircuit.objects.get(cid=_circuit_id, provider=_provider)
         except ORMCircuit.DoesNotExist:
             adapter.job.logger.warning(f"Circuit {_circuit_id} does not exist in Nautobot. Please create it.")
-        if "tags" in attrs:
-            _tags = []
-            for _tag in attrs["tags"]:
-                _tags.append(ORMTag.get(name=_tag))
+            return None
         if attrs["termination_type"] == "Provider Network":
             try:
-                _provider_network = ORMProviderNetwork.objects.get(name=attrs["provider_network"])
+                _termination_target = {
+                    "provider_network": ORMProviderNetwork.objects.get(name=attrs["provider_network"])
+                }
             except ORMProviderNetwork.DoesNotExist:
                 adapter.job.logger.warning(
                     f"ProviderNetwork {attrs['provider_network']} does not exist in Nautobot. Please create it."
                 )
-            _new_circuit_termination = ORMCircuitTermination(
-                provider_network=_provider_network,
-                circuit=_circuit,
-                term_side=_term_side,
-                xconnect_id=attrs["cross_connect_id"],
-                pp_info=attrs["patch_panel_or_ports"],
-                description=attrs["description"],
-                upstream_speed=attrs["upstream_speed_kbps"],
-                port_speed=attrs["port_speed_kbps"],
-            )
-        if attrs["termination_type"] == "Location":
+                return None
+        elif attrs["termination_type"] == "Location":
             try:
-                _location = ORMLocation.objects.get(name=attrs["location"])
+                _termination_target = {"location": ORMLocation.objects.get(name=attrs["location"])}
             except ORMLocation.DoesNotExist:
                 adapter.job.logger.warning(
                     f"Location {attrs['location']} does not exist in Nautobot. Please create it."
                 )
-            _new_circuit_termination = ORMCircuitTermination(
-                location=_location,
-                circuit=_circuit,
-                term_side=_term_side,
-                xconnect_id=attrs["cross_connect_id"],
-                pp_info=attrs["patch_panel_or_ports"],
-                description=attrs["description"],
-                upstream_speed=attrs["upstream_speed_kbps"],
-                port_speed=attrs["port_speed_kbps"],
+                return None
+        else:
+            adapter.job.logger.warning(
+                f"CircuitTermination {ids['name']} has unknown termination type {attrs['termination_type']}; "
+                "expected Location or Provider Network."
             )
-        for _tag in _tags:
+            return None
+        _new_circuit_termination = ORMCircuitTermination(
+            **_termination_target,
+            circuit=_circuit,
+            term_side=_term_side,
+            xconnect_id=attrs["cross_connect_id"],
+            pp_info=attrs["patch_panel_or_ports"],
+            description=attrs["description"],
+            upstream_speed=attrs["upstream_speed_kbps"],
+            port_speed=attrs["port_speed_kbps"],
+        )
+        for _tag in attrs.get("tags") or []:
             try:
                 _new_circuit_termination.tags.add(ORMTag.objects.get(name=_tag))
             except ORMTag.DoesNotExist:
@@ -2027,7 +2016,7 @@ class NautobotSecret(Secret):
         if "provider" in attrs:
             _update_secret.provider = attrs["provider"]
         if "parameters" in attrs:
-            _update_secret.parameters["variable"] = attrs["parameters"]["variable"]
+            _update_secret.parameters = attrs["parameters"]
         _update_secret.custom_field_data.update({"last_synced_from_sor": datetime.today().date().isoformat()})
         if not check_sor_field(_update_secret):
             _update_secret.custom_field_data.update({"system_of_record": os.getenv("SYSTEM_OF_RECORD", "Bootstrap")})
@@ -2432,7 +2421,7 @@ class NautobotTag(Tag):
                 _content_types.append(lookup_content_type_for_taggable_model_path(_model))
             except ContentType.DoesNotExist:
                 adapter.job.logger.error(f"Unable to find ContentType for {_model}.")
-        _color = attrs.get("color", "#999999")
+        _color = attrs.get("color") or DEFAULT_COLOR
         _new_tag = ORMTag(
             name=ids["name"],
             color=_color,
@@ -2868,7 +2857,7 @@ if validate_dlm_installed():
 
             _new_validated_software = ORMValidatedSoftware(
                 software=_software,
-                start=ids["valid_since"] if not None else datetime.today().date(),
+                start=ids.get("valid_since") or datetime.today().date(),
                 end=ids["valid_until"],
                 preferred=attrs["preferred_version"],
             )

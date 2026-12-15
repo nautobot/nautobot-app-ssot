@@ -177,6 +177,23 @@ The methods [`calculate_diff`][nautobot_ssot.jobs.base.DataSyncBaseJob.calculate
 Optionally, on your Job class, also implement the [`lookup_object`][nautobot_ssot.jobs.base.DataSyncBaseJob.lookup_object], [`data_mapping`][nautobot_ssot.jobs.base.DataSyncBaseJob.data_mappings], and/or [`config_information`][nautobot_ssot.jobs.base.DataSyncBaseJob.config_information] APIs (to provide more information to the end user about the details of this Job), as well as the various metadata properties on your Job's Meta inner class. Refer to the example Jobs provided in this Nautobot app for examples and further details.
 Install your Job via any of the supported Nautobot methods (installation into the `JOBS_ROOT` directory, inclusion in a Git repository, or packaging as part of an app) and it should automatically become available!
 
+#### Not Saving the Diff
+
+By default, `calculate_diff` stores the whole diff on the Sync record so it can be viewed in the Diff tab. For very large syncs this diff can take up a lot of database space and is slow to render. Set `save_diff = False` on your Job class to skip storing it for real syncs:
+
+```python
+class MySSoTJob(DataSource):
+    save_diff = False
+```
+
+The diff is still calculated and used to run the sync, and the summary is still saved. The changes to each object are recorded in the Sync Logs, and the Diff tab shows a note that the job does not store the diff.
+
+A dry run still stores the diff. A dry run doesn't make changes, so it doesn't write Sync Logs, and the diff is the only record of what it would change.
+
+The note depends on the current value of `save_diff`. After you set it to False, older Syncs of that job with an empty diff also show the note. If you set it back to True, Syncs that skipped the diff show "No diff data available." instead.
+
+`save_diff` only applies to the default `calculate_diff`. If your Job overrides `calculate_diff` or sets `self.sync.diff` itself, check `self.save_diff` there too.
+
 ### Extra Step 1: Implementing `create`, `update` and `delete`
 
 If you are synchronizing data _to_ Nautobot and not _from_ Nautobot, you can entirely skip this step. The `nautobot_ssot.contrib.NautobotModel` class provides this functionality automatically.
@@ -212,3 +229,42 @@ class TagDict(TypedDict):
 ```
 
 The SSoT process will look through the `TypedDict`, find the metadata containing the `SortKey` class, and then sort by that key on both the source and target adapters. It currently only supports 
+
+### Extra Step 3: Letting Users Choose What to Sync
+
+A job that syncs many object types can offer a checkbox per type on its form. Register the types once in a `SyncScopeRegistry` from `nautobot_ssot.utils.sync_scope`:
+
+```python
+from django.conf import settings
+
+from nautobot_ssot.utils.sync_scope import SyncableObject, SyncScopeRegistry
+
+SYNC_SCOPE = SyncScopeRegistry(
+    (
+        SyncableObject(key="prefixes", label="Sync Prefixes", description="Sync Prefixes.", default=True),
+        SyncableObject(
+            key="ip_addresses",
+            label="Sync IP Addresses",
+            description="Sync IP Addresses.",
+            default=False,
+            requires=("prefixes",),
+        ),
+    ),
+    settings=lambda: settings.PLUGINS_CONFIG.get("example_ssot_app", {}),
+    setting_prefix="example_sync_",
+    disabled_setting="example_disabled_sync_objects",
+)
+```
+
+Then, in the job:
+
+1. Override the `_get_vars()` classmethod, call `super()._get_vars()`, and add `SYNC_SCOPE.form_fields()` to the result. Building the fields there, not declaring them on the class, is what keeps a denied type off the form. Add `SYNC_SCOPE.field_order()` to `Meta.field_order`.
+2. In `run()`, build the run's scope with `SYNC_SCOPE.scope_from_job_kwargs(kwargs)`, and log `scope.describe()` and each of `scope.explanations()`.
+3. Pass the scope to both adapters, and have each skip a type that is out of scope, for example `if scope.prefixes:` or `if scope.is_enabled("prefixes"):`.
+
+A type whose `requires` are not all in scope is dropped with them. The app settings can change a type's default with `<setting_prefix><key>`, and deny types for the whole Nautobot instance with the list in `disabled_setting`.
+
+!!! warning
+    Gate **both** adapters on the same scope. If the source adapter skips a type that the target adapter loads, every record of that type looks absent from the source, and the sync deletes it from the target. If only the target adapter skips it, the sync tries to create every record of it again.
+
+The IP Fabric job is the reference implementation: see `nautobot_ssot/integrations/ipfabric/sync_scope.py` and its `jobs.py`.

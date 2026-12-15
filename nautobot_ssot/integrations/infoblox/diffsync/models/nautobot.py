@@ -1,10 +1,13 @@
 """Nautobot Models for Infoblox integration with SSoT app."""
 
 import functools
+import ipaddress
 
+from diffsync.enum import DiffSyncStatus
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import transaction
+from django.db.models import ProtectedError
 from django.utils.text import slugify
 from nautobot.extras.choices import CustomFieldTypeChoices
 from nautobot.extras.models import CustomField as OrmCF
@@ -46,11 +49,36 @@ def _is_many_to_many(obj: object, field_name: str) -> bool:
         return False
 
 
+def _assign_vrf(adapter, obj: object, vrf_name: str, attr: str):
+    """Queue the assignment of the VRF named `vrf_name` in the object's Namespace to run on transaction commit.
+
+    Args:
+        adapter (NautobotAdapter): Nautobot adapter whose `vrf_map` is keyed by `(namespace_id, vrf_name)`.
+        obj (Prefix): Prefix to assign the VRF to.
+        vrf_name (str): VRF name from the Extensibility Attribute.
+        attr (str): Extensibility Attribute name, for log messages.
+    """
+    key = (obj.namespace_id, vrf_name)
+    if key not in adapter.vrf_map:
+        adapter.job.logger.warning(
+            f"Unable to find VRF {vrf_name} in Namespace {obj.namespace} for {obj} found in Extensibility "
+            f"Attributes '{attr}'."
+        )
+    elif adapter.vrf_map[key] is None:
+        adapter.job.logger.warning(
+            f"Multiple VRFs named {vrf_name} exist in Namespace {obj.namespace}; skipping VRF assignment for {obj} "
+            f"found in Extensibility Attributes '{attr}'."
+        )
+    else:
+        # The object may not be saved yet (Prefix create), so add the VRF once the transaction commits.
+        transaction.on_commit(functools.partial(obj.vrfs.add, adapter.vrf_map[key]))
+
+
 def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=too-many-branches,too-many-statements
     """Process Extensibility Attributes into Custom Fields or link to found objects.
 
-    Location many-to-many assignments are deferred with `transaction.on_commit`, so a caller creating a new object must
-    call this inside the same `transaction.atomic()` block as the object's save.
+    Location and VRF many-to-many assignments are deferred with `transaction.on_commit`, so a caller creating a new
+    object must call this inside the same `transaction.atomic()` block as the object's save.
 
     Args:
         adapter (object): DiffSync Adapter
@@ -98,21 +126,15 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
                         f"Cannot assign VRF {attr_value} to {obj} found in Extensibility Attributes '{attr}'; "
                         f"{obj._meta.verbose_name} objects do not support VRF assignment."
                     )
-                elif isinstance(attr_value, list):
-                    for vrf in attr_value:
-                        try:
-                            obj.vrfs.add(adapter.vrf_map[vrf])
-                        except KeyError as err:
-                            adapter.job.logger.warning(
-                                f"Unable to find VRF {vrf} for {obj} found in Extensibility Attributes '{attr}'. {err}"
-                            )
                 else:
-                    try:
-                        obj.vrfs.add(adapter.vrf_map[attr_value])
-                    except KeyError as err:
-                        adapter.job.logger.warning(
-                            f"Unable to find VRF {attr_value} for {obj} found in Extensibility Attributes '{attr}'. {err}"
-                        )
+                    for vrf_name in attr_value if isinstance(attr_value, list) else [attr_value]:
+                        if isinstance(vrf_name, (dict, list)):
+                            adapter.job.logger.warning(
+                                f"Cannot use {vrf_name} as a VRF name for {obj} found in Extensibility Attributes "
+                                f"'{attr}'; skipping it."
+                            )
+                            continue
+                        _assign_vrf(adapter=adapter, obj=obj, vrf_name=str(vrf_name), attr=attr)
             if "role" in attr.lower():
                 if isinstance(obj, OrmIPAddress) and attr_value.lower() in IPAddressRoleChoices.as_dict():
                     obj.role = attr_value.lower()
@@ -208,6 +230,26 @@ def _get_ip_address_ds_key(address: object) -> tuple:
     return ip_address_key
 
 
+KEPT_UNDER_EMPTY_FILTER = "Kept, because Infoblox returned no prefixes for the sync filter entry it falls under"
+
+
+def _under_empty_prefix_filter(model) -> bool:
+    """Return True if a Prefix or IP Address is under a sync filter entry that Infoblox returned no prefixes for.
+
+    Infoblox returned nothing for such an entry, so the object being absent there doesn't mean it was removed.
+
+    Args:
+        model (NautobotNetwork | NautobotIPAddress): Diffsync model about to be deleted
+    """
+    # Read the attribute directly, so the delete fails rather than going ahead if the Infoblox adapter is missing.
+    empty_prefix_filters = model.adapter.job.source_adapter.empty_prefix_filters
+    network = ipaddress.ip_network(model.network if isinstance(model, Network) else model.address)
+    return any(
+        namespace == model.namespace and network.version == entry.version and network.subnet_of(entry)
+        for namespace, entry in empty_prefix_filters
+    )
+
+
 class NautobotNetwork(Network):
     """Nautobot implementation of the Network Model."""
 
@@ -260,7 +302,7 @@ class NautobotNetwork(Network):
         adapter.prefix_map[(ids["namespace"], ids["network"])] = _prefix.id
         return super().create(ids=ids, adapter=adapter, attrs=attrs)
 
-    def update(self, attrs):  # pylint: disable=too-many-branches
+    def update(self, attrs):
         """Update Prefix object in Nautobot."""
         _pf = OrmPrefix.objects.get(id=self.pk)
         if self.adapter.job.debug:
@@ -275,43 +317,90 @@ class NautobotNetwork(Network):
         if prefix_ranges:
             _pf.cf["dhcp_ranges"] = ",".join(prefix_ranges)
         # Only attempt associating to VLANs if they were actually loaded
-        if "vlans" in attrs and self.adapter.vlan_map:  # pylint: disable=too-many-nested-blocks
-            current_vlans = get_prefix_vlans(prefix=_pf)
-            if len(current_vlans) < len(attrs["vlans"]):
-                for _, item in attrs["vlans"].items():
-                    try:
-                        vlan = OrmVlan.objects.get(vid=item["vid"], name=item["name"], vlan_group__name=item["group"])
-                        if vlan not in current_vlans:
-                            if self.adapter.job.debug:
-                                self.adapter.job.logger.debug(f"Adding VLAN {vlan.vid} to {_pf.prefix}.")
-                            OrmRelationshipAssociation.objects.get_or_create(
-                                relationship_id=self.adapter.relationship_map["Prefix -> VLAN"],
-                                source_type=ContentType.objects.get_for_model(OrmPrefix),
-                                source_id=_pf.id,
-                                destination_type=ContentType.objects.get_for_model(OrmVlan),
-                                destination_id=vlan.id,
-                            )
-                    except OrmVlan.DoesNotExist:
-                        if self.adapter.job.debug:
-                            self.adapter.job.logger.debug(
-                                f"Unable to find VLAN {item['vid']} {item['name']} in {item['group']} to assign to prefix {_pf.prefix}."
-                            )
-                        continue
-            else:
-                for vlan in current_vlans:
-                    if vlan.vid not in attrs["vlans"]:
-                        del_vlan = OrmRelationshipAssociation.objects.get(
-                            relationship_id=self.adapter.relationship_map["Prefix -> VLAN"],
-                            source_type=ContentType.objects.get_for_model(OrmPrefix),
-                            source_id=_pf.id,
-                            destination_type=ContentType.objects.get_for_model(OrmVlan),
-                            destination_id=vlan.id,
-                        )
-                        if self.adapter.job.debug:
-                            self.adapter.job.logger.debug(f"Removing VLAN {vlan.vid} from {_pf.prefix}.")
-                        del_vlan.delete()
+        if "vlans" in attrs and self.adapter.vlan_map:
+            self._update_vlans(prefix=_pf, vlans=attrs["vlans"])
         _pf.validated_save()
         return super().update(attrs)
+
+    def _update_vlans(self, prefix: OrmPrefix, vlans: dict):
+        """Make the Prefix's VLAN associations match the VLANs assigned in Infoblox.
+
+        Associations are added for assigned VLANs that the Prefix is missing, and removed for VLANs that
+        Infoblox no longer assigns. VLANs that Infoblox assigns but that do not exist in Nautobot are skipped.
+
+        The Prefix's VLAN field is kept if that VLAN is still associated. Otherwise it is set to the first
+        assigned VLAN found in Nautobot, or cleared if there is none. This method changes `prefix.vlan` but
+        does not save the Prefix; the caller saves it.
+        """
+        relationship_id = self.adapter.relationship_map["Prefix -> VLAN"]
+        prefix_ct = ContentType.objects.get_for_model(OrmPrefix)
+        vlan_ct = ContentType.objects.get_for_model(OrmVlan)
+        current_vlans = get_prefix_vlans(prefix=prefix)
+        wanted_vlans = []
+        for item in vlans.values():
+            try:
+                wanted_vlans.append(
+                    OrmVlan.objects.get(vid=item["vid"], name=item["name"], vlan_group__name=item["group"])
+                )
+            except OrmVlan.DoesNotExist:
+                if self.adapter.job.debug:
+                    self.adapter.job.logger.debug(
+                        f"Unable to find VLAN {item['vid']} {item['name']} in {item['group']} "
+                        f"to assign to prefix {prefix.prefix}."
+                    )
+        for vlan in wanted_vlans:
+            if vlan not in current_vlans:
+                if self.adapter.job.debug:
+                    self.adapter.job.logger.debug(f"Adding VLAN {vlan.vid} to {prefix.prefix}.")
+                OrmRelationshipAssociation.objects.get_or_create(
+                    relationship_id=relationship_id,
+                    source_type=prefix_ct,
+                    source_id=prefix.id,
+                    destination_type=vlan_ct,
+                    destination_id=vlan.id,
+                )
+        assigned = {(item["vid"], item["group"]) for item in vlans.values()}
+        remaining_vlans = list(wanted_vlans)
+        for vlan in current_vlans:
+            if (vlan.vid, vlan.vlan_group.name if vlan.vlan_group else None) in assigned:
+                if vlan not in remaining_vlans:
+                    remaining_vlans.append(vlan)
+            else:
+                if self.adapter.job.debug:
+                    self.adapter.job.logger.debug(f"Removing VLAN {vlan.vid} from {prefix.prefix}.")
+                OrmRelationshipAssociation.objects.filter(
+                    relationship_id=relationship_id,
+                    source_type=prefix_ct,
+                    source_id=prefix.id,
+                    destination_type=vlan_ct,
+                    destination_id=vlan.id,
+                ).delete()
+        if prefix.vlan not in remaining_vlans:
+            prefix.vlan = remaining_vlans[0] if remaining_vlans else None
+
+    def delete(self):
+        """Delete Prefix object in Nautobot."""
+        if NautobotDeletableModelChoices.PREFIX not in self.adapter.config.nautobot_deletable_models:
+            return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Remove the Prefix from the diff only, and report it as kept rather than "Deleted successfully".
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
+
+        _prefix = OrmPrefix.objects.get(id=self.pk)
+        try:
+            _prefix.delete()
+        except ProtectedError as err:
+            # Nautobot raises this for a top-level Prefix that still holds IP Addresses or IP Address Ranges. Django
+            # also raises it when another object references the Prefix through a protected foreign key.
+            self.adapter.job.logger.warning(
+                f"Unable to delete Prefix {self.network} in {self.namespace}. {err.args[0]}"
+            )
+            # Returning None tells diffsync the delete failed, so the Prefix stays in the adapter and in prefix_map.
+            return None
+        self.adapter.prefix_map.pop((self.namespace, self.network), None)
+        return super().delete()
 
 
 class NautobotIPAddress(IPAddress):
@@ -402,6 +491,11 @@ class NautobotIPAddress(IPAddress):
         """Delete IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.IP_ADDRESS not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Remove the IP Address from the diff only, and report it as kept rather than "Deleted successfully".
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         _ipaddr = OrmIPAddress.objects.get(id=self.pk)
         del self.adapter.ipaddr_map[_get_ip_address_ds_key(self)]
@@ -654,6 +748,11 @@ class NautobotDnsARecord(DnsARecord):
         """Delete A Record data on IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.DNS_A_RECORD not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Keep the DNS data on an IP Address kept for the same reason, and report it as kept.
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         if self.adapter.config.dns_record_type not in (
             DNSRecordTypeChoices.A_RECORD,
@@ -756,6 +855,11 @@ class NautobotDnsHostRecord(DnsHostRecord):
         """Delete Host Record data on IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.DNS_HOST_RECORD not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Keep the DNS data on an IP Address kept for the same reason, and report it as kept.
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         if self.adapter.config.dns_record_type != DNSRecordTypeChoices.HOST_RECORD:
             self.adapter.job.logger.warning(
@@ -841,6 +945,11 @@ class NautobotDnsPTRRecord(DnsPTRRecord):
         """Delete PTR Record data on IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.DNS_PTR_RECORD not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Keep the DNS data on an IP Address kept for the same reason, and report it as kept.
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         if self.adapter.config.dns_record_type != DNSRecordTypeChoices.A_AND_PTR_RECORD:
             self.adapter.job.logger.warning(

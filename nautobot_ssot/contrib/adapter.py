@@ -41,12 +41,18 @@ class NautobotAdapter(Adapter, BaseNautobotAdapter):  # pylint: disable=too-many
     This adapter is able to infer how to load data from Nautobot based on how the models attached to it are defined.
     """
 
-    def __init__(self, *args, job, sync=None, **kwargs):
-        """Instantiate this class, but do not load data immediately from the local system."""
+    def __init__(self, *args, job, sync=None, cache: ORMCache = None, **kwargs):
+        """Instantiate this class, but do not load data immediately from the local system.
+
+        Args:
+            job (DataSyncBaseJob): The job running the sync.
+            sync (Sync): The Sync object for this run, if any.
+            cache (ORMCache): Cache to use for ORM lookups. A new one is created if this is not given.
+        """
         super().__init__(*args, **kwargs)
         self.job = job
         self.sync = sync
-        self.cache: ORMCache = kwargs.pop("cache", ORMCache())
+        self.cache: ORMCache = cache if cache is not None else ORMCache()
         self.metadata_type = None
         self.metadata_scope_fields = {}
         self.validate_adapter()

@@ -81,18 +81,39 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
 
         return self.conn.network_map[network_id]["name"]
 
-    def load_networks(self):
-        """Load networks from Meraki dashboard into DiffSync models."""
+    def get_org_devices(self) -> list:
+        """Retrieve all devices in the Organization using the Job's API paging settings."""
+        return self.conn.get_org_devices(total_pages=self.api_total_pages, page_size=self.api_page_size)
+
+    def load_networks(self, devices: list[dict] | None = None):
+        """Load networks that contain Devices from the Meraki dashboard into DiffSync models.
+
+        Networks without any named Devices are skipped so that no empty Locations are created. Devices without a
+        name are not loaded, so they do not count.
+
+        Args:
+            devices (list[dict], optional): Devices in the Organization. Retrieved from Meraki when not given.
+        """
+        if devices is None:
+            devices = self.get_org_devices()
+        networks_with_devices = {dev.get("networkId") for dev in devices if dev.get("name")}
         for net in self.conn.get_org_networks():
+            if net["id"] not in networks_with_devices:
+                self.job.logger.debug(f"Network {net['name']} has no named Devices, skipping.")
+                continue
             network_name = net["name"]
             parent_name = None
-            if self.job.network_loctype.parent:
+            if self.job.network_loctype.parent and self.job.parent_location:
                 parent_name = self.job.parent_location.name
             if self.job.location_map and network_name in self.job.location_map:
                 if "parent" in self.job.location_map[network_name]:
                     parent_name = self.job.location_map[network_name]["parent"]
                 if "name" in self.job.location_map[network_name]:
                     network_name = self.job.location_map[network_name]["name"]
+            if self.job.network_loctype.parent and not parent_name:
+                self.job.logger.warning(
+                    f"Network {network_name} has no parent Location defined in the Parent Location or Location Mapping fields but {self.job.network_loctype.name} requires one."
+                )
             self.get_or_instantiate(
                 self.network,
                 ids={"name": network_name, "parent": parent_name},
@@ -105,12 +126,15 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                 },
             )
 
-    def load_devices(self):  # pylint: disable=too-many-branches
-        """Load devices from Meraki dashboard into DiffSync models."""
-        self.device_map = {
-            dev["name"]: dev
-            for dev in self.conn.get_org_devices(total_pages=self.api_total_pages, page_size=self.api_page_size)
-        }
+    def load_devices(self, devices: list[dict] | None = None):  # pylint: disable=too-many-branches
+        """Load devices from Meraki dashboard into DiffSync models.
+
+        Args:
+            devices (list[dict], optional): Devices in the Organization. Retrieved from Meraki when not given.
+        """
+        if devices is None:
+            devices = self.get_org_devices()
+        self.device_map = {dev["name"]: dev for dev in devices}
         statuses = self.conn.get_org_device_statuses(total_pages=self.api_total_pages, page_size=self.api_page_size)
         status = "Offline"
         org_switchports = self.conn.get_org_switchports(total_pages=self.api_total_pages)
@@ -210,6 +234,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     self.port,
                     ids={"name": port, "device": device.name},
                     attrs={
+                        "description": "",
                         "management": True,
                         "enabled": port_uplink_settings["enabled"],
                         "port_type": "1000base-t",
@@ -261,6 +286,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     mgmt_port = self.port(
                         name=mgmt_port_name,
                         device=device.name,
+                        description="",
                         management=True,
                         enabled=True,
                         port_type="1000base-t",
@@ -305,6 +331,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                 self.port,
                 ids={"name": str(port["number"]), "device": device.name},
                 attrs={
+                    "description": "",
                     "management": False,
                     "enabled": port["enabled"],
                     "port_type": "1000base-t",
@@ -329,6 +356,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                 mgmt_port = self.port(
                     name=port,
                     device=device.name,
+                    description="",
                     management=True,
                     enabled=True,
                     port_type="1000base-t",
@@ -372,6 +400,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     mgmt_port = self.port(
                         name=mgmt_port_name,
                         device=device.name,
+                        description="",
                         management=True,
                         enabled=True,
                         port_type="1000base-t",
@@ -411,6 +440,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     mgmt_port = self.port(
                         name=mgmt_port_name,
                         device=device.name,
+                        description="",
                         management=True,
                         enabled=True,
                         port_type="1000base-t",
@@ -450,6 +480,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     mgmt_port = self.port(
                         name=mgmt_port_name,
                         device=device.name,
+                        description="",
                         management=True,
                         enabled=True,
                         port_type="1000base-t",
@@ -489,6 +520,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     mgmt_port = self.port(
                         name=mgmt_port_name,
                         device=device.name,
+                        description="",
                         management=True,
                         enabled=True,
                         port_type="1000base-t",
@@ -528,6 +560,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     mgmt_port = self.port(
                         name=mgmt_port_name,
                         device=device.name,
+                        description="",
                         management=True,
                         enabled=True,
                         port_type="1000base-t",
@@ -567,6 +600,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     mgmt_port = self.port(
                         name=mgmt_port_name,
                         device=device.name,
+                        description="",
                         management=True,
                         enabled=True,
                         port_type="1000base-t",
@@ -599,6 +633,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                 new_port = self.port(
                     name=port["portId"],
                     device=device.name,
+                    description=port.get("name") or "",
                     management=False,
                     enabled=port["enabled"],
                     port_type="1000base-t",
@@ -620,6 +655,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                 new_port = self.port(
                     name=port,
                     device=device.name,
+                    description="",
                     management=True,
                     enabled=True,
                     port_type="1000base-t",
@@ -670,6 +706,7 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
             self.port,
             ids={"name": port["interface"], "device": device.name},
             attrs={
+                "description": "",
                 "management": True,
                 "enabled": True,
                 "port_type": "1000base-t",
@@ -785,7 +822,8 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
                     "vlan_id": vlan_id,
                     "subnet": subnet,
                     "appliance_ip": appliance_ip,
-                    "description": None,
+                    # The getNetworkApplianceVlans endpoint has no description field, so use the VLAN name instead.
+                    "description": vlan.get("name") or "",
                 }
                 self.load_lan_svi_record(device=device, network_id=network_id, svi=svi)
         elif appliance_vlans_settings.get("vlansEnabled") is False:
@@ -817,19 +855,19 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         vlan_id = svi["vlan_id"]
         subnet = svi["subnet"]
         appliance_ip = svi["appliance_ip"]
-        description = svi.get("description")
+        description = svi.get("description") or ""
 
         port_name = f"Vlan{vlan_id}"
         new_port, loaded = self.get_or_instantiate(
             self.port,
             ids={"name": port_name, "device": device.name},
             attrs={
+                "description": description,
                 "management": False,
                 "enabled": True,
                 "port_type": "virtual",
                 "port_status": "Active",
                 "tagging": False,
-                "description": description,
                 "uuid": None,
             },
         )
@@ -861,9 +899,10 @@ class MerakiAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
         """Load data from Meraki into DiffSync models."""
         if self.conn.validate_organization_exists():
             # Check If has been defined default location to use for imported objects.
+            devices = self.get_org_devices()
             if not self.job.location:
-                self.load_networks()
-            self.load_devices()
+                self.load_networks(devices=devices)
+            self.load_devices(devices=devices)
         else:
             self.job.logger.error("Specified organization ID not found in Meraki dashboard.")
             raise JobException("Incorrect Organization ID specified.")

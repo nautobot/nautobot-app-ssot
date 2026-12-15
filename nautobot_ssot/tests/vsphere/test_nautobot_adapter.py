@@ -24,6 +24,7 @@ from nautobot_ssot.integrations.vsphere.diffsync.models.vsphere import (
     VirtualMachineModel,
     VMInterfaceModel,
 )
+from nautobot_ssot.utils.name_filter import NameFilter
 
 from .vsphere_fixtures import create_default_vsphere_config
 
@@ -107,6 +108,22 @@ class TestNautobotAdapter(TestCase):  # pylint: disable=too-many-instance-attrib
         self.assertEqual(diffsync_vminterface.virtual_machine__name, "Test VM")
         self.assertEqual(diffsync_vminterface.enabled, True)
         self.assertEqual(diffsync_vminterface.mac_address, "AA:BB:CC:DD:EE:FF")
+
+    def test_load_skips_vms_outside_name_filter(self):
+        helper_vm = VirtualMachine.objects.create(
+            name="helper-appliance", cluster=self.test_cluster, status=self.status
+        )
+        helper_vm.tags.set([self.ssot_tag])
+        VMInterface.objects.create(name="eth0", virtual_machine=helper_vm, status=self.status)
+        adapter = NBAdapter(
+            job=MagicMock(),
+            config=create_default_vsphere_config(),
+            cluster_filters=None,
+            vm_name_filter=NameFilter(exclude=r"^helper-"),
+        )
+        adapter.load()
+        self.assertEqual([vm.name for vm in adapter.get_all(VirtualMachineModel)], ["Test VM"])
+        self.assertNotIn("helper-appliance", [intf.virtual_machine__name for intf in adapter.get_all(VMInterfaceModel)])
 
     def _make_adapter(self):
         """Return an NBAdapter with a mocked job."""

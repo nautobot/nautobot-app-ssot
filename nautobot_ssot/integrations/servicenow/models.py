@@ -14,7 +14,11 @@ class SSOTServiceNowConfig(BaseModel):  # pylint: disable=nb-string-field-blank-
     servicenow_instance = models.CharField(
         max_length=100,
         blank=True,
-        help_text="ServiceNow instance name, will be used as <code>&lt;instance&gt;.servicenow.com</code>.",
+        help_text=(
+            "ServiceNow instance name, used as <code>&lt;instance&gt;.service-now.com</code>, "
+            "or the full host name of an instance on another domain, such as "
+            "<code>example.servicenowservices.com</code>."
+        ),
     )
 
     servicenow_secrets = models.ForeignKey(

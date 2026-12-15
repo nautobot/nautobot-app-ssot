@@ -154,6 +154,8 @@ PLUGINS_CONFIG = {
         "aci_ignore_tenants": os.getenv("NAUTOBOT_SSOT_ACI_IGNORE_TENANTS", "").split(","),
         # The below value will appear in the Comments field on objects created in Nautobot
         "aci_comments": os.getenv("NAUTOBOT_SSOT_ACI_COMMENTS"),
+        # Optional prefix for the per-site Tag, for example "ACI-" gives "ACI-Site1".
+        "aci_site_tag_prefix": os.getenv("NAUTOBOT_SSOT_ACI_SITE_TAG_PREFIX", ""),
         "aristacv_apply_import_tag": is_truthy(os.getenv("NAUTOBOT_ARISTACV_IMPORT_TAG", "false")),
         "aristacv_controller_site": os.getenv("NAUTOBOT_ARISTACV_CONTROLLER_SITE", ""),
         "aristacv_create_controller": is_truthy(os.getenv("NAUTOBOT_ARISTACV_CREATE_CONTROLLER", "false")),
@@ -176,6 +178,7 @@ PLUGINS_CONFIG = {
         "aristacv_from_cloudvision_default_site": "cloudvision_imported",
         "aristacv_hostname_patterns": [r"(?P<site>\w{2,3}\d+)-(?P<role>\w+)-\d+"],
         "aristacv_import_active": is_truthy(os.getenv("NAUTOBOT_ARISTACV_IMPORT_ACTIVE", "false")),
+        "aristacv_platform_name": os.getenv("NAUTOBOT_ARISTACV_PLATFORM_NAME", "arista.eos.eos"),
         "aristacv_role_mappings": {
             "bb": "backbone",
             "edge": "edge",
@@ -198,10 +201,8 @@ PLUGINS_CONFIG = {
             "computed_field": True,
             "tag": True,
             "graph_ql_query": True,
-            "software": True,  # for nautobot <2.3.0
-            "software_version": True,  # for nautobot >2.3.0
-            "software_image": True,  # for nautobot <2.3.0
-            "software_image_file": True,  # for nautobot >2.3.0
+            "software": True,
+            "software_image": True,
             "validated_software": True,
             "tenant_group": True,
             "tenant": True,
@@ -321,6 +322,9 @@ PLUGINS_CONFIG = {
         "servicenow_instance": os.getenv("SERVICENOW_INSTANCE", ""),
         "servicenow_password": os.getenv("SERVICENOW_PASSWORD", ""),
         "servicenow_username": os.getenv("SERVICENOW_USERNAME", ""),
+        "servicenow_client_id": os.getenv("SERVICENOW_CLIENT_ID", ""),
+        "servicenow_client_secret": os.getenv("SERVICENOW_CLIENT_SECRET", ""),
+        "servicenow_api_key": os.getenv("SERVICENOW_API_KEY", ""),
         "vsphere_url": os.getenv("NAUTOBOT_SSOT_VSPHERE_URL", "https://replace.me.local"),
         "vsphere_verify_ssl": is_truthy(os.getenv("NAUTOBOT_SSOT_VSPHERE_VERIFY_SSL", "false")),
         "enable_global_search": is_truthy(os.getenv("NAUTOBOT_SSOT_ENABLE_GLOBAL_SEARCH", "true")),

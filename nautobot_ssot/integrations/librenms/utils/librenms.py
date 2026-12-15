@@ -4,6 +4,7 @@
 
 import ipaddress
 import logging
+from urllib.parse import quote
 
 import requests
 import urllib3
@@ -147,9 +148,31 @@ class LibreNMSApi(ApiEndpoint):  # pylint: disable=too-few-public-methods
         device_groups = self.api_call(path=url)
         return device_groups
 
+    def get_librenms_device(self, device_id: int):
+        """Get a single Device from LibreNMS API endpoint.
+
+        Args:
+            device_id (int): LibreNMS device ID or hostname.
+
+        Returns:
+            dict: API response with the device in a one item `devices` list.
+        """
+        url = f"/api/v0/devices/{device_id}"
+        return self.api_call(path=url)
+
     def get_librenms_devices_by_device_group(self, group: str):
-        """Get Devices by DeviceGroup details from LibreNMS API endpoint."""
-        url = f"/api/v0/devicegroups/{group}"
+        """Get the members of a DeviceGroup from LibreNMS API endpoint.
+
+        LibreNMS only returns `device_id` for each member unless `full=1` is passed, so use
+        `get_librenms_device` to fetch the details of each device.
+
+        Args:
+            group (str): Device group name or numeric ID.
+
+        Returns:
+            dict: API response whose `devices` list holds `{"device_id": int}` entries.
+        """
+        url = f"/api/v0/devicegroups/{quote(group, safe='')}"
         devices = self.api_call(path=url)
         return devices
 

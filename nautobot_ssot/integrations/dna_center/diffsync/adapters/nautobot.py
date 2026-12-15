@@ -34,10 +34,11 @@ from nautobot_ssot.integrations.dna_center.diffsync.models.nautobot import (
     NautobotPort,
     NautobotPrefix,
 )
+from nautobot_ssot.integrations.dna_center.utils.nautobot import get_override_location_names
 from nautobot_ssot.integrations.metadata_utils import object_has_metadata
 
 
-class NautobotAdapter(Adapter):
+class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
     """DiffSync adapter for Nautobot."""
 
     area = NautobotArea
@@ -51,33 +52,46 @@ class NautobotAdapter(Adapter):
 
     top_level = ["area", "building", "device", "prefix", "ipaddress", "ip_on_intf"]
 
-    tenant_map = {}
-    status_map = {}
-    locationtype_map = {}
-    region_map = {}
-    site_map = {}
-    floor_map = {}
-    device_map = {}
-    platform_map = {}
-    port_map = {}
-    namespace_map = {}
-    prefix_map = {}
-    ipaddr_map = {}
-
-    def __init__(self, *args, job, sync=None, tenant: Optional[OrmTenant] = None, **kwargs):
+    def __init__(
+        self,
+        *args,
+        job,
+        sync=None,
+        tenant: Optional[OrmTenant] = None,
+        location_override: Optional[OrmLocation] = None,
+        **kwargs,
+    ):
         """Initialize Nautobot.
 
         Args:
             job (DataSource): Nautobot job.
             sync (object, optional): Nautobot DiffSync. Defaults to None.
             tenant (OrmTenant, optional): Tenant defined in Job form that all non-location objects should belong to.
+            location_override (OrmLocation, optional): Location every Device is assigned to. If set, the adapter does
+                not load Areas, Buildings, or Floors. Defaults to None.
         """
         super().__init__(*args, **kwargs)
         self.job = job
         self.sync = sync
         self.tenant = tenant
+        self.location_override = location_override
+        self.override_location_names = get_override_location_names(location_override) if location_override else None
         self.objects_to_create = defaultdict(list)
         self.objects_to_delete = defaultdict(list)
+        # Lookup maps of the Nautobot objects this sync loads. Each adapter has its own maps, so IDs loaded by
+        # an earlier sync in the same worker cannot leak into this one.
+        self.tenant_map = {}
+        self.status_map = {}
+        self.locationtype_map = {}
+        self.region_map = {}
+        self.site_map = {}
+        self.floor_map = {}
+        self.device_map = {}
+        self.platform_map = {}
+        self.port_map = {}
+        self.namespace_map = {}
+        self.prefix_map = {}
+        self.ipaddr_map = {}
 
     def load_areas(self):
         """Load Location data from Nautobot for specified Area LocationType into DiffSync models."""
@@ -170,6 +184,29 @@ class NautobotAdapter(Adapter):
                     f"Unable to load {self.job.building_loctype.name} {floor.parent.name} for {self.job.floor_loctype.name} {floor.name}. {err}"
                 )
 
+    def get_device_location_names(self, dev: OrmDevice) -> tuple:
+        """Get the area, building, and floor names that describe a Device's current Location.
+
+        Args:
+            dev (Device): The Device to describe.
+
+        Returns:
+            tuple: Area name, building name, and floor name. Floor name is None when the Device isn't on a floor.
+        """
+        location = dev.location
+        if self.location_override and location.id == self.location_override.id:
+            # Use the same names as the DNA Center adapter, so a Device already in the override shows no diff.
+            return self.override_location_names
+        if not self.location_override and location.location_type == self.job.floor_loctype:
+            return location.parent.parent.name, location.parent.name, location.name
+        # A Building, or a Location of any other type, for example one left behind by an earlier Location Override.
+        names = (location.parent.name if location.parent else "", location.name, None)
+        if names == self.override_location_names:
+            # A different Location with the same names as the override. Use its ID so the Device still shows a diff
+            # and is moved to the override.
+            return names[0], str(location.id), None
+        return names
+
     def load_devices(self):
         """Load Device data from Nautobot into DiffSync models."""
         if self.tenant:
@@ -181,14 +218,7 @@ class NautobotAdapter(Adapter):
             version = None
             if getattr(dev, "software_version"):
                 version = dev.software_version.version
-            bldg_name, floor_name = None, None
-            if dev.location.location_type == self.job.floor_loctype:
-                floor_name = dev.location.name
-                bldg_name = dev.location.parent.name
-                area_name = dev.location.parent.parent.name
-            if dev.location.location_type == self.job.building_loctype:
-                bldg_name = dev.location.name
-                area_name = dev.location.parent.name
+            area_name, bldg_name, floor_name = self.get_device_location_names(dev)
             new_dev = self.device(
                 name=dev.name,
                 status=dev.status.name,
@@ -412,9 +442,10 @@ class NautobotAdapter(Adapter):
             platform.network_driver: platform.id for platform in Platform.objects.only("id", "network_driver")
         }
 
-        self.load_areas()
-        self.load_buildings()
-        self.load_floors()
+        if not self.location_override:
+            self.load_areas()
+            self.load_buildings()
+            self.load_floors()
         self.load_devices()
         self.load_ports()
         self.load_prefixes()

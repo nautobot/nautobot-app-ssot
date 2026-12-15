@@ -109,8 +109,8 @@ This default value specifies that all IPv4 and IPv6 objects located in Infoblox 
 Infoblox Sync Filters can contain multiple entries. Each entry is a dictionary with one mandatory key `network_view` and two optional keys `prefixes_ipv4` and `prefixes_ipv6`.
 
 - `network_view` specifies the name of the Infoblox Network View/Nautobot Namespace from which to load IP objects. There can be only one filter entry per network view name.
-- `prefixes_ipv4` (optional) - a list of top-level IPv4 prefixes from which to load IPv4 networks and IP addresses. This applies to both Infoblox and Nautobot. If this key is not defined, all IPv4 addresses within the given namespace are allowed to be loaded.
-- `prefixes_ipv6` (optional) - a list of top-level IPv6 prefixes from which to load IPv6 networks and IP addresses. This applies to both Infoblox and Nautobot. If this key is not defined, all IPv6 addresses within the given namespace are allowed to be loaded.
+- `prefixes_ipv4` (optional) - a list of top-level IPv4 prefixes from which to load IPv4 networks and IP addresses. This applies to both Infoblox and Nautobot. Each prefix must exist in Infoblox as a network container or network; otherwise nothing is loaded from Infoblox for it. If this key is not defined, all IPv4 addresses within the given namespace are allowed to be loaded.
+- `prefixes_ipv6` (optional) - a list of top-level IPv6 prefixes from which to load IPv6 networks and IP addresses. This applies to both Infoblox and Nautobot. Each prefix must exist in Infoblox as a network container or network; otherwise nothing is loaded from Infoblox for it. If this key is not defined, all IPv6 addresses within the given namespace are allowed to be loaded.
 
 Below is an example showing three filters used for filtering loaded data:
 
@@ -228,6 +228,8 @@ The Infoblox Integration requires the following Nautobot custom fields, tags, an
 
 - To create an Infoblox Fixed Address record from a Nautobot IP Address object the Nautobot side must have IP Address type set to `DHCP`.
 - To create an Infoblox Fixed Address of type MAC the Nautobot IP Address must have a value defined in the `mac_address` custom field.
+- A sync from Infoblox leaves objects in Nautobot that no longer exist in Infoblox unless their type is selected in `nautobot_deletable_models`. This includes DNS records ([#922](https://github.com/nautobot/nautobot-app-ssot/issues/922)). To clear DNS records that were removed from Infoblox, select **DNS A Record**, **DNS Host Record** or **DNS PTR Record**. The selected type also has to match the config's `dns_record_type`: A records need "Create A record" or "Create A and PTR records", Host records need "Create Host record", and PTR records need "Create A and PTR records".
+- Deleting a DNS record does not delete the IP Address. For A and Host records the sync clears the IP Address `dns_name` and the record's comment custom field. For PTR records it clears `dns_ptr_record_comment`. The IP Address itself is only deleted when **IP Address** is selected as well.
 
 
 ## Upgrading from `nautobot-plugin-ssot-infoblox` App

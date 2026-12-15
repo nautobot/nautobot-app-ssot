@@ -11,6 +11,7 @@ from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import (
     Device,
     DeviceType,
+    Interface,
     Location,
     LocationType,
     Manufacturer,
@@ -21,12 +22,14 @@ from nautobot.extras.management import populate_status_choices
 from nautobot.extras.models import Note, Role, Status
 from nautobot.ipam.models import IPAddress, Namespace, Prefix
 from nautobot.tenancy.models import Tenant
+from pydantic import ValidationError
 
 from nautobot_ssot.integrations.meraki.diffsync.models.nautobot import (
     NautobotDevice,
     NautobotIPAddress,
     NautobotNetwork,
     NautobotOSVersion,
+    NautobotPort,
     NautobotPrefix,
 )
 
@@ -412,6 +415,19 @@ class TestNotesSync(TestCase):  # pylint: disable=too-many-instance-attributes
         device.adapter = self.adapter
         return device
 
+    def test_network_create_missing_parent_logs_error(self):
+        """Validate a Network whose parent Location isn't in region_map is logged and not created."""
+        self.adapter.region_map = {}
+        self.adapter.job.network_loctype = self.site_lt
+        result = NautobotNetwork.create(
+            adapter=self.adapter,
+            ids={"name": "New Network", "parent": "Missing Region"},
+            attrs={"timezone": None, "notes": "", "tags": [], "tenant": None, "uuid": None},
+        )
+        self.assertIsNone(result)
+        self.adapter.job.logger.error.assert_called()
+        self.assertFalse(Location.objects.filter(name="New Network").exists())
+
     def test_network_update_removes_note_when_cleared_in_meraki(self):
         """Validate a Network note deleted in Meraki is removed from Nautobot instead of being re-diffed forever."""
         self._add_note(self.test_site, self.location_ct)
@@ -463,3 +479,144 @@ class TestNotesSync(TestCase):  # pylint: disable=too-many-instance-attributes
         self._build_device().update(attrs={"serial": "XYZ-987"})
 
         self.assertEqual(["Original note"], self._note_texts(self.device, self.device_ct))
+
+
+@override_settings(PLUGINS_CONFIG={"nautobot_ssot": {"enable_meraki": True}})
+class TestNautobotPort(TestCase):  # pylint: disable=too-many-instance-attributes
+    """Test the NautobotPort class."""
+
+    databases = ("default", "job_logs")
+
+    @classmethod
+    def setUpTestData(cls):
+        """Configure common variables and objects for tests."""
+        super().setUpTestData()
+        populate_status_choices()
+        cls.status_active = Status.objects.get(name="Active")
+        site_lt = LocationType.objects.get_or_create(name="Site")[0]
+        site_lt.content_types.add(ContentType.objects.get_for_model(Device))
+        cls.test_site = Location.objects.get_or_create(name="Test", location_type=site_lt, status=cls.status_active)[0]
+        manufacturer = Manufacturer.objects.get_or_create(name="Cisco Meraki")[0]
+        devicetype = DeviceType.objects.get_or_create(model="MX84", manufacturer=manufacturer)[0]
+        role = Role.objects.get_or_create(name="Firewall")[0]
+        role.content_types.add(ContentType.objects.get_for_model(Device))
+        cls.device = Device.objects.create(
+            name="HQ01",
+            device_type=devicetype,
+            role=role,
+            location=cls.test_site,
+            status=cls.status_active,
+        )
+        cls.interface = Interface.objects.create(
+            name="Vlan1234",
+            device=cls.device,
+            description="Old description",
+            enabled=True,
+            mode="access",
+            mgmt_only=False,
+            type="virtual",
+            status=cls.status_active,
+        )
+        cls.adapter = Adapter()
+        cls.adapter.job = MagicMock()
+        cls.adapter.status_map = {"Active": cls.status_active.id}
+        cls.adapter.device_map = {"HQ01": cls.device.id}
+        cls.adapter.port_map = {"HQ01": {}}
+        cls.adapter.objects_to_create = {"ports": []}
+        cls.adapter.objects_to_delete = {"ports": []}
+
+    def test_create_with_description(self):
+        """Validate the NautobotPort create() method sets the Interface description."""
+        ids = {"name": "Vlan10", "device": "HQ01"}
+        attrs = {
+            "description": "My VLAN",
+            "management": False,
+            "enabled": True,
+            "port_type": "virtual",
+            "port_status": "Active",
+            "tagging": False,
+        }
+        result = NautobotPort.create(self.adapter, ids, attrs)
+        self.assertIsInstance(result, NautobotPort)
+        self.assertEqual(len(self.adapter.objects_to_create["ports"]), 1)
+        port = self.adapter.objects_to_create["ports"][0]
+        self.assertEqual(port.name, ids["name"])
+        self.assertEqual(port.description, attrs["description"])
+        self.assertEqual(self.adapter.port_map[ids["device"]][ids["name"]], port.id)
+
+    def test_create_without_description(self):
+        """Validate the NautobotPort create() method defaults a missing description to an empty string."""
+        ids = {"name": "Vlan20", "device": "HQ01"}
+        attrs = {
+            "management": False,
+            "enabled": True,
+            "port_type": "virtual",
+            "port_status": "Active",
+            "tagging": False,
+        }
+        NautobotPort.create(self.adapter, ids, attrs)
+        self.assertEqual(self.adapter.objects_to_create["ports"][0].description, "")
+
+    def test_update_description(self):
+        """Validate the NautobotPort update() method updates the Interface description."""
+        test_port = NautobotPort(
+            name="Vlan1234",
+            device="HQ01",
+            description="Old description",
+            management=False,
+            enabled=True,
+            port_type="virtual",
+            port_status="Active",
+            tagging=False,
+            uuid=self.interface.id,
+        )
+        test_port.adapter = self.adapter
+        actual = NautobotPort.update(self=test_port, attrs={"description": "My VLAN"})
+        self.interface.refresh_from_db()
+        self.assertEqual(self.interface.description, "My VLAN")
+        self.assertEqual(actual, test_port)
+
+    def test_update_description_to_empty(self):
+        """Validate the NautobotPort update() method clears the description when Meraki has no label."""
+        test_port = NautobotPort(
+            name="Vlan1234",
+            device="HQ01",
+            description="Old description",
+            management=False,
+            enabled=True,
+            port_type="virtual",
+            port_status="Active",
+            tagging=False,
+            uuid=self.interface.id,
+        )
+        test_port.adapter = self.adapter
+        NautobotPort.update(self=test_port, attrs={"description": ""})
+        self.interface.refresh_from_db()
+        self.assertEqual(self.interface.description, "")
+
+    def test_description_defaults_to_empty_string(self):
+        """Validate the Port model defaults description to an empty string, matching Interface.description."""
+        test_port = NautobotPort(
+            name="Vlan30",
+            device="HQ01",
+            management=False,
+            enabled=True,
+            port_type="virtual",
+            port_status="Active",
+            tagging=False,
+        )
+        self.assertEqual(test_port.description, "")
+
+    def test_description_rejects_none(self):
+        """Validate the Port model rejects a null description, as Interface.description is non-nullable."""
+        with self.assertRaises(ValidationError):
+            NautobotPort(
+                name="Vlan30",
+                device="HQ01",
+                description=None,
+                management=False,
+                enabled=True,
+                port_type="virtual",
+                port_status="Active",
+                tagging=False,
+            )

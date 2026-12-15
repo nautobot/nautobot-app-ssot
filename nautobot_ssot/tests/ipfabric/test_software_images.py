@@ -12,7 +12,7 @@ from nautobot.dcim.models import SoftwareImageFile, SoftwareVersion
 from nautobot_ssot.integrations.ipfabric.bulk_writes import THROUGH_LEVELS
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import NautobotDiffSync
 from nautobot_ssot.integrations.ipfabric.diffsync.diffsync_models import Device as DeviceModel
-from nautobot_ssot.integrations.ipfabric.sync_scope import SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY
 from nautobot_ssot.integrations.ipfabric.utilities import nbutils
 from nautobot_ssot.integrations.ipfabric.utilities.utils import software_image_name
 from nautobot_ssot.tests.ipfabric.job_log import job_log_text
@@ -88,11 +88,11 @@ class TestWhichImageIsLoaded(SupportingObjectTestCase):
         self.assertEqual(adapter.devices_without_a_software_image, set())
 
     def test_images_need_versions_in_scope(self):
-        self.assertFalse(SyncScope(["software_images"]).software_images)
-        self.assertTrue(SyncScope(["software_versions", "software_images"]).software_images)
+        self.assertFalse(REGISTRY.scope(["software_images"]).software_images)
+        self.assertTrue(REGISTRY.scope(["software_versions", "software_images"]).software_images)
 
     def test_off_unless_selected(self):
-        self.assertFalse(SyncScope.from_job_kwargs({}).software_images)
+        self.assertFalse(REGISTRY.scope_from_job_kwargs({}).software_images)
 
 
 class TestWritingTheImage(SupportingObjectTestCase):

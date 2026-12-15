@@ -2,6 +2,7 @@
 """Base Job classes for sync workers."""
 
 import functools
+import json
 import logging
 import threading
 import traceback
@@ -9,7 +10,8 @@ import tracemalloc
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import timedelta
+from time import perf_counter
 from typing import Iterable, Optional
 
 import structlog
@@ -31,6 +33,22 @@ from nautobot_ssot.choices import SyncLogEntryActionChoices
 from nautobot_ssot.contrib.adapter import NautobotAdapter
 from nautobot_ssot.contrib.component_creation import SkipAutoComponentCreation
 from nautobot_ssot.models import BaseModel, Sync, SyncLogEntry
+
+
+def elapsed(start: float, end: float) -> timedelta:
+    """Return the time between two `time.perf_counter()` readings.
+
+    `perf_counter()` is used for durations instead of `datetime.now()` because it is not affected by changes to the
+    system clock, and unlike `time.process_time()` it counts time spent waiting on remote systems and the database.
+
+    Args:
+        start (float): The earlier `perf_counter()` reading.
+        end (float): The later `perf_counter()` reading.
+
+    Returns:
+        timedelta: The time between the two readings.
+    """
+    return timedelta(seconds=end - start)
 
 
 def _maybe_suppress_auto_component_creation(func):
@@ -151,12 +169,19 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         either source set to True opts in. Requires a Nautobot version that ships
         `nautobot.apps.dcim.SkipAutoComponentCreation`; on older Nautobot versions the opt-in
         is a no-op and a one-shot warning is logged.
+      - `save_diff` - if False, the consolidated diff is not stored on the Sync record of a real sync. The
+        diff is still calculated and used for the sync, and the changes to each object are recorded in the
+        sync logs. A dry run still stores the diff, because a dry run doesn't write sync logs.
+        Defaults to True.
     """
 
     # Opt-in: suppress Nautobot's automatic Device/Module component instantiation during sync_data().
     # Resolved together with the PLUGINS_CONFIG setting of the same name (OR semantics) by the
     # _maybe_suppress_auto_component_creation decorator applied to sync_data().
     skip_auto_component_creation: bool = False
+
+    # Set to False to skip storing the consolidated diff on the Sync record of a real sync, e.g. for very large syncs.
+    save_diff: bool = True
 
     dryrun = DryRunVar(
         description="Perform a dry-run, making no actual changes to Nautobot data.",
@@ -189,20 +214,29 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
     def calculate_diff(self):
         """Method to calculate the difference from SOURCE to TARGET adapter and store in `self.diff`.
 
+        The diff is also stored on `self.sync.diff`, unless `save_diff` is False and this isn't a dry run.
+
         This is a generic implementation that you could overwrite completely in your custom logic.
         """
         if self.source_adapter is not None and self.target_adapter is not None:
             self.diff = self.source_adapter.diff_to(self.target_adapter, flags=self.diffsync_flags)
             self.sync.diff = {}
-            self.sync.summary = self.diff.summary()
+            summary = self.diff.summary()
+            self.sync.summary = summary
             self.sync.save()
-            try:
-                self.sync.diff = self.diff.dict()
-                self.sync.save()
-            except OperationalError:
-                self.logger.warning("Unable to save JSON diff to the database; likely the diff is too large.")
-                self.sync.refresh_from_db()
-            self.logger.info(self.diff.summary())
+            # A dry run doesn't write sync logs, so the stored diff is its only record of the changes to each object.
+            if self.save_diff or self.sync.dry_run:
+                try:
+                    self.sync.diff = self.diff.dict()
+                    self.sync.save()
+                except OperationalError:
+                    self.logger.warning("Unable to save JSON diff to the database; likely the diff is too large.")
+                    self.sync.refresh_from_db()
+            else:
+                self.logger.info("Not saving the diff to the database because save_diff is False on this job.")
+            # Log the summary as JSON so that log tooling can parse it. `default=str` turns any value that JSON
+            # cannot encode into a string, so a custom Diff class with such a value does not fail the sync.
+            self.logger.info(json.dumps(summary, default=str))
         else:
             self.logger.warning("Not both adapters were properly initialized prior to diff calculation.")
 
@@ -212,7 +246,9 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         This is a generic implementation that you could overwrite completely in your custom logic.
         """
         if self.source_adapter is not None and self.target_adapter is not None:
-            self.source_adapter.sync_to(self.target_adapter, flags=self.diffsync_flags)
+            # Reuse the diff from calculate_diff() rather than recomputing it. If self.diff is None
+            # (e.g. a subclass overrode calculate_diff without setting it), diffsync recomputes it.
+            self.source_adapter.sync_to(self.target_adapter, flags=self.diffsync_flags, diff=self.diff)
         else:
             self.logger.warning("Not both adapters were properly initialized prior to synchronization.")
 
@@ -441,7 +477,7 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         if memory_profiling:
             tracemalloc.start()
 
-        start_time = datetime.now()
+        start_time = perf_counter()
 
         # Initialize variables for timing
         adapter_load_end_time = None
@@ -451,8 +487,7 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             self.logger.info("Loading source and target adapters in parallel...")
             try:
                 _, _, source_duration, target_duration = self._load_adapters_parallel()
-                # Record the actual end time as a datetime for calculating diff_time later
-                adapter_load_end_time = datetime.now()
+                adapter_load_end_time = perf_counter()
                 # In parallel mode, both adapters run concurrently, so the total time
                 # is the maximum of the two individual durations
                 # Store the same value (total parallel time) for both to match test expectations
@@ -477,8 +512,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             # Sequential loading (original behavior)
             self.logger.info("Loading current data from source adapter...")
             self.load_source_adapter()
-            load_source_adapter_time = datetime.now()
-            self.sync.source_load_time = load_source_adapter_time - start_time
+            load_source_adapter_time = perf_counter()
+            self.sync.source_load_time = elapsed(start_time, load_source_adapter_time)
             self.sync.save()
             self.logger.info(
                 "Source Load Time from %s: %s",
@@ -490,9 +525,9 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
 
             self.logger.info("Loading current data from target adapter...")
             self.load_target_adapter()
-            load_target_adapter_time = datetime.now()
+            load_target_adapter_time = perf_counter()
             adapter_load_end_time = load_target_adapter_time
-            self.sync.target_load_time = load_target_adapter_time - load_source_adapter_time
+            self.sync.target_load_time = elapsed(load_source_adapter_time, load_target_adapter_time)
             self.sync.save()
             self.logger.info(
                 "Target Load Time from %s: %s",
@@ -515,8 +550,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
 
         self.logger.info("Calculating diffs...")
         self.calculate_diff()
-        calculate_diff_time = datetime.now()
-        self.sync.diff_time = calculate_diff_time - adapter_load_end_time
+        calculate_diff_time = perf_counter()
+        self.sync.diff_time = elapsed(adapter_load_end_time, calculate_diff_time)
         self.sync.save()
         self.logger.info("Diff Calculation Time: %s", self.sync.diff_time)
         if memory_profiling:
@@ -527,8 +562,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         else:
             self.logger.info("Syncing from %s to %s...", self.source_adapter, self.target_adapter)
             self.execute_sync()
-            execute_sync_time = datetime.now()
-            self.sync.sync_time = execute_sync_time - calculate_diff_time
+            execute_sync_time = perf_counter()
+            self.sync.sync_time = elapsed(calculate_diff_time, execute_sync_time)
             self.sync.save()
             self.logger.info("Sync complete")
             self.logger.info("Sync Time: %s", self.sync.sync_time)
@@ -736,7 +771,7 @@ class ThreadedAdapterLoader:  # pylint: disable=too-many-instance-attributes
     job_result: JobResult = field(repr=False)
 
     # Defaults to None, but want it to show in repr
-    duration: datetime = None
+    duration: timedelta = None
 
     # Logging
     log_level: int = field(default=logging.DEBUG)
@@ -821,7 +856,7 @@ class ThreadedAdapterLoader:  # pylint: disable=too-many-instance-attributes
         self.set_loggers()
 
         # Track timing for adapter loading
-        start_time = datetime.now()
+        start_time = perf_counter()
         method_name = f"load_{self.adapter}_adapter"
 
         try:
@@ -831,8 +866,7 @@ class ThreadedAdapterLoader:  # pylint: disable=too-many-instance-attributes
             adapter = getattr(self.job, f"{self.adapter}_adapter")
         finally:
             # Calculate duration (even if an error occurred)
-            end_time = datetime.now()
-            self.duration = end_time - start_time
+            self.duration = elapsed(start_time, perf_counter())
             # Remove handlers and close connections
             self.restore_job_logging()
             connections.close_all()

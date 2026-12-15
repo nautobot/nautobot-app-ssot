@@ -7,7 +7,7 @@ from django.templatetags.static import static
 from django.urls import reverse
 from nautobot.apps.jobs import BooleanVar, JSONVar, ObjectVar, StringVar
 from nautobot.core.celery import register_jobs
-from nautobot.dcim.models import Controller, LocationType
+from nautobot.dcim.models import Controller, Location, LocationType
 from nautobot.extras.choices import (
     SecretsGroupAccessTypeChoices,
     SecretsGroupSecretTypeChoices,
@@ -38,27 +38,36 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
         queryset=LocationType.objects.all(),
         query_params={"parent__isnull": True, "nestable": True},
         display_field="display",
-        required=True,
+        required=False,
         label="Area LocationType",
-        description="LocationType to use for imported DNA Center Areas. Must allow nesting.",
+        description="LocationType to use for imported DNA Center Areas. Must allow nesting. Required unless a Location Override is set.",
     )
     building_loctype = ObjectVar(
         model=LocationType,
         queryset=LocationType.objects.all(),
         query_params={"parent__isnull": False},
         display_field="display",
-        required=True,
+        required=False,
         label="Building LocationType",
-        description="LocationType to use for imported DNA Center Buildings.",
+        description="LocationType to use for imported DNA Center Buildings. Required unless a Location Override is set.",
     )
     floor_loctype = ObjectVar(
         model=LocationType,
         queryset=LocationType.objects.all(),
         query_params={"parent__isnull": False},
         display_field="display",
-        required=True,
+        required=False,
         label="Floor LocationType",
-        description="LocationType to use for imported DNA Center Floors.",
+        description="LocationType to use for imported DNA Center Floors. Required unless a Location Override is set.",
+    )
+    location_override = ObjectVar(
+        model=Location,
+        queryset=Location.objects.all(),
+        query_params={"content_type": "dcim.device"},
+        display_field="display",
+        required=False,
+        label="Location Override",
+        description="Assign every imported Device to this Location. When this is set, the Job does not sync Areas, Buildings, or Floors.",
     )
     location_map = JSONVar(
         label="Location Mapping",
@@ -97,6 +106,7 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
             "area_loctype",
             "building_loctype",
             "floor_loctype",
+            "location_override",
             "location_map",
             "hostname_map",
             "tenant",
@@ -150,16 +160,43 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
             verify=self.dnac.external_integration.verify_ssl,
         )
         client.connect()
-        self.source_adapter = dna_center.DnaCenterAdapter(job=self, sync=self.sync, client=client, tenant=self.tenant)
+        self.source_adapter = dna_center.DnaCenterAdapter(
+            job=self,
+            sync=self.sync,
+            client=client,
+            tenant=self.tenant,
+            location_override=self.location_override,
+        )
         self.source_adapter.load()
 
     def load_target_adapter(self):
         """Load data from Nautobot into DiffSync models."""
-        self.target_adapter = nautobot.NautobotAdapter(job=self, sync=self.sync, tenant=self.tenant)
+        self.target_adapter = nautobot.NautobotAdapter(
+            job=self, sync=self.sync, tenant=self.tenant, location_override=self.location_override
+        )
         self.target_adapter.load()
 
     def validate_locationtypes(self):
         """Validate the LocationTypes specified are related and configured correctly."""
+        if self.location_override:
+            # With an override the Job doesn't use the Area, Building, and Floor LocationTypes, so it checks only the
+            # LocationType of the override.
+            self.validate_location_override()
+            return
+        missing = [
+            label
+            for label, location_type in (
+                ("Area", self.area_loctype),
+                ("Building", self.building_loctype),
+                ("Floor", self.floor_loctype),
+            )
+            if not location_type
+        ]
+        if missing:
+            self.logger.error("No LocationType selected for %s and no Location Override is set.", ", ".join(missing))
+            raise ConfigurationError(
+                f"Select a LocationType for each of: {', '.join(missing)}. They are required unless a Location Override is set.",
+            )
         if not self.area_loctype.nestable:
             self.logger.error("Area LocationType is not nestable.")
             raise ConfigurationError(f"{self.area_loctype.name} LocationType is not nestable.")
@@ -182,12 +219,26 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
                 f"{self.building_loctype.name} is not parent to {self.floor_loctype.name}. Please correct.",
             )
 
+    def validate_location_override(self):
+        """Validate that the LocationType of the Location Override allows Devices."""
+        location_type = self.location_override.location_type
+        if not location_type.content_types.filter(app_label="dcim", model="device").exists():
+            self.logger.error(
+                "LocationType %s of Location Override %s does not allow Devices.",
+                location_type.name,
+                self.location_override.name,
+            )
+            raise ConfigurationError(
+                f"{location_type.name} LocationType does not allow Devices. Add the Device ContentType or pick another Location Override.",
+            )
+
     def run(self, *args, **kwargs):
         """Perform data synchronization."""
         self.dnac = kwargs.get("dnac")
         self.area_loctype = kwargs.get("area_loctype")
         self.building_loctype = kwargs.get("building_loctype")
         self.floor_loctype = kwargs.get("floor_loctype")
+        self.location_override = kwargs.get("location_override")
         self.validate_locationtypes()
         self.location_map = kwargs.get("location_map")
         self.hostname_map = literal_eval(kwargs.get("hostname_map"))

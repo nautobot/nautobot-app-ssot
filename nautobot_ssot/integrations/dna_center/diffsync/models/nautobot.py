@@ -241,7 +241,11 @@ class NautobotDevice(base.Device):
             name=ids["name"],
             status_id=adapter.status_map[attrs["status"]],
             role=device_role,
-            location_id=adapter.site_map[attrs["area"]][attrs["site"]],
+            location_id=(
+                adapter.location_override.id
+                if adapter.location_override
+                else adapter.site_map[attrs["area"]][attrs["site"]]
+            ),
             device_type=device_type,
             serial=attrs["serial"],
             platform_id=platform.id,
@@ -284,7 +288,10 @@ class NautobotDevice(base.Device):
             device.role = dev_role
             if created:
                 dev_role.content_types.add(ContentType.objects.get_for_model(Device))
-        if attrs.get("site") or attrs.get("area") or attrs.get("floor"):
+        if self.adapter.location_override:
+            if "site" in attrs or "area" in attrs or "floor" in attrs:
+                device.location = self.adapter.location_override
+        elif attrs.get("site") or attrs.get("area") or attrs.get("floor"):
             if attrs.get("site"):
                 site_name = attrs["site"]
             else:

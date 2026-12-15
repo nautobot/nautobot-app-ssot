@@ -103,6 +103,12 @@ class DiffSyncTenant(NautobotModel):
 !!! note
     These methods write to Nautobot, so they only matter when Nautobot is the *target* of the sync. When syncing *from* Nautobot to a remote system, the remote side's models need their own `create`, `update`, and `delete`; see [Developing Data Source and Data Target Jobs](../../dev/jobs.md#extra-step-1-implementing-create-update-and-delete).
 
+## Data validation
+
+`create` and `update` save objects with `validated_save()`, which runs the model's `full_clean()` before saving. Apps can register custom validators that Nautobot runs as part of that validation, so the sync enforces any rules from the [Data Validation Engine](https://docs.nautobot.com/projects/data-validation/en/latest/) app, such as regular expression or min/max rules, without extra code in your models. An object that fails a rule is not saved, and the create or update fails with the validation error in the sync logs.
+
+Validation runs when the object itself is saved. Many-to-many fields such as tags and custom relationships are set after that save, so rules cannot check them.
+
 ## Custom Querysets
 
 By default every object of `_model` is loaded. To limit the sync to a subset based on a predefined filter, you can override the `get_queryset` class method:

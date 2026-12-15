@@ -11,6 +11,7 @@ from nautobot_ssot.integrations.aristacv.diffsync.adapters.cloudvision import (
 )
 from nautobot_ssot.integrations.aristacv.jobs import CloudVisionDataSource
 from nautobot_ssot.tests.aristacv.fixtures import fixtures
+from nautobot_ssot.utils.name_filter import NameFilter
 
 
 class CloudvisionAdapterTestCase(TestCase):
@@ -261,3 +262,53 @@ class CloudvisionAdapterTestCase(TestCase):
         primary_by_interface = {a.interface: a.primary for a in self.cvp.get_all("ipassignment")}
         self.assertTrue(primary_by_interface["Loopback2"])
         self.assertFalse(primary_by_interface["Loopback1"])
+
+
+class CloudvisionAdapterDeviceFilterTestCase(TestCase):
+    """Test that the device filter is applied before the per-device CloudVision calls."""
+
+    databases = ("default", "job_logs")
+
+    def setUp(self):
+        """Set up a job and a client that returns the inventory fixture."""
+        self.job = CloudVisionDataSource()
+        self.job.job_result = JobResult.objects.create(
+            name=self.job.class_path, task_name="fake task", worker="default"
+        )
+        self.job.app_config = self.job.app_config._replace(create_controller=False, import_active=False)
+        self.job.debug = True
+        self.job.logger.debug = MagicMock()
+        self.client = MagicMock()
+        self.client.get_inventory.return_value = fixtures.INVENTORY_FIXTURE
+
+    def _load(self, device_filter=None):
+        """Load the adapter with the per-device calls mocked. Return the adapter and the load_interfaces mock."""
+        adapter = CloudvisionAdapter(job=self.job, conn=self.client, device_filter=device_filter)
+        with (
+            patch.object(adapter, "load_interfaces") as load_interfaces,
+            patch.object(adapter, "load_ip_addresses"),
+            patch.object(adapter, "load_device_tags"),
+        ):
+            adapter.load()
+        return adapter, load_interfaces
+
+    def test_include_filter_loads_only_matching_devices(self):
+        adapter, load_interfaces = self._load(NameFilter(include="^LEAF"))
+        self.assertEqual({dev.name for dev in adapter.get_all("device")}, {"LEAF1", "LEAF2"})
+        self.assertEqual(
+            [call.kwargs["device"].name for call in load_interfaces.call_args_list],
+            ["LEAF1", "LEAF2"],
+        )
+        self.job.logger.debug.assert_any_call("Skipping SPINE1 due to the device name filter.")
+
+    def test_exclude_filter_skips_matching_devices(self):
+        adapter, load_interfaces = self._load(NameFilter(exclude="^LAB-"))
+        self.assertEqual({dev.name for dev in adapter.get_all("device")}, {"SPINE1", "SPINE2", "LEAF1", "LEAF2"})
+        self.assertEqual(load_interfaces.call_count, 4)
+
+    def test_no_filter_loads_every_device(self):
+        adapter, load_interfaces = self._load()
+        expected = {dev["hostname"] for dev in fixtures.INVENTORY_FIXTURE if dev["hostname"]}
+        self.assertEqual({dev.name for dev in adapter.get_all("device")}, expected)
+        self.assertEqual(load_interfaces.call_count, len(expected))
+        self.job.logger.debug.assert_not_called()

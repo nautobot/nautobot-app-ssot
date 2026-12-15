@@ -14,3 +14,4 @@ LOCATION_FIXURE_RECV = load_json("./nautobot_ssot/tests/librenms/fixtures/get_li
 ADD_LIBRENMS_DEVICE_SUCCESS = load_json("./nautobot_ssot/tests/librenms/fixtures/add_device_success.json")
 ADD_LIBRENMS_DEVICE_FAILURE = load_json("./nautobot_ssot/tests/librenms/fixtures/add_device_failure.json")
 ADD_LIBRENMS_DEVICE_PING_FALLBACK = load_json("./nautobot_ssot/tests/librenms/fixtures/add_device_ping_fallback.json")
+DEVICE_GROUP_FIXTURE_RECV = load_json("./nautobot_ssot/tests/librenms/fixtures/get_librenms_device_group.json")

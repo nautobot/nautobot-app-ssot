@@ -26,14 +26,13 @@ from nautobot_ssot.integrations.aci.diffsync.models import (
     NautobotTenant,
     NautobotVrf,
 )
+from nautobot_ssot.integrations.aci.diffsync.utils import get_site_tag_name
 
 logger = logging.getLogger(__name__)
 
 
 class NautobotAdapter(Adapter):
     """Nautobot adapter for DiffSync."""
-
-    objects_to_delete = defaultdict(list)
 
     tenant = NautobotTenant
     vrf = NautobotVrf
@@ -69,7 +68,9 @@ class NautobotAdapter(Adapter):
         self.job = job
         self.sync = sync
         self.site = site_name
-        self.site_tag = Tag.objects.get_or_create(name=self.site)[0]
+        self.site_tag = Tag.objects.get_or_create(name=get_site_tag_name(self.site))[0]
+        # Per-instance so that deletions queued by one sync are never carried into another.
+        self.objects_to_delete = defaultdict(list)
 
     def sync_complete(self, source: Adapter, *args, **kwargs):
         """Clean up function for DiffSync sync.
@@ -86,8 +87,14 @@ class NautobotAdapter(Adapter):
             "vrf",
             "tenant",
             "device",
+            "devicetype",
         ):
             for nautobot_object in self.objects_to_delete[grouping]:
+                if grouping == "devicetype" and nautobot_object.devices.exists():
+                    self.job.logger.warning(
+                        f"Device Type {nautobot_object.model} is still in use by Devices and will not be deleted."
+                    )
+                    continue
                 try:
                     logger.warning("OBJECT: %s", nautobot_object)
                     nautobot_object.delete()
@@ -104,7 +111,7 @@ class NautobotAdapter(Adapter):
                 name=nbtenant.name,
                 description=nbtenant.description,
                 comments=nbtenant.comments,
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
                 msite_tag=nbtenant.tags.filter(name="ACI_MULTISITE").exists(),
             )
             self.add(_tenant)
@@ -117,14 +124,21 @@ class NautobotAdapter(Adapter):
                 namespace=nbvrf.namespace.name,
                 tenant=nbvrf.tenant.name,
                 description=nbvrf.description if not None else "",
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
             )
             self.add(_vrf)
 
     def load_devicetypes(self):
         """Method to load Device Types from Nautobot."""
         _tag = Tag.objects.get(name=PLUGIN_CFG.get("tag"))
-        for nbdevicetype in DeviceType.objects.filter(tags=_tag):
+        # Device Types are shared across all ACI fabrics. Those used by Devices outside of this fabric
+        # (another fabric or non-ACI Devices) must never be deleted by this sync.
+        devicetypes_used_elsewhere = set(
+            Device.objects.filter(device_type__tags=_tag)
+            .exclude(tags=self.site_tag)
+            .values_list("device_type_id", flat=True)
+        )
+        for nbdevicetype in DeviceType.objects.filter(tags=_tag).select_related("manufacturer"):
             _devicetype = self.device_type(
                 model=nbdevicetype.model,
                 part_nbr=nbdevicetype.part_number,
@@ -132,6 +146,8 @@ class NautobotAdapter(Adapter):
                 comments=nbdevicetype.comments,
                 u_height=nbdevicetype.u_height,
             )
+            if nbdevicetype.id in devicetypes_used_elsewhere:
+                _devicetype.model_flags = DiffSyncModelFlags.SKIP_UNMATCHED_DST
             self.add(_devicetype)
 
     def load_interfacetemplates(self):
@@ -156,7 +172,7 @@ class NautobotAdapter(Adapter):
             _interface = self.interface(
                 name=nbinterface.name,
                 device=nbinterface.device.name,
-                site=nbinterface.device.location.name,
+                site=self.site,
                 description=nbinterface.description,
                 gbic_vendor=nbinterface.custom_field_data.get("gbic_vendor", ""),
                 gbic_type=nbinterface.custom_field_data.get("gbic_type", ""),
@@ -164,7 +180,7 @@ class NautobotAdapter(Adapter):
                 gbic_model=nbinterface.custom_field_data.get("gbic_model", ""),
                 state=state,
                 type=nbinterface.type,
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
             )
             self.add(_interface)
 
@@ -187,10 +203,10 @@ class NautobotAdapter(Adapter):
                 device_role=nbdevice.role.name,
                 serial=nbdevice.serial,
                 comments=nbdevice.comments,
-                site=nbdevice.location.name,
+                site=self.site,
                 node_id=nbdevice.custom_field_data["aci_node_id"],
                 pod_id=nbdevice.custom_field_data["aci_pod_id"],
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
                 controller_group=(
                     nbdevice.controller_managed_device_group.name if nbdevice.controller_managed_device_group else ""
                 ),
@@ -221,7 +237,7 @@ class NautobotAdapter(Adapter):
                 device=device_name,
                 interface=interface_name,
                 site=self.site,
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
             )
             self.add(_ipaddress)
 
@@ -247,7 +263,7 @@ class NautobotAdapter(Adapter):
                 tenant=nbprefix.tenant.name if nbprefix.tenant else None,
                 vrf=vrf,
                 vrf_tenant=vrf_tenant,
-                site_tag=self.site,
+                site_tag=self.site_tag.name,
             )
             self.add(_prefix)
 

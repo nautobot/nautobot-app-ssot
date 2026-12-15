@@ -8,10 +8,13 @@ import yaml
 from diffsync import Adapter
 from diffsync.exceptions import ObjectAlreadyExists, ObjectNotFound
 from django.conf import settings
+from django.core.exceptions import NON_FIELD_ERRORS
 from nautobot.extras.choices import CustomFieldFilterLogicChoices, JobExecutionType
 from nautobot.extras.datasources.git import ensure_git_repository
 from nautobot.extras.models import GitRepository
+from nautobot.extras.registry import registry
 
+from nautobot_ssot.integrations.bootstrap.constants import DEFAULT_COLOR, YAML_EXTENSIONS
 from nautobot_ssot.integrations.bootstrap.diffsync.models.bootstrap import (  # noqa: F401
     BootstrapCircuit,
     BootstrapCircuitTermination,
@@ -62,6 +65,58 @@ if validate_dlm_installed():
     from nautobot_ssot.integrations.bootstrap.diffsync.models.bootstrap import (  # noqa: F401
         BootstrapValidatedSoftware,
     )
+
+
+FIXTURES_PATH = "nautobot_ssot/integrations/bootstrap/fixtures"
+
+
+class BootstrapFileError(Exception):
+    """Raised when the Bootstrap YAML files are laid out in a way the loader can't use."""
+
+
+def read_bootstrap_files(directory_path, split_names):
+    """Read the Bootstrap YAML files in a directory into a dict keyed by file name.
+
+    Every top-level .yml or .yaml file is loaded under its name without the extension. Each name in
+    `split_names` may instead be a subdirectory that contains one file per top-level key. Those files
+    are merged into a single dict. Having both the file and the subdirectory for a name is an error.
+    """
+    data = {}
+    sources = {}
+    for filename in os.listdir(directory_path):
+        if filename.endswith(YAML_EXTENSIONS):
+            path = os.path.join(directory_path, filename)
+            with open(path, "r") as file:
+                yaml_data = yaml.safe_load(file)
+            variable_name = os.path.splitext(filename)[0]
+            data[variable_name] = yaml_data
+            sources[variable_name] = path
+
+    for name in split_names:
+        subdirectory = os.path.join(directory_path, name)
+        if not os.path.isdir(subdirectory):
+            continue
+        if name in sources:
+            raise BootstrapFileError(f"Found both {sources[name]} and {subdirectory}/. Use one or the other, not both.")
+        data[name] = read_split_directory(subdirectory)
+    return data
+
+
+def read_split_directory(directory_path):
+    """Read a directory of per-key YAML files into one dict, using each file name as the key."""
+    data = {}
+    sources = {}
+    for filename in sorted(os.listdir(directory_path)):
+        key, extension = os.path.splitext(filename)
+        path = os.path.join(directory_path, filename)
+        if extension not in YAML_EXTENSIONS or not os.path.isfile(path):
+            continue
+        if key in sources:
+            raise BootstrapFileError(f"Found both {sources[key]} and {path} for `{key}`. Keep only one.")
+        with open(path, "r") as file:
+            data[key] = yaml.safe_load(file)
+        sources[key] = path
+    return data
 
 
 class LabelMixin:
@@ -270,7 +325,7 @@ class BootstrapAdapter(Adapter, LabelMixin):
         except ObjectNotFound:
             new_tenant_group = self.tenant_group(
                 name=bs_tenant_group["name"],
-                parent=bs_tenant_group["parent"] if not None else None,
+                parent=bs_tenant_group.get("parent") or None,
                 description=bs_tenant_group["description"],
                 system_of_record=os.getenv("SYSTEM_OF_RECORD", "Bootstrap"),
             )
@@ -287,7 +342,7 @@ class BootstrapAdapter(Adapter, LabelMixin):
         except ObjectNotFound:
             new_tenant = self.tenant(
                 name=bs_tenant["name"],
-                tenant_group=bs_tenant["tenant_group"] if not None else None,
+                tenant_group=bs_tenant.get("tenant_group") or None,
                 description=bs_tenant["description"],
                 tags=bs_tenant["tags"],
                 system_of_record=os.getenv("SYSTEM_OF_RECORD", "Bootstrap"),
@@ -312,7 +367,7 @@ class BootstrapAdapter(Adapter, LabelMixin):
                 name=bs_role["name"],
                 weight=bs_role["weight"],
                 description=bs_role["description"],
-                color=bs_role["color"] if not None else "9e9e9e",
+                color=bs_role.get("color") or DEFAULT_COLOR,
                 content_types=_content_types,
                 system_of_record=os.getenv("SYSTEM_OF_RECORD", "Bootstrap"),
             )
@@ -374,7 +429,7 @@ class BootstrapAdapter(Adapter, LabelMixin):
             new_location_type = self.location_type(
                 name=bs_location_type["name"],
                 parent=_parent,
-                nestable=bs_location_type["nestable"],
+                nestable=bs_location_type.get("nestable") or False,
                 description=bs_location_type["description"],
                 content_types=_content_types,
                 system_of_record=os.getenv("SYSTEM_OF_RECORD", "Bootstrap"),
@@ -394,7 +449,7 @@ class BootstrapAdapter(Adapter, LabelMixin):
                 _parent = bs_location["parent"]
             else:
                 _parent = None
-            if bs_location["tenant"]:
+            if bs_location.get("tenant"):
                 _tenant = bs_location["tenant"]
             else:
                 _tenant = None
@@ -403,19 +458,19 @@ class BootstrapAdapter(Adapter, LabelMixin):
                 location_type=bs_location["location_type"],
                 parent=_parent,
                 status=bs_location["status"],
-                facility=bs_location["facility"],
-                asn=bs_location["asn"],
-                time_zone=bs_location["time_zone"],
-                description=bs_location["description"],
+                facility=bs_location.get("facility") or "",
+                asn=bs_location.get("asn"),
+                time_zone=bs_location.get("time_zone") or "",
+                description=bs_location.get("description") or "",
                 tenant=_tenant,
-                physical_address=bs_location["physical_address"],
-                shipping_address=bs_location["shipping_address"],
-                latitude=bs_location["latitude"],
-                longitude=bs_location["longitude"],
-                contact_name=bs_location["contact_name"],
-                contact_phone=bs_location["contact_phone"],
-                contact_email=bs_location["contact_email"],
-                tags=bs_location["tags"],
+                physical_address=bs_location.get("physical_address") or "",
+                shipping_address=bs_location.get("shipping_address") or "",
+                latitude=bs_location.get("latitude"),
+                longitude=bs_location.get("longitude"),
+                contact_name=bs_location.get("contact_name") or "",
+                contact_phone=bs_location.get("contact_phone") or "",
+                contact_email=bs_location.get("contact_email") or "",
+                tags=bs_location.get("tags") or [],
                 system_of_record=os.getenv("SYSTEM_OF_RECORD", "Bootstrap"),
             )
             self.add(new_location)
@@ -757,12 +812,25 @@ class BootstrapAdapter(Adapter, LabelMixin):
             self.job.logger.debug(f"Loading Bootstrap Secret: {bs_secret}")
 
         bs_secret = self.load_branch_values(item_type="secret", original_item=bs_secret)
-        if bs_secret["provider"] == "environment-variable":
-            params = {"variable": bs_secret["parameters"]["variable"]}
-        elif bs_secret["provider"] == "text-file":
-            params = {"variable": bs_secret["parameters"]["path"]}
-        else:
-            self.job.logger.warning(f"Secret: {bs_secret} is not formatted correctly in the yaml file.")
+        provider = registry["secrets_providers"].get(bs_secret.get("provider"))
+        if provider is None:
+            self.job.logger.warning(
+                f"Secret {bs_secret.get('name')} uses secrets provider {bs_secret.get('provider')}, "
+                "which is not installed in Nautobot; skipping it."
+            )
+            return
+        # Blank parameters are dropped, so `path:` left empty for an environment-variable secret is not stored.
+        params = {key: value for key, value in (bs_secret.get("parameters") or {}).items() if value not in (None, "")}
+        parameters_form = provider.ParametersForm(params)
+        if not parameters_form.is_valid():
+            errors = "; ".join(
+                " ".join(messages) if field == NON_FIELD_ERRORS else f"{field}: {' '.join(messages)}"
+                for field, messages in parameters_form.errors.items()
+            )
+            self.job.logger.warning(
+                f"Secret {bs_secret.get('name')} has invalid parameters for secrets provider "
+                f"{bs_secret.get('provider')} ({errors}); skipping it."
+            )
             return
 
         try:
@@ -911,7 +979,7 @@ class BootstrapAdapter(Adapter, LabelMixin):
         except ObjectNotFound:
             _new_tag = self.tag(
                 name=tag["name"],
-                color=tag["color"] if not None else "9e9e9e",
+                color=tag.get("color") or DEFAULT_COLOR,
                 content_types=_content_types,
                 description=tag["description"],
                 system_of_record=os.getenv("SYSTEM_OF_RECORD", "Bootstrap"),
@@ -1069,7 +1137,7 @@ class BootstrapAdapter(Adapter, LabelMixin):
                 download_url=software_image["download_url"],
                 image_file_checksum=software_image["image_file_checksum"],
                 hashing_algorithm=_hashing_algorithm,
-                default_image=software_image["default_image"] if not None else False,
+                default_image=software_image.get("default_image") or False,
                 tags=software_image["tags"],
                 system_of_record=os.getenv("SYSTEM_OF_RECORD", "Bootstrap"),
             )
@@ -1148,7 +1216,9 @@ class BootstrapAdapter(Adapter, LabelMixin):
 
     def load(self):
         """Load data from Bootstrap into DiffSync models."""
-        environment_label = settings.PLUGINS_CONFIG["nautobot_ssot"]["bootstrap_nautobot_environment_branch"]
+        environment_label = settings.PLUGINS_CONFIG.get("nautobot_ssot", {}).get(
+            "bootstrap_nautobot_environment_branch", "develop"
+        )
 
         if is_running_tests():
             load_type = "file"
@@ -1160,20 +1230,9 @@ class BootstrapAdapter(Adapter, LabelMixin):
         global global_settings
         global_settings = None
 
+        directory_path = None
         if load_type == "file":
-            directory_path = "nautobot_ssot/integrations/bootstrap/fixtures"
-            # generates a variable for each file in fixtures named the same as the file name less .yaml
-            for filename in os.listdir(directory_path):
-                if filename.endswith(".yaml") or filename.endswith(".yml"):
-                    with open(os.path.join(directory_path, filename), "r") as file:
-                        yaml_data = yaml.safe_load(file)
-                    variable_name = os.path.splitext(filename)[0]
-                    globals()[variable_name] = yaml_data
-
-            branch_vars = globals()[environment_label]
-            self.branch_vars = branch_vars
-            global_settings = globals().get("global_settings")
-
+            directory_path = FIXTURES_PATH
         elif load_type == "git":
             repo = GitRepository.objects.filter(
                 name__icontains="Bootstrap",
@@ -1191,17 +1250,17 @@ class BootstrapAdapter(Adapter, LabelMixin):
                 self.job.logger.info(f"Parsing the {repo.name} GitRepository.")
                 os.chdir(f"{repo.filesystem_path}")
                 directory_path = "./"
-                # generates a variable for each file in fixtures named the same as the file name less .yaml
-                for filename in os.listdir("./"):
-                    if filename.endswith(".yaml") or filename.endswith(".yml"):
-                        with open(os.path.join(directory_path, filename), "r") as file:
-                            yaml_data = yaml.safe_load(file)
-                        variable_name = os.path.splitext(filename)[0]
-                        globals()[variable_name] = yaml_data
 
-                branch_vars = globals()[environment_label]
-                self.branch_vars = branch_vars
-                global_settings = globals().get("global_settings")
+        if directory_path is not None:
+            try:
+                bootstrap_data = read_bootstrap_files(directory_path, ["global_settings", environment_label])
+            except BootstrapFileError as err:
+                self.job.logger.error(str(err))
+                raise
+            # Create a module-level variable for each file, named after the file without its extension.
+            globals().update(bootstrap_data)
+            self.branch_vars = globals()[environment_label]
+            global_settings = globals().get("global_settings")
 
         # Ensure global_settings is loaded
         if global_settings is None:

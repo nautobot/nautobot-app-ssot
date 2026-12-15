@@ -26,15 +26,21 @@ From Device42 into Nautobot, it synchronizes the following objects:
 
 Once the app is installed and configured, you will be able to perform a data import from Device42 into Nautobot. From the Nautobot SSoT Dashboard view (`/plugins/ssot/`), Device42 will show as a Data Source.
 
-![Dashboard View](../../images/device42_dashboard.png)
+![Dashboard View](../../images/device42_dashboard_light.png#only-light){ .on-glb }
+![Dashboard View](../../images/device42_dashboard_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/`"
 
 From the Dashboard, you can also view more information about the App by clicking on the Device42 link and see the Detail view. This view will show the mappings of Device42 objects to Nautobot objects, the sync history, and other configuration details for the App:
 
-![Detail View](../../images/device42_detail-view.png)
+![Detail View](../../images/device42_detail-view_light.png#only-light){ .on-glb }
+![Detail View](../../images/device42_detail-view_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/data-sources/nautobot_ssot.integrations.device42.jobs.Device42DataSource/`"
 
-To start the synchronization, simply select the ExternalIntegration that corresponds to your desired instance and then click the `Sync Now` button on the Dashboard to start the Job. You should be presented with the Job form below:
+To start the synchronization, click the `Sync` button on the Dashboard (or `Sync Now` on the Detail view). You should be presented with the Job form below, where you select the ExternalIntegration that corresponds to your desired instance as the `Device42 Instance`:
 
-![Job Form](../../images/device42_job-form.png)
+![Job Form](../../images/device42_job-form_light.png#only-light){ .on-glb }
+![Job Form](../../images/device42_job-form_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/jobs/<id>/run/`"
 
 > As of SSoT 3.2.0 you now have the option to define the LocationType to use for imported Buildings. If unspecifed in the Job form it will resort to using the Site LocationType as it did previously.
 

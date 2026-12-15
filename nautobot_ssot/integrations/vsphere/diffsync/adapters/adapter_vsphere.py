@@ -16,6 +16,7 @@ from nautobot_ssot.integrations.vsphere.diffsync.models.vsphere import (
     VirtualMachineModel,
     VMInterfaceModel,
 )
+from nautobot_ssot.utils.name_filter import NameFilter
 
 
 def deduce_network_from_ip(ip: str, subnet_mask: str) -> str:
@@ -93,7 +94,7 @@ class VsphereDiffSync(Adapter):
 
     top_level = ["tag", "prefix", "clustergroup", "virtual_machine", "ip_address"]
 
-    def __init__(self, *args, job=None, sync=None, client, config, cluster_filters, **kwargs):
+    def __init__(self, *args, job=None, sync=None, client, config, cluster_filters, vm_name_filter=None, **kwargs):
         """Initialize the vSphereDiffSync."""
         super().__init__(*args, **kwargs)
         self.job = job
@@ -101,6 +102,7 @@ class VsphereDiffSync(Adapter):
         self.client = client
         self.config = config
         self.cluster_filters = cluster_filters
+        self.vm_name_filter = vm_name_filter or NameFilter()
         self.ip_address_map = {}
         # Example Tag Map Format:
         # [
@@ -174,6 +176,11 @@ class VsphereDiffSync(Adapter):
         self.job.log_debug(message=f"Loading VirtualMachines from Cluster {cluster}: {virtual_machines}")
 
         for virtual_machine in virtual_machines:
+            if not self.vm_name_filter.matches(virtual_machine["name"]):
+                self.job.log_debug(
+                    message=f"Skipping Virtual Machine {virtual_machine['name']} due to the name filter."
+                )
+                continue
             vm_id = virtual_machine["vm"]
             virtual_machine_details = self.client.get_vm_details(vm_id).json()["value"]
             self.job.log_debug(message=f"Virtual Machine Details: {virtual_machine_details}")
@@ -370,6 +377,11 @@ class VsphereDiffSync(Adapter):
         default_diffsync_clustergroup.add_child(default_diffsync_cluster)
         virtual_machines = self.client.get_vms().json()["value"]
         for virtual_machine in virtual_machines:
+            if not self.vm_name_filter.matches(virtual_machine["name"]):
+                self.job.log_debug(
+                    message=f"Skipping Virtual Machine {virtual_machine['name']} due to the name filter."
+                )
+                continue
             vm_id = virtual_machine["vm"]
             virtual_machine_details = self.client.get_vm_details(vm_id).json()["value"]
             self.job.log_debug(message=f"Virtual Machine Details: {virtual_machine_details}")

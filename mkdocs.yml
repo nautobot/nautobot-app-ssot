@@ -160,6 +160,7 @@ nav:
       - Compatibility Matrix: "admin/compatibility_matrix.md"
       - Release Notes:
           - "admin/release_notes/index.md"
+          - v4.9: "admin/release_notes/version_4.9.md"
           - v4.8: "admin/release_notes/version_4.8.md"
           - v4.7: "admin/release_notes/version_4.7.md"
           - v4.6: "admin/release_notes/version_4.6.md"
@@ -202,7 +203,10 @@ nav:
       - Upgrading from SSoT 2.x to 3.x: "dev/upgrade.md"
       - Extending the App: "dev/extending.md"
       - ObjectMetadata-Backed Fields: "dev/contrib_object_metadata.md"
+      - Creating a New SSoT App: "dev/new_app.md"
       - Developing Jobs: "dev/jobs.md"
+      - Best Practices: "dev/best_practices.md"
+      - Testing Integrations: "dev/testing.md"
       - Debugging Jobs: "dev/debugging.md"
       - Contributing to the App: "dev/contributing.md"
       - Development Environment: "dev/dev_environment.md"

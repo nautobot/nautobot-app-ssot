@@ -8,6 +8,7 @@ from nautobot.core.signals import nautobot_database_ready
 from nautobot.extras.choices import CustomFieldTypeChoices
 
 from nautobot_ssot.integrations.aci.constant import PLUGIN_CFG
+from nautobot_ssot.integrations.aci.diffsync.utils import get_site_tag_name
 
 logger = logging.getLogger("nautobot.ssot.aci")
 
@@ -46,10 +47,13 @@ def aci_create_tag(apps, **kwargs):
     apics = PLUGIN_CFG.get("apics")
     if apics:
         for key in apics:
-            if ("SITE" in key or "STAGE" in key) and not tag.objects.filter(name=apics[key]).exists():
+            if "SITE" not in key and "STAGE" not in key:
+                continue
+            tag_name = get_site_tag_name(apics[key]) if "SITE" in key else apics[key]
+            if not tag.objects.filter(name=tag_name).exists():
                 _ensure_tag(
                     apps=apps,
-                    name=apics[key],
+                    name=tag_name,
                     color="".join([random.choice("ABCDEF0123456789") for i in range(6)]),  # noqa: S311
                 )
 

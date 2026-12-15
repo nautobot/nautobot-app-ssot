@@ -40,18 +40,20 @@ class LibrenmsAdapter(Adapter):
 
     top_level = ["location", "device"]
 
-    def __init__(self, *args, job=None, sync=None, librenms_api: LibreNMSApi, **kwargs):
+    def __init__(self, *args, job=None, sync=None, librenms_api: LibreNMSApi, device_group: str = None, **kwargs):
         """Initialize LibreNMS.
 
         Args:
             job (object, optional): LibreNMS job. Defaults to None.
             sync (object, optional): LibreNMS DiffSync. Defaults to None.
-            client (object): LibreNMS API client connection object.
+            librenms_api (LibreNMSApi): LibreNMS API client connection object.
+            device_group (str, optional): Only load Devices in this LibreNMS device group. Defaults to None.
         """
         super().__init__(*args, **kwargs)
         self.job = job
         self.sync = sync
         self.lnms_api = librenms_api
+        self.device_group = device_group
         self.failed_import_devices = []
         # Read once per sync so both adapters and ensure_platform agree within a run.
         self.consolidated_platforms = bool(PLUGIN_CFG.get("librenms_consolidated_platforms", False))
@@ -263,6 +265,21 @@ class LibrenmsAdapter(Adapter):
         else:
             self.job.logger.warning(f'Device {device[hostname_field]} is "ping-only". Skipping.')
 
+    def get_devices(self):
+        """Get Devices from LibreNMS, limited to the device group when one is set.
+
+        Returns:
+            dict: Devices response with `count` and `devices` keys.
+        """
+        if not self.device_group:
+            return self.lnms_api.get_librenms_devices()
+        members = self.lnms_api.get_librenms_devices_by_device_group(self.device_group)
+        devices = []
+        for member in members["devices"]:
+            devices.extend(self.lnms_api.get_librenms_device(member["device_id"])["devices"])
+        self.job.logger.info(f'Limiting the sync to the {len(devices)} Devices in device group "{self.device_group}".')
+        return {"count": len(devices), "devices": devices}
+
     def load(self):
         """Load data from LibreNMS into DiffSync models."""
         # Pick up NETWORK_DRIVERS / librenms_network_driver_map edits per sync.
@@ -279,7 +296,7 @@ class LibrenmsAdapter(Adapter):
                 "Set librenms_consolidated_platforms to share Platforms with device-onboarding."
             )
 
-        all_devices = self.lnms_api.get_librenms_devices()
+        all_devices = self.get_devices()
 
         self.job.logger.info(f'Loading {all_devices["count"]} Devices from LibreNMS.')
 
@@ -308,11 +325,17 @@ class LibrenmsAdapter(Adapter):
                 self.job.logger.info("There weren't any failed device loads. Congratulations!")
 
         if self.job.sync_locations:
-            all_locations = self.lnms_api.get_librenms_locations()
+            locations = self.lnms_api.get_librenms_locations()["locations"]
+            if self.device_group:
+                # Only the Locations used by the device group's Devices.
+                group_locations = {
+                    _device.get("location") for _device in all_devices["devices"] if isinstance(_device, dict)
+                }
+                locations = [_location for _location in locations if _location["location"] in group_locations]
 
-            self.job.logger.info(f'Loading {all_locations["count"]} Locations from LibreNMS.')
+            self.job.logger.info(f"Loading {len(locations)} Locations from LibreNMS.")
 
-            for _location in all_locations["locations"]:
+            for _location in locations:
                 self.load_location(location=_location)
         else:
             self.job.logger.info("Location Sync Disabled. Skipping loading locations.")

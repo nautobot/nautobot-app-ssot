@@ -11,7 +11,7 @@ from nautobot_ssot.integrations.ipfabric.bulk_writes import PendingWrites
 from nautobot_ssot.integrations.ipfabric.diffsync import diffsync_models
 from nautobot_ssot.integrations.ipfabric.diffsync.adapter_nautobot import NautobotDiffSync
 from nautobot_ssot.integrations.ipfabric.signals import nautobot_database_ready_callback
-from nautobot_ssot.integrations.ipfabric.sync_scope import SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY
 from nautobot_ssot.integrations.ipfabric.utilities import nbutils
 from nautobot_ssot.integrations.ipfabric.writers import BatchedWriter, ImmediateWriter
 from nautobot_ssot.tests.ipfabric.supporting_objects import SupportingObjectTestCase, addresses_of
@@ -140,7 +140,7 @@ class TestReadingTheChosenNamespace(SupportingObjectTestCase):
             sync=None,
             sync_ipfabric_tagged_only=False,
             location_filter=None,
-            scope=SyncScope(["locations", "interfaces", "ip_addresses", "vrfs", "prefixes"]),
+            scope=REGISTRY.scope(["locations", "interfaces", "ip_addresses", "vrfs", "prefixes"]),
             tenant=None,
         )
 

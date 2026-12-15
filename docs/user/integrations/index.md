@@ -1,20 +1,22 @@
 # Integrations
 
-This Nautobot app supports the following integrations:
+This Nautobot app supports the following integrations. A Data Source job syncs data from the system into Nautobot, and a Data Target job syncs data from Nautobot into the system.
 
-- [Cisco ACI](./aci.md)
-- [Bootstrap](./bootstrap.md)
-- [Arista CloudVision](./aristacv.md)
-- [Cisco SD-WAN](./cisco_sdwan.md)
-- [Citrix ADM](./citrix_adm.md)
-- [Device42](./device42.md)
-- [Cisco DNA Center](./dna_center.md)
-- [Infoblox](./infoblox.md)
-- [IPFabric](./ipfabric.md)
-- [Itential](./itential.md)
-- [LibreNMS](./librenms.md)
-- [Cisco Meraki](./meraki.md)
-- [ServiceNow](./servicenow.md)
-- [Slurpit](./slurpit.md)
-- [SolarWinds](./solarwinds.md)
-- [vSphere](./vsphere.md)
+| Integration                         | Into Nautobot (Data Source) | Out of Nautobot (Data Target) |
+| ----------------------------------- | :-------------------------: | :---------------------------: |
+| [Cisco ACI](./aci.md)               |             Yes             |               No              |
+| [Bootstrap](./bootstrap.md)         |             Yes             |               No              |
+| [Cisco SD-WAN](./cisco_sdwan.md)    |             Yes             |               No              |
+| [Citrix ADM](./citrix_adm.md)       |             Yes             |               No              |
+| [Arista CloudVision](./aristacv.md) |             Yes             |              Yes              |
+| [Device42](./device42.md)           |             Yes             |               No              |
+| [Cisco DNA Center](./dna_center.md) |             Yes             |               No              |
+| [Infoblox](./infoblox.md)           |             Yes             |              Yes              |
+| [IPFabric](./ipfabric.md)           |             Yes             |               No              |
+| [Itential](./itential.md)           |              No             |              Yes              |
+| [LibreNMS](./librenms.md)           |             Yes             |              Yes              |
+| [Cisco Meraki](./meraki.md)         |             Yes             |               No              |
+| [ServiceNow](./servicenow.md)       |              No             |              Yes              |
+| [Slurpit](./slurpit.md)             |             Yes             |               No              |
+| [SolarWinds](./solarwinds.md)       |             Yes             |               No              |
+| [vSphere](./vsphere.md)             |             Yes             |               No              |

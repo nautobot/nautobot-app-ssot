@@ -116,6 +116,37 @@ class TestMerakiAdapterTestCase(TestCase):
         networks = self.meraki.get_all("network")
         self.assertEqual(len(networks), 0)
 
+    def test_load_networks_skips_networks_without_devices(self):
+        """Networks without any Devices are not loaded, so empty Locations are not created."""
+        empty_network = {"id": "N_EMPTY", "name": "Empty", "timeZone": "UTC", "notes": "", "tags": []}
+        self.meraki_client.get_org_networks.return_value = [*fix.GET_ORG_NETWORKS_SENT_FIXTURE, empty_network]
+        self.meraki.load_networks()
+        self.assertEqual(
+            {f"{net['name']}__None" for net in fix.GET_ORG_NETWORKS_SENT_FIXTURE},
+            {net.get_unique_id() for net in self.meraki.get_all("network")},
+        )
+        self.job.logger.debug.assert_any_call("Network Empty has no named Devices, skipping.")
+
+    def test_load_networks_skips_networks_with_only_unnamed_devices(self):
+        """A network whose only Device has no name is not loaded, because that Device is not loaded either."""
+        unnamed_network = {"id": "N_UNNAMED", "name": "Unnamed", "timeZone": "UTC", "notes": "", "tags": []}
+        self.meraki_client.get_org_networks.return_value = [unnamed_network]
+        self.meraki.load_networks(devices=[{"name": "", "serial": "ABCD-EF12-3456", "networkId": "N_UNNAMED"}])
+        self.assertEqual(len(self.meraki.get_all("network")), 0)
+
+    def test_load_networks_with_given_devices(self):
+        """The Devices passed in decide which networks are loaded."""
+        self.meraki.load_networks(devices=[])
+        self.assertEqual(len(self.meraki.get_all("network")), 0)
+
+    def test_load_retrieves_devices_once(self):
+        """load() retrieves the Organization's Devices once and uses them for both networks and Devices."""
+        self.meraki_client.get_org_devices.reset_mock()
+        meraki = MerakiAdapter(job=self.job, sync=None, client=self.meraki_client)
+        meraki.load()
+        self.meraki_client.get_org_devices.assert_called_once()
+        self.assertEqual(len(meraki.get_all("network")), len(fix.GET_ORG_NETWORKS_SENT_FIXTURE))
+
     def test_load_networks_with_parent_loctype_and_location(self):
         """Test loading of Meraki networks when network_loctype has a parent."""
         region_loctype = LocationType.objects.get_or_create(name="Region")[0]
@@ -152,6 +183,56 @@ class TestMerakiAdapterTestCase(TestCase):
             {net.get_unique_id() for net in self.meraki.get_all("network")},
         )
 
+    def test_load_networks_with_location_map_only(self):
+        """Test loading of Meraki networks when only location_map is defined on the job."""
+        region_loctype = LocationType.objects.get_or_create(name="Region")[0]
+        self.job.network_loctype.parent = region_loctype
+        self.job.network_loctype.validated_save()
+        self.job.parent_location = None
+        self.job.location_map = {"Lab": {"parent": "EU"}, "HQ": {"name": "New York", "parent": "US"}}
+
+        self.meraki.load_networks()
+
+        self.assertEqual(
+            {"Lab__EU", "New York__US"},
+            {net.get_unique_id() for net in self.meraki.get_all("network")},
+        )
+
+    def test_load_networks_with_parent_location_and_partial_location_map(self):
+        """Test networks in location_map use mapped parent while others fall back to the default parent_location."""
+        region_loctype = LocationType.objects.get_or_create(name="Region")[0]
+        self.job.network_loctype.parent = region_loctype
+        self.job.network_loctype.validated_save()
+        us_region = Location.objects.get_or_create(name="US", location_type=region_loctype, status=self.status_active)[
+            0
+        ]
+        self.job.parent_location = us_region
+        self.job.location_map = {"Lab": {"name": "Paris", "parent": "EU"}}
+
+        self.meraki.load_networks()
+
+        self.assertEqual(
+            {"Paris__EU", "HQ__US"},
+            {net.get_unique_id() for net in self.meraki.get_all("network")},
+        )
+
+    def test_load_networks_missing_parent_logs_warning(self):
+        """Test a warning is logged when a network requires a parent but none is defined."""
+        region_loctype = LocationType.objects.get_or_create(name="Region")[0]
+        self.job.network_loctype.parent = region_loctype
+        self.job.network_loctype.validated_save()
+        self.job.parent_location = None
+        self.job.location_map = {"Lab": {"parent": "EU"}}
+        self.job.logger.warning.reset_mock()
+
+        self.meraki.load_networks()
+
+        self.assertEqual(
+            {"Lab__EU", "HQ__None"},
+            {net.get_unique_id() for net in self.meraki.get_all("network")},
+        )
+        self.job.logger.warning.assert_called_once()
+
     def test_load_devices_success(self):
         """Test successful loading of Meraki devices."""
         self.job.hostname_mapping = []
@@ -176,6 +257,13 @@ class TestMerakiAdapterTestCase(TestCase):
         self.job.logger.warning.calls[0].contains(
             message="Device serial ABCD-EF12-3456 is missing hostname so will be skipped."
         )
+
+    def test_load_devices_with_given_devices(self):
+        """Devices passed in are loaded without retrieving the Organization's Devices again."""
+        self.meraki_client.get_org_devices.reset_mock()
+        self.meraki.load_devices(devices=[{"name": "", "serial": "ABCD-EF12-3456"}])
+        self.meraki_client.get_org_devices.assert_not_called()
+        self.assertEqual(len(self.meraki.get_all("device")), 0)
 
     def test_duplicate_device_loading_error(self):
         """Validate error thrown when duplicate device attempts to be loaded."""
@@ -367,6 +455,9 @@ class TestMerakiAdapterTestCase(TestCase):
         ports = {port.get_unique_id() for port in self.meraki.get_all("port")}
         self.assertIn("Vlan1234__HQ01", ports)
 
+        svi = self.meraki.get("port", {"name": "Vlan1234", "device": "HQ01"})
+        self.assertEqual("My VLAN", svi.description)
+
         prefixes = {pf.get_unique_id() for pf in self.meraki.get_all("prefix")}
         self.assertIn("192.168.1.0/24__Global", prefixes)
 
@@ -406,6 +497,9 @@ class TestMerakiAdapterTestCase(TestCase):
         ports = {port.get_unique_id() for port in self.meraki.get_all("port")}
         self.assertIn("Vlan1__HQ01", ports)
 
+        svi = self.meraki.get("port", {"name": "Vlan1", "device": "HQ01"})
+        self.assertEqual("Single LAN (VLANs disabled in Meraki)", svi.description)
+
         prefixes = {pf.get_unique_id() for pf in self.meraki.get_all("prefix")}
         self.assertIn("192.168.50.0/24__Global", prefixes)
 
@@ -417,6 +511,54 @@ class TestMerakiAdapterTestCase(TestCase):
             {"address": "192.168.50.2", "device": "HQ01", "namespace": "Global", "port": "Vlan1"},
         )
         self.assertFalse(ipassignment.primary)
+
+    def test_load_firewall_ports_vlan_svi_without_name(self):
+        """SVI description falls back to an empty string when the Meraki VLAN has no name."""
+        mock_device = MagicMock()
+        mock_device.name = "HQ01"
+
+        self.job.sync_firewall_lan_ips = True
+        self.meraki.device_map = {"HQ01": fix.GET_ORG_DEVICES_FIXTURE[1]}
+
+        self.meraki_client.get_appliance_vlans_settings.return_value = fix.GET_APPLIANCE_VLANS_SETTINGS_TRUE_FIXTURE
+        self.meraki_client.get_appliance_vlans.return_value = [
+            {"id": "1234", "name": None, "subnet": "192.168.1.0/24", "applianceIp": "192.168.1.2"}
+        ]
+
+        self.meraki_client.get_management_ports.return_value = {}
+        self.meraki_client.get_uplink_settings.return_value = {}
+        self.meraki_client.get_appliance_switchports.return_value = []
+
+        self.meraki.load_firewall_ports(
+            device=mock_device,
+            serial="V4GD-ABDP-YVCK",
+            network_id="L_165471703274884707",
+            lan_ip=None,
+        )
+
+        svi = self.meraki.get("port", {"name": "Vlan1234", "device": "HQ01"})
+        self.assertEqual("", svi.description)
+
+    @override_settings(PLUGINS_CONFIG={"nautobot_ssot": {"meraki_allow_dhcp_mgmt_ips": False}})
+    def test_load_switch_ports_description_from_port_name(self):
+        """Switchport descriptions are sourced from the Meraki port name, defaulting to an empty string."""
+        mock_device = MagicMock()
+        mock_device.name = "Lab Switch"
+
+        self.meraki.device_map = {"Lab Switch": fix.GET_ORG_DEVICES_FIXTURE[2]}
+        self.meraki_client.get_management_ports.return_value = {}
+
+        self.meraki.load_switch_ports(
+            device=mock_device,
+            org_switchports=fix.GET_ORG_SWITCHPORTS_RECV_FIXTURE,
+            serial="N0BA-AWBF-DCWP",
+            lan_ip=None,
+        )
+
+        # Port 25 carries a name in the fixture, port 1 has an empty name, and port 3 has a null name.
+        self.assertEqual("Uplink to Core", self.meraki.get("port", {"name": "25", "device": "Lab Switch"}).description)
+        self.assertEqual("", self.meraki.get("port", {"name": "1", "device": "Lab Switch"}).description)
+        self.assertEqual("", self.meraki.get("port", {"name": "3", "device": "Lab Switch"}).description)
 
     @override_settings(PLUGINS_CONFIG={"nautobot_ssot": {"meraki_allow_dhcp_mgmt_ips": True}})
     def test_load_switch_with_dhcp_mgmt_ip(self):

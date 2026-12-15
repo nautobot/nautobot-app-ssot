@@ -14,11 +14,17 @@ pip install nautobot-ssot[citrix-adm]
 
 Access to your Citrix ADM instance is defined using the [ExternalIntegration](https://docs.nautobot.com/projects/core/en/stable/user-guide/platform-functionality/externalintegration/) model which allows you to utilize this integration with multiple instances concurrently. Please bear in mind that it will synchronize all data 1:1 with the specified instance to match exactly, meaning it will delete data missing from an instance. Each ExternalIntegration must specify a SecretsGroup with Secrets that contain the Citrix ADM Username and Password to authenticate with. You can find Secrets and SecretsGroups available under the Secrets menu.
 
-![Citrix ADM Username](../../images/citrix_adm_username.png)
+![Citrix ADM Username](../../images/citrix_adm_username_light.png#only-light){ .on-glb }
+![Citrix ADM Username](../../images/citrix_adm_username_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/secrets/<id>/edit/`"
 
-![Citrix ADM Password](../../images/citrix_adm_password.png)
+![Citrix ADM Password](../../images/citrix_adm_password_light.png#only-light){ .on-glb }
+![Citrix ADM Password](../../images/citrix_adm_password_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/secrets/<id>/edit/`"
 
-![Citrix ADM SecretsGroup](../../images/citrix_adm_secretsgroup.png)
+![Citrix ADM SecretsGroup](../../images/citrix_adm_secretsgroup_light.png#only-light){ .on-glb }
+![Citrix ADM SecretsGroup](../../images/citrix_adm_secretsgroup_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/secrets-groups/<id>/edit/`"
 
 The Secrets Group linked to the Citrix ADM ExternalIntegration must contain Secrets defined as per the below:
 
@@ -29,7 +35,9 @@ The Secrets Group linked to the Citrix ADM ExternalIntegration must contain Secr
 
 Once the SecretsGroup is created you'll need to create the ExternalIntegration. You'll find this under the Extensibility menu.
 
-![Citrix ADM ExternalIntegration](../../images/citrix_adm_externalintegration.png)
+![Citrix ADM ExternalIntegration](../../images/citrix_adm_externalintegration_light.png#only-light){ .on-glb }
+![Citrix ADM ExternalIntegration](../../images/citrix_adm_externalintegration_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/external-integrations/<id>/edit/`"
 
 > The only required portions are the Name, Remote URL, Verify SSL, and Secrets Group.
 

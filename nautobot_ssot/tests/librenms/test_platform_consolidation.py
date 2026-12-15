@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 from django.contrib.contenttypes.models import ContentType
+from django.utils.html import escape
 from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import Device as ORMDevice
 from nautobot.dcim.models import DeviceType, LocationType, Manufacturer, SoftwareImageFile, SoftwareVersion
@@ -35,6 +36,7 @@ from nautobot_ssot.integrations.librenms.platform_consolidation import (
     resolve_scope,
 )
 from nautobot_ssot.jobs.base import DataSource, DataTarget
+from nautobot_ssot.templatetags.render_diff import render_diff
 
 PLUGIN_CFG_PATH = "nautobot_ssot.integrations.librenms.constants.PLUGIN_CFG"
 CONSOLIDATION_CFG_PATH = "nautobot_ssot.integrations.librenms.platform_consolidation.PLUGIN_CFG"
@@ -701,6 +703,19 @@ class TestManufacturerRepair(ConsolidationTestCase):
         self.assertEqual(self.cisco.name, "Cisco")
         self.assertEqual(custom.name, "Acme Networks")
 
+    def test_leaves_vendors_that_differ_from_a_wrong_name_only_in_case_alone(self):
+        """`APC` matches the wrong name `apc` on a case-insensitive database such as MySQL."""
+        vendors = [Manufacturer.objects.create(name=name) for name in ("APC", "Generic", "Linux")]
+
+        consolidator = self.consolidator(repair_network_drivers=False, repair_manufacturers=True)
+        consolidator.run()
+
+        for vendor in vendors:
+            name = vendor.name
+            vendor.refresh_from_db()
+            self.assertEqual(vendor.name, name)
+            self.assertNotIn(vendor.pk, consolidator.manufacturer_plans)
+
     def test_phase_is_off_by_default(self):
         """Nothing happens unless the operator opts in."""
         wrong = Manufacturer.objects.create(name="airos")
@@ -807,8 +822,16 @@ class TestDiffReporting(ConsolidationTestCase):
             consolidator = self.consolidator(dry_run=True, repair_network_drivers=False, rename_legacy_platforms=True)
             consolidator.run()
 
-        entry = consolidator.as_diff()["dcim.platform"]["cisco.ios.ios"]
-        self.assertIn("already used", entry["refused"]["reason"])
+        diff = consolidator.as_diff()
+        entry = diff["dcim.platform"]["cisco.ios.ios"]
+        self.assertEqual(entry["+"], {})
+        self.assertEqual(entry["-"], {})
+        self.assertEqual(len(entry["refused"]), 1)
+        reason = next(iter(entry["refused"]))
+        self.assertIn("already used", reason)
+        html = render_diff(diff)
+        self.assertIn('<li class="diff-unchanged"><details open><summary>cisco.ios.ios</summary>', html)
+        self.assertIn(f'<li class="diff-unchanged">{escape(reason)}</li>', html)
 
     def test_unchanged_platforms_are_omitted(self):
         """Only rows with a planned action reach the diff."""
