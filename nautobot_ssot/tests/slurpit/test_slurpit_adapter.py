@@ -142,6 +142,32 @@ class SlurpitDiffSyncTestCase(TestCase):
             {interface.name for interface in self.slurpit.get_all("interface")},
         )
 
+    def test_loads_ipv6_interface_address(self):
+        assigned = self.slurpit.ipaddress_by_device["sandbox-xr__Loopback60"]
+        self.assertEqual([(ip["host"], ip["mask_length"]) for ip in assigned], [("2001:db8:10::1", 64)])
+
+    def test_filter_interfaces_mixed_ip_versions(self):
+        self.slurpit.filtered_networks = [
+            {"normalized_prefix": "10.0.0.0/8", "Vrf": None},
+            {"normalized_prefix": "2001:db8::/32", "Vrf": "blue"},
+        ]
+        interfaces = [{"IP": "2001:db8::1"}, {"IP": "10.1.1.1"}]
+        ipv6, ipv4 = self.slurpit.run_async(self.slurpit.filter_interfaces(interfaces))
+        self.assertEqual(ipv6["normalized_address"], "2001:db8::1/128")
+        self.assertEqual(ipv6["prefix"], "2001:db8::/32")
+        self.assertEqual(ipv6["vrf"], "blue")
+        self.assertEqual(ipv4["normalized_address"], "10.1.1.1/32")
+        self.assertEqual(ipv4["prefix"], "10.0.0.0/8")
+
+    def test_ipv6_address_without_prefix_is_a_host(self):
+        self.slurpit.filtered_networks = []
+        self.slurpit.planning_results = MagicMock(
+            return_value=[{"IP": "2001:db8:99::5", "hostname": "sandbox-xr", "Interface": "Loopback61"}]
+        )
+        self.slurpit.load_ip_addresses()
+        assigned = self.slurpit.ipaddress_by_device["sandbox-xr__Loopback61"]
+        self.assertEqual([(ip["host"], ip["mask_length"]) for ip in assigned], [("2001:db8:99::5", 128)])
+
     def test_primary_ip_from_device_address(self):
         """Test the device `address` field is used to set the primary IP of the device."""
         self.assertEqual(
@@ -203,7 +229,7 @@ class SlurpitAdapterHelpersTestCase(TestCase):
 
         self.assertEqual(INTERFACES_FIXTURE, self.slurpit.planning_results("interfaces"))
         self.client.planning.search_plannings.assert_awaited_once_with(
-            {"planning_id": planning.id, "unique_results": True, "latest": True}, limit=30000
+            {"planning_id": planning.id, "unique_results": True, "latest": True}
         )
 
     def test_planning_results_unknown_planning(self):

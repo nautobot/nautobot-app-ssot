@@ -188,22 +188,23 @@ class SlurpitAdapter(Adapter):
 
         async def normalize_and_find_prefix(entry):
             address = entry.get("IP", "")
-            if address:
-                if isinstance(address, list):
-                    address = address[0]
-                if "/" not in address:
-                    address = f"{address}/32"
-            else:
+            if not address:
                 return None
+            if isinstance(address, list):
+                address = address[0]
 
             try:
+                if "/" not in address:
+                    # An address without a prefix length is a single host: /32 for IPv4 or /128 for IPv6.
+                    address = f"{address}/{ipaddress.ip_address(address).max_prefixlen}"
                 network = ipaddress.ip_network(address, strict=False)
                 entry["normalized_address"] = address
             except ValueError:
                 return None
 
             for prefix in precomputed_filtered_networks:
-                if network.subnet_of(prefix["network"]):
+                # subnet_of() raises TypeError when the two networks are different IP versions.
+                if network.version == prefix["network"].version and network.subnet_of(prefix["network"]):
                     entry["prefix"] = str(prefix["network"])
                     entry["vrf"] = prefix["Vrf"]
                     break
@@ -229,8 +230,8 @@ class SlurpitAdapter(Adapter):
             raise IndexError(f"No planning found for name: {planning_name}")
 
         search_data = {"planning_id": planning["id"], "unique_results": True, "latest": True}
-        # The SDK pages through the search results itself, 1000 rows at a time, and stops at `limit` rows.
-        results = self.run_async(self.client.planning.search_plannings(search_data, limit=30000))
+        # The SDK's default auto-pagination requests every page of results, 1000 rows at a time.
+        results = self.run_async(self.client.planning.search_plannings(search_data))
         return results if results else []
 
     # Data loading functions
@@ -511,7 +512,10 @@ class SlurpitAdapter(Adapter):
 
         for ip_address in ip_addresses:
             try:
-                mask_length = int(ip_address.get("prefix", "").split("/")[1]) if ip_address.get("prefix") else 32
+                if ip_address.get("prefix"):
+                    mask_length = int(ip_address["prefix"].split("/")[1])
+                else:
+                    mask_length = ipaddress.ip_interface(ip_address["normalized_address"]).max_prefixlen
                 data = {
                     "host": ip_address.get("normalized_address", "").split("/")[0],
                     "mask_length": mask_length,

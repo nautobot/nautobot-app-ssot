@@ -11,7 +11,7 @@ pip install nautobot-ssot[slurpit]
 ```
 
 !!! note
-    The integration requires a Slurpit version that reports each device's management address in the `address` field of the devices API (for example Slurpit 1.4.x). This address is used to set the device's primary IP in Nautobot. Older Slurpit versions that report it as `ipv4` still sync, but devices are created without a primary IP.
+    The integration requires a Slurpit version that reports each device's management address in the `address` field of the devices API (for example Slurpit 1.4.x). This address is used to set the device's primary IP in Nautobot. Older Slurpit versions that report it as `ipv4` may still sync, but devices are created without a primary IP. This hasn't been tested against an older Slurpit server.
 
 ## Configuration
 

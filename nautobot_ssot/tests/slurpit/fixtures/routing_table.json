@@ -462,5 +462,21 @@
         "timestamp": [
             "2024-11-13 21:09:01"
         ]
+    },
+    {
+        "Vrf": "",
+        "Protocol": "C",
+        "Network": "2001:db8:10::",
+        "Mask": "64",
+        "Distance": "",
+        "Metric": "",
+        "Type": "directly",
+        "Nexthop_ip": "connected",
+        "Nexthop_if": "Loopback60",
+        "Uptime": "4d04h",
+        "hostname": "sandbox-xr",
+        "timestamp": [
+            "2024-11-13 21:09:01"
+        ]
     }
 ]
