@@ -5,7 +5,7 @@ from django.apps import apps as global_apps
 from django.db.models.signals import post_migrate
 from nautobot.extras.choices import CustomFieldTypeChoices, RelationshipTypeChoices
 
-from nautobot_ssot.integrations.aristacv.utils.nautobot import get_config
+from nautobot_ssot.integrations.aristacv.utils.nautobot import get_config, verify_controller_platform, verify_platform
 
 
 # pylint: disable-next=unused-argument
@@ -108,9 +108,11 @@ def post_migrate_create_custom_fields(apps=global_apps, **kwargs):
             "label": "VXLAN Configured",
         },
     ]:
+        # These fields apply only to Arista devices, so they go on the Advanced tab of every Device. Devices that use
+        # the CloudVision Platform also show them in the CloudVision panel on the main tab.
         field, _ = CustomField.objects.update_or_create(
             key=device_cf_dict["key"],
-            defaults=device_cf_dict,
+            defaults={**device_cf_dict, "advanced_ui": True},
         )
         field.content_types.set([ContentType.objects.get_for_model(Device)])
 
@@ -125,20 +127,10 @@ def post_migrate_create_platform(apps=global_apps, **kwargs):
     """Callback function for post_migrate() -- create Arista Platform."""
     Platform = apps.get_model("dcim", "Platform")
     Manufacturer = apps.get_model("dcim", "Manufacturer")
-    Platform.objects.update_or_create(
-        name=get_config().platform_name,
-        defaults={
-            "napalm_driver": "eos",
-            "network_driver": "arista_eos",
-            "manufacturer": Manufacturer.objects.get(name="Arista"),
-        },
-    )
+    verify_platform(get_config().platform_name, Platform, Manufacturer)
 
     if get_config().create_controller:
-        Platform.objects.get_or_create(
-            name="Arista EOS-CloudVision",
-            manufacturer=Manufacturer.objects.get(name="Arista"),
-        )
+        verify_controller_platform(Platform, Manufacturer)
 
 
 def post_migrate_create_controller_relationship(apps=global_apps, **kwargs):

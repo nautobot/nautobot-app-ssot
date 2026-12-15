@@ -1,0 +1,1 @@
+Added the `Include Devices` and `Exclude Devices` options to the Arista CloudVision jobs to choose which devices are synced by hostname.
