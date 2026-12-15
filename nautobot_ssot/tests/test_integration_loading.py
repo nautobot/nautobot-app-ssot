@@ -9,7 +9,7 @@ from nautobot.apps.testing import TestCase
 import nautobot_ssot.api.urls as api_urls
 import nautobot_ssot.jobs as ssot_jobs
 import nautobot_ssot.urls as ssot_urls
-from nautobot_ssot import navigation
+from nautobot_ssot import navigation, template_content
 from nautobot_ssot.exceptions import JobException
 from nautobot_ssot.integrations.utils import each_enabled_integration_module
 
@@ -53,7 +53,7 @@ class TestJobsAddIntegrations(TestCase):
 
 
 class TestModuleAddIntegrations(TestCase):
-    """Tests for the navigation/urls/api-urls `_add_integrations()` hooks."""
+    """Tests for the navigation/urls/api-urls/template-content `_add_integrations()` hooks."""
 
     def test_module_add_integrations(self):
         """Each module appends the items/urlpatterns exposed by an enabled integration module."""
@@ -61,6 +61,7 @@ class TestModuleAddIntegrations(TestCase):
             ("navigation", navigation, "items", "nav_items"),
             ("urls", ssot_urls, "urlpatterns", "urlpatterns"),
             ("api.urls", api_urls, "urlpatterns", "urlpatterns"),
+            ("template_content", template_content, "template_extensions", "template_extensions"),
         ]
         for label, module, list_attr, fake_attr in cases:
             with self.subTest(module=label):

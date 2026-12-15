@@ -3,6 +3,7 @@
 from django.urls import reverse
 from nautobot.extras.plugins import TemplateExtension
 
+from nautobot_ssot.integrations.utils import each_enabled_integration_module
 from nautobot_ssot.models import Sync
 
 # pylint: disable=abstract-method
@@ -29,3 +30,11 @@ class JobResultSyncLink(TemplateExtension):
 
 
 template_extensions = [JobResultSyncLink]
+
+
+def _add_integrations():
+    for module in each_enabled_integration_module("template_content"):
+        template_extensions.extend(module.template_extensions)
+
+
+_add_integrations()

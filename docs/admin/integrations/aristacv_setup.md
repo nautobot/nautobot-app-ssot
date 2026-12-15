@@ -139,6 +139,8 @@ Upon installation, this integration creates the following custom fields in Nauto
 
 > While these contain the prefix "arista" in the custom field admin portal, when looking at them on a device the prefix is removed.
 
+These custom fields only apply to Arista devices, so they are shown on the Advanced tab of the Device detail page. On a Device whose Platform is the one set in `aristacv_platform_name`, a CloudVision panel on the main tab also shows every Device custom field whose key starts with `arista_`. Existing installs move the fields to the Advanced tab the next time `nautobot-server post_upgrade` runs.
+
 Other custom fields may need to be created by the user. When a sync is run and a system tag for a device in CloudVision is found without a corresponding custom field, the sync log will display a message. To have that data synced, a custom field must be created in the Admin UI using the given name in the message.
 
 ![Custom_Fields_Arista](../../images/aristacv-custom-fields.png)
