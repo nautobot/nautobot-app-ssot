@@ -106,6 +106,9 @@ class SyncScopeRegistry:
     def disabled_keys(self) -> Tuple[str, ...]:
         """Return the object types an administrator has denied for this Nautobot instance."""
         configured = self._settings().get(self.disabled_setting) or ()
+        if isinstance(configured, str):
+            # A single name given as a string would otherwise be read one character at a time and deny nothing.
+            configured = (configured,)
         return tuple(key for key in configured if key in self._by_key)
 
     def selectable_objects(self) -> Tuple[SyncableObject, ...]:
@@ -132,15 +135,16 @@ class SyncScopeRegistry:
     def scope_from_job_kwargs(self, kwargs: Mapping) -> "SyncScope":
         """Build a scope from a job's keyword arguments.
 
-        An object type missing from `kwargs` falls back to its default, so that a job run through the
-        API or a scheduled run created before a new object type existed still behaves as the form
-        would have.
+        An object type missing from `kwargs`, or passed as `None`, falls back to its default, so that a
+        job run through the API or a scheduled run created before a new object type existed still
+        behaves as the form would have.
         """
-        return self.scope(
-            syncable.key
-            for syncable in self.syncables
-            if kwargs.get(syncable.field_name, self.default_selection(syncable))
-        )
+        enabled = []
+        for syncable in self.syncables:
+            selected = kwargs.get(syncable.field_name)
+            if self.default_selection(syncable) if selected is None else selected:
+                enabled.append(syncable.key)
+        return self.scope(enabled)
 
 
 class SyncScope:

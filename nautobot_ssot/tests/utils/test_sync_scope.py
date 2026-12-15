@@ -21,7 +21,7 @@ REGISTRY = SyncScopeRegistry(
 )
 
 
-class RegistryTestCase(SimpleTestCase):
+class TestSyncScopeRegistry(SimpleTestCase):
     """Test the registration and what the registry derives from it."""
 
     def tearDown(self):
@@ -70,6 +70,11 @@ class RegistryTestCase(SimpleTestCase):
         self.assertNotIn("sync_racks", REGISTRY.form_fields())
         self.assertNotIn(RACKS, REGISTRY.selectable_objects())
 
+    def test_a_single_disabled_object_type_may_be_given_as_a_string(self):
+        """A string must deny that object type, not be read one character at a time and deny nothing."""
+        SETTINGS["toy_disabled_sync_objects"] = "racks"
+        self.assertEqual(REGISTRY.disabled_keys(), ("racks",))
+
     def test_unknown_disabled_object_types_are_ignored(self):
         """A typo in the deny list must not deny anything."""
         SETTINGS["toy_disabled_sync_objects"] = ["widgets"]
@@ -82,7 +87,7 @@ class RegistryTestCase(SimpleTestCase):
         self.assertEqual(REGISTRY.field_order(), ("sync_sites", "sync_racks", "sync_devices", "sync_cables"))
 
 
-class SyncScopeTestCase(SimpleTestCase):
+class TestSyncScope(SimpleTestCase):
     """Test resolving a selection into the scope a run works from."""
 
     def tearDown(self):
@@ -139,18 +144,25 @@ class SyncScopeTestCase(SimpleTestCase):
         self.assertEqual(repr(REGISTRY.scope(("sites",))), "SyncScope(sites)")
         self.assertEqual(repr(REGISTRY.scope(())), "SyncScope(nothing)")
 
-    def test_from_job_kwargs_reads_the_submitted_form(self):
+    def test_scope_from_job_kwargs_reads_the_submitted_form(self):
         scope = REGISTRY.scope_from_job_kwargs({"sync_sites": True, "sync_racks": False})
         self.assertTrue(scope.sites)
         self.assertFalse(scope.racks)
 
-    def test_from_job_kwargs_falls_back_to_defaults(self):
+    def test_scope_from_job_kwargs_falls_back_to_defaults(self):
         """A run created before an object type existed must behave as the form would now."""
         self.assertEqual(list(REGISTRY.scope_from_job_kwargs({})), ["sites", "racks", "devices"])
 
-    def test_from_job_kwargs_respects_configured_defaults(self):
+    def test_scope_from_job_kwargs_respects_configured_defaults(self):
         SETTINGS["toy_sync_cables"] = True
         self.assertTrue(REGISTRY.scope_from_job_kwargs({}).cables)
+
+    def test_scope_from_job_kwargs_treats_none_as_missing(self):
+        """An API call that sends `null` for an object type gets the default, not an unticked box."""
+        self.assertEqual(
+            list(REGISTRY.scope_from_job_kwargs({"sync_sites": None, "sync_racks": None})),
+            ["sites", "racks", "devices"],
+        )
 
     def test_disabled_object_types_are_dropped_from_a_submitted_scope(self):
         """A selection made through the API cannot get around the deny list."""
