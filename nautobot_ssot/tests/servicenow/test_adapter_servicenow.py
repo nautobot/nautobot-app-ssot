@@ -679,8 +679,10 @@ class ServiceNowDeleteQueueTestCase(TestCase):
         adapter.sync_complete(source=MagicMock(), diff=MagicMock())
         interface.delete.assert_called_once()
         device.delete.assert_called_once()
-        error = adapter.job.logger.error.call_args.args[0]
-        self.assertIn("interface record int123: HTTP 403 (Insufficient rights)", error)
+        record_error, summary = [call.args[0] for call in adapter.job.logger.error.call_args_list]
+        self.assertIn("interface record int123: HTTP 403 (Insufficient rights)", record_error)
+        self.assertIn("1 record(s) are still in ServiceNow", summary)
+        self.assertIn("interface int123", summary)
         self.assertEqual(adapter.objects_to_delete["interface"], [])
 
     def test_record_already_gone_is_logged_and_the_remaining_deletions_still_run(self):
@@ -694,6 +696,7 @@ class ServiceNowDeleteQueueTestCase(TestCase):
         device.delete.assert_called_once()
         warning = adapter.job.logger.warning.call_args.args[0]
         self.assertIn("interface record int123 was not deleted", warning)
+        adapter.job.logger.error.assert_not_called()
 
 
 class ServiceNowClientPaginationTestCase(TestCase):

@@ -51,6 +51,32 @@ def describe_http_error(error):
     return f"{summary} ({reason})" if reason else summary
 
 
+def written_record_mismatch(sn_record, written, logger):
+    """Return a message naming the first column that ServiceNow's response does not match, or None if all match.
+
+    Boolean values in `sn_record` are converted in place to ServiceNow's "true"/"false" before comparing.
+
+    Args:
+        sn_record (dict): Column values the sync wrote.
+        written (dict): The record ServiceNow returned for the write.
+        logger: Logger for an empty column missing from the response, which does not fail the write.
+
+    Returns:
+        str: A message naming the column, or None if ServiceNow returned every written value.
+    """
+    for key, value in sn_record.items():
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+            sn_record[key] = value
+        if key not in written:
+            if value:
+                return f"Column {key} written as {value} is missing from ServiceNow's response {written}"
+            logger.warning(f"Key {key} from SN record {sn_record} not found in result {written}")
+        elif value and value != written[key]:
+            return f"Value {value} from SN record {sn_record} does not match result {written[key]}"
+    return None
+
+
 def record_matches(record, criteria):
     """Whether a fetched ServiceNow record satisfies every column/value pair in `criteria`."""
     return all(
@@ -192,7 +218,8 @@ class ServiceNowCRUDMixin:
             raise ObjectNotCreated(str(error)) from error
         try:
             result = sn_resource.create(payload=sn_record)
-            object_id = result.one().get("sys_id")
+            created_record = result.one()
+            object_id = created_record.get("sys_id")
         except requests.exceptions.HTTPError as error:
             message = f"ServiceNow refused to create {cls.get_type()} {ids}: {describe_http_error(error)}"
             adapter.job.logger.error(message)
@@ -206,21 +233,12 @@ class ServiceNowCRUDMixin:
         # Remember the new record so that objects created later in this same run can reference it
         # without querying ServiceNow for something we just wrote.
         model.sys_id = object_id
-        adapter.register_sn_record(entry["table"], result.one())
+        adapter.register_sn_record(entry["table"], created_record)
 
-        for key in sn_record:
-            if key not in result.one():
-                adapter.job.logger.warning(f"Key {key} from SN record {sn_record} not found in result {result.one()}")
-            # Convert True/False to true/false before comparing
-            if isinstance(sn_record[key], bool):
-                sn_record[key] = "true" if sn_record[key] else "false"
-            if sn_record[key] and sn_record[key] != result.one()[key]:
-                adapter.job.logger.warning(
-                    f"Value {sn_record[key]} from SN record {sn_record} does not match result {result.one()[key]}"
-                )
-                raise ObjectNotCreated(
-                    f"Value {sn_record[key]} from SN record {sn_record} does not match result {result.one()[key]}"
-                )
+        message = written_record_mismatch(sn_record, created_record, adapter.job.logger)
+        if message:
+            adapter.job.logger.warning(message)
+            raise ObjectNotCreated(message)
 
         # adapter.job.logger.debug(f"Created {cls.get_type()} with sys_id {result['sys_id']}")
 
@@ -257,6 +275,13 @@ class ServiceNowCRUDMixin:
             )
             self.adapter.job.logger.error(message)
             raise ObjectNotUpdated(message) from error
+        except pysnow.exceptions.NoResults as error:
+            message = (
+                f"Unable to update {self.get_type()} {self.get_identifiers()}, because it is no longer in ServiceNow "
+                f"table {entry['table']}"
+            )
+            self.adapter.job.logger.error(message)
+            raise ObjectNotUpdated(message) from error
         except requests.exceptions.HTTPError as error:
             message = (
                 f"ServiceNow refused to update {self.get_type()} {self.get_identifiers()}: {describe_http_error(error)}"
@@ -265,36 +290,33 @@ class ServiceNowCRUDMixin:
             raise ObjectNotUpdated(message) from error
         if self.adapter.job.debug:
             self.adapter.job.logger.debug(f"Result of update: {updated_record}")
-        for key, value in sn_record.items():
-            if key not in result.one():
-                self.adapter.job.logger.warning(
-                    f"Key {key} from SN record {sn_record} not found in result {result.one()}"
-                )
-            # Convert True/False to true/false before comparing
-            if isinstance(value, bool):
-                value = "true" if value else "false"
-                sn_record[key] = value
-            if value and value != result.one()[key]:
-                self.adapter.job.logger.warning(
-                    f"Value {value} from SN record {sn_record} does not match result {result.one()[key]}"
-                )
-                raise ObjectNotUpdated(
-                    f"Value {value} from SN record {sn_record} does not match result {result.one()[key]}"
-                )
+        message = written_record_mismatch(sn_record, updated_record, self.adapter.job.logger)
+        if message:
+            self.adapter.job.logger.warning(message)
+            raise ObjectNotUpdated(message)
 
         super().update(attrs)
         return self
 
     def delete(self):
-        """Delete an existing instance in ServiceNow if it does not exist in Nautobot. This code adds the ServiceNow object to the objects_to_delete dict of lists. The actual delete occurs in the post-run method of adapter_servicenow.py."""
+        """Queue this record for deletion from ServiceNow, because it no longer exists in Nautobot.
+
+        The record is added to the adapter's `objects_to_delete`, and `sync_complete` deletes it at the end of the run.
+        A record that is already gone from ServiceNow is not queued.
+        """
         entry = self.adapter.mapping_data[self.get_type()]
         sn_resource = self.adapter.client.resource(api_path=f"/table/{entry['table']}")
         try:
-            query = self.map_data_to_sn_record(
-                data=self.get_identifiers(),
-                mapping_entry=entry,
-                context={**self.get_identifiers(), **self.get_attrs()},
-            )
+            # Every record loaded from ServiceNow has a sys_id, which identifies it exactly and, unlike the identifier
+            # values, cannot be read as query syntax.
+            if self.sys_id:
+                query = {"sys_id": self.sys_id}
+            else:
+                query = self.map_data_to_sn_record(
+                    data=self.get_identifiers(),
+                    mapping_entry=entry,
+                    context={**self.get_identifiers(), **self.get_attrs()},
+                )
         except ServiceNowReferenceError as error:
             # An unresolved reference would leave the query matching the wrong records, or none at all.
             self.adapter.record_unresolved_reference(error)
@@ -309,6 +331,14 @@ class ServiceNowCRUDMixin:
             )
             self.adapter.job.logger.error(message)
             raise ObjectNotDeleted(message) from error
+        except pysnow.exceptions.NoResults:
+            # The record is already gone, which is what the delete was for, so there is nothing to queue.
+            self.adapter.job.logger.warning(
+                f"{self._modelname} {self.get_identifiers()} was not deleted, because it is no longer in ServiceNow "
+                f"table {entry['table']}."
+            )
+            super().delete()
+            return self
         except requests.exceptions.HTTPError as error:
             message = (
                 f"ServiceNow refused to look up {self.get_type()} {self.get_identifiers()} for deletion: "
@@ -347,6 +377,9 @@ class Company(ServiceNowCRUDMixin, DiffSyncModel):
         Companies are loaded with the mapping's `table_query` (by default only those flagged as a manufacturer),
         so an existing company outside that filter looks new. Creating it would duplicate the record, or be
         refused by ServiceNow, on every sync; reporting it instead tells the operator what to change.
+
+        Raises:
+            ObjectNotCreated: If a company with this name already exists, or ServiceNow refuses the lookup for one.
         """
         table = adapter.mapping_data[cls.get_type()]["table"]
         try:

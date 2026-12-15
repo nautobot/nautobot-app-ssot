@@ -12,6 +12,8 @@ This integration provides the ability to synchronize basic data from Nautobot in
 
 Once the integration is installed and configured, from the Nautobot SSoT dashboard view (`/plugins/ssot/`), ServiceNow will be shown as a Data Target. You can click the **Sync** button to access a form view from which you can run the Nautobot-to-ServiceNow synchronization Job. Running the job will redirect you to a Nautobot **Job Result** view, from which you can access the **SSoT Sync Details** view to see detailed information about the outcome of the sync Job.
 
+Records to delete from ServiceNow are deleted at the end of the run, after the other changes. The **SSoT Sync Details** view counts them as deleted when they are queued, so if ServiceNow refuses any of them, the Job log has one error that lists the records ServiceNow refused to delete. The Job itself does not fail.
+
 ## Reference resolution and duplicate ServiceNow records
 
 Several of the synchronized fields are ServiceNow reference (foreign key) columns: a Device's `model_id` points at a record in `cmdb_hardware_product_model`, its `location` at a record in `cmn_location`, and so on. To write one, the sync has to identify exactly one record in the referenced table.

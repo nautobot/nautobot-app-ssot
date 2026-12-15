@@ -13,7 +13,7 @@ from nautobot.apps.testing import TestCase
 from nautobot_ssot.integrations.servicenow.diffsync import models
 from nautobot_ssot.integrations.servicenow.diffsync.adapter_servicenow import ServiceNowDiffSync
 from nautobot_ssot.integrations.servicenow.exceptions import AmbiguousReferenceError, MissingReferenceError
-from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import MultipleResults
+from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import MultipleResults, NoResults
 
 MODELS_TABLE = "cmdb_hardware_product_model"
 DEVICE_TABLE = "cmdb_ci_ip_switch"
@@ -249,6 +249,15 @@ class CreateFailureTestCase(TestCase):
         for expected in ("device", "switch1", "model_name", "C9300-48P", MODELS_TABLE):
             self.assertIn(expected, logged)
 
+    def test_column_missing_from_the_result_fails_the_create(self):
+        """A response without a written column must fail this create, not raise a KeyError that stops the sync."""
+        entry = {"table": DEVICE_TABLE, "mappings": [{"field": "name", "column": "name"}]}
+        adapter = build_adapter(entry, result={"sys_id": "new123"})
+        adapter.mapping_data["device"] = entry
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Device.create(adapter, ids={"name": "switch1"}, attrs={})
+        self.assertIn("Column name written as switch1 is missing from ServiceNow's response", str(context.exception))
+
 
 class UpdateFailureTestCase(TestCase):
     """Test that a failed update is reported as a failure, not as a silent no-op."""
@@ -269,6 +278,43 @@ class UpdateFailureTestCase(TestCase):
         adapter.client.resource.return_value.update.side_effect = MultipleResults("got multiple")
         with self.assertRaises(ObjectNotUpdated):
             self._device(adapter).update({"asset_tag": "NEW-TAG"})
+
+    def test_record_no_longer_in_servicenow_fails_the_update(self):
+        """A record deleted in ServiceNow after the load must fail this update, not stop the sync."""
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.update.side_effect = NoResults("No records found")
+        with self.assertRaises(ObjectNotUpdated) as context:
+            self._device(adapter).update({"asset_tag": "NEW-TAG"})
+        self.assertIn("no longer in ServiceNow table cmdb_ci_ip_switch", str(context.exception))
+
+    def test_field_missing_from_the_result_fails_the_update(self):
+        """A response without the updated column must fail this update, not raise a KeyError that stops the sync."""
+        entry = {"table": DEVICE_TABLE, "mappings": [{"field": "asset_tag", "column": "asset_tag"}]}
+        adapter = build_adapter(entry, result={"sys_id": "abc123"})
+        adapter.mapping_data["device"] = entry
+        with self.assertRaises(ObjectNotUpdated) as context:
+            self._device(adapter).update({"asset_tag": "NEW-TAG"})
+        self.assertIn(
+            "Column asset_tag written as NEW-TAG is missing from ServiceNow's response", str(context.exception)
+        )
+
+    def test_value_servicenow_did_not_store_fails_the_update(self):
+        entry = {"table": DEVICE_TABLE, "mappings": [{"field": "asset_tag", "column": "asset_tag"}]}
+        adapter = build_adapter(entry, result={"sys_id": "abc123", "asset_tag": "OLD-TAG"})
+        adapter.mapping_data["device"] = entry
+        with self.assertRaises(ObjectNotUpdated) as context:
+            self._device(adapter).update({"asset_tag": "NEW-TAG"})
+        self.assertIn("Value NEW-TAG from SN record", str(context.exception))
+        self.assertIn("does not match result OLD-TAG", str(context.exception))
+
+    def test_empty_column_missing_from_the_result_does_not_fail_the_update(self):
+        """ServiceNow can leave out a column that was written empty, so only a warning is logged."""
+        entry = {"table": DEVICE_TABLE, "mappings": [{"field": "asset_tag", "column": "asset_tag"}]}
+        adapter = build_adapter(entry, result={"sys_id": "abc123"})
+        adapter.mapping_data["device"] = entry
+        device = self._device(adapter)
+        self.assertEqual(device.update({"asset_tag": ""}), device)
+        self.assertIn("Key asset_tag", adapter.job.logger.warning.call_args.args[0])
 
     def test_context_supplies_sibling_fields_absent_from_the_payload(self):
         """An update payload holds only the changed attribute, but the lookup still needs the manufacturer."""
@@ -293,6 +339,21 @@ class DeleteFailureTestCase(TestCase):
             models.Device(name="switch1", adapter=adapter, sys_id="abc123").delete()
         self.assertIn("delete", str(adapter.job.logger.error.call_args).lower())
         self.assertNotIn("record to update", str(adapter.job.logger.error.call_args))
+
+    def test_record_no_longer_in_servicenow_is_not_queued_for_deletion(self):
+        """A record that is already gone needs no delete, and must not stop the sync."""
+        adapter = build_adapter(device_entry())
+        adapter.client.resource.return_value.get.return_value.one.side_effect = NoResults("No records found")
+        device = models.Device(name="switch1", adapter=adapter, sys_id="abc123")
+        self.assertEqual(device.delete(), device)
+        self.assertEqual(adapter.objects_to_delete["device"], [])
+        self.assertIn("no longer in ServiceNow", adapter.job.logger.warning.call_args.args[0])
+
+    def test_delete_looks_the_record_up_by_its_loaded_sys_id(self):
+        """Identifier values can contain query syntax, so a record loaded with a sys_id is looked up by it."""
+        adapter = build_adapter(device_entry())
+        models.Device(name="switch^1", adapter=adapter, sys_id="abc123").delete()
+        self.assertEqual(adapter.client.resource.return_value.get.call_args.kwargs["query"], {"sys_id": "abc123"})
 
     def test_unresolved_reference_fails_the_delete(self):
         """A reference that will not resolve makes the delete query match the wrong records, or none."""

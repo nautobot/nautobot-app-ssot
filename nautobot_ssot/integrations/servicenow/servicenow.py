@@ -142,7 +142,10 @@ class ServiceNowClient(Client):
                 it when an empty result would be acted on as "no such record".
 
         Returns:
-            list: Matching records, or an empty list if ServiceNow rejected the request.
+            list: Matching records, or an empty list if ServiceNow rejected the request and `raise_on_error` is False.
+
+        Raises:
+            requests.exceptions.HTTPError: If ServiceNow rejected the request and `raise_on_error` is True.
         """
         if self.worker and self.worker.debug:
             self.logger.debug("Querying table %s for all records matching query %s", table, query)

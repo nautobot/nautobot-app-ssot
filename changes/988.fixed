@@ -1,3 +1,6 @@
-Fixed the ServiceNow sync stopping when ServiceNow refuses to create, update or delete a record; the refusal is now logged with ServiceNow's reason and the sync continues.
+Fixed the ServiceNow sync stopping when ServiceNow refuses to create, update or delete a record; the record is now logged with ServiceNow's reason and the sync continues.
+Fixed the ServiceNow sync stopping when a record to update or delete is no longer in ServiceNow, or when ServiceNow's response to a write is missing a written column.
+Fixed records that ServiceNow refused to delete not being reported as still in ServiceNow; they are now listed in one error after the deletions.
+Fixed the ServiceNow sync deleting a record by a name query, which a name containing `^` could redirect; it now deletes by the record's `sys_id`.
 Fixed the ServiceNow sync trying to create a company that already exists in ServiceNow but was not loaded, such as one not flagged as a manufacturer; the existing record is now reported instead.
 Fixed boolean `table_query` values being sent to ServiceNow as `True`/`False` instead of `true`/`false`.

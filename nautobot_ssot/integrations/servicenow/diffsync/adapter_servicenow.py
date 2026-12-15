@@ -429,6 +429,7 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
 
         # If there are objects inside any of the lists in objects_to_delete then iterate over those objects
         # and remove them from ServiceNow
+        refused = []
         if (
             self.objects_to_delete["interface"]
             or self.objects_to_delete["device"]
@@ -451,12 +452,19 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
                             f"ServiceNow refused to delete {grouping} record {sn_object['sys_id']}: "
                             f"{models.describe_http_error(error)}"
                         )
+                        refused.append(f"{grouping} {sn_object['sys_id']}")
                     except NoResults:
                         self.job.logger.warning(
                             f"{grouping} record {sn_object['sys_id']} was not deleted, because it is no longer in "
                             "ServiceNow."
                         )
                 self.objects_to_delete[grouping] = []
+        if refused:
+            # diffsync counted these as deleted when they were queued, so the sync summary does not show them.
+            self.job.logger.error(
+                f"{len(refused)} record(s) are still in ServiceNow, because ServiceNow refused to delete them, "
+                f"although the sync summary counts them as deleted: {', '.join(refused)}"
+            )
 
         self.report_unresolved_references()
 
