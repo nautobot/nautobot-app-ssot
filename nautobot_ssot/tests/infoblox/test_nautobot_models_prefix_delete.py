@@ -45,10 +45,12 @@ class TestNautobotNetworkDelete(TestCase):
     def _nautobot_prefix(self, prefix):
         return Prefix.objects.create(prefix=prefix, status=self.status, type="network", namespace=self.namespace)
 
-    def _sync(self, deletable_models):
+    def _sync(self, deletable_models, source_adapter="infoblox"):
         self.config.nautobot_deletable_models = deletable_models
         nb_adapter = NautobotAdapter(config=self.config)
-        nb_adapter.job = Mock(debug=False, logger=Mock(), source_adapter=self.infoblox_adapter)
+        if source_adapter == "infoblox":
+            source_adapter = self.infoblox_adapter
+        nb_adapter.job = Mock(debug=False, logger=Mock(), source_adapter=source_adapter)
         nb_adapter.load()
         self.infoblox_adapter.sync_to(nb_adapter)
         return nb_adapter
@@ -108,6 +110,12 @@ class TestNautobotNetworkDelete(TestCase):
         self._nautobot_prefix("192.168.0.0/24")
         self.infoblox_adapter.empty_prefix_filters = [("dev", ipaddress.ip_network("10.0.0.0/8"))]
         self._sync([NautobotDeletableModelChoices.PREFIX])
+        self.assertEqual(self._prefixes(), {"10.1.0.0/16"})
+
+    def test_prefix_is_kept_when_infoblox_adapter_is_missing(self):
+        self._nautobot_prefix("10.1.0.0/16")
+        with self.assertRaises(AttributeError):
+            self._sync([NautobotDeletableModelChoices.PREFIX], source_adapter=None)
         self.assertEqual(self._prefixes(), {"10.1.0.0/16"})
 
     @staticmethod

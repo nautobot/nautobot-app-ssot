@@ -1116,8 +1116,8 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
             prefix (str): Network prefix - '10.220.0.0/22'
             ipv6 (bool): Whether or not the call should be made for IPv6 subnets.
             network_view (str): Name of the network view, e.g. 'dev'
-            raise_on_error (bool): Raise the HTTPError from the first request instead of logging it and returning an
-                empty list.
+            raise_on_error (bool): Raise an HTTP error, or a response that isn't JSON, instead of logging it and
+                returning an empty list or the response text. Errors on later pages always raise.
 
         Returns:
             (list) of record dicts
@@ -1144,10 +1144,7 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         ]
         """
         results = []
-        if ipv6:
-            url_path = "ipv6network"
-        else:
-            url_path = "network"
+        url_path = "ipv6network" if ipv6 else "network"
 
         params = {
             "_paging": 1,
@@ -1169,6 +1166,8 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         try:
             logger.debug(response.json())
         except json.decoder.JSONDecodeError:
+            if raise_on_error:
+                raise
             logger.error(response.text)
             return response.text
         results.extend(response.json().get("result"))
@@ -2149,7 +2148,8 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         Args:
             prefix (str): Network prefix - '10.220.0.0/22'
             network_view (str): Name of the network view, e.g. 'dev'
-            raise_on_error (bool): Raise the HTTPError instead of logging it and returning an empty list.
+            raise_on_error (bool): Raise an HTTP error, or a response that isn't JSON, instead of logging it and
+                returning an empty list or the response text.
 
         Returns:
             (list) of record dicts
@@ -2198,6 +2198,8 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
             results = response.json().get("result")
             return results
         except json.decoder.JSONDecodeError:
+            if raise_on_error:
+                raise
             logger.error(response.text)
             return response.text
 

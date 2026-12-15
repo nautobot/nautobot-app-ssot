@@ -382,8 +382,8 @@ class NautobotNetwork(Network):
 
     def _under_empty_prefix_filter(self):
         """Return True if this Prefix is under a sync filter entry that Infoblox returned no prefixes for."""
-        source_adapter = getattr(self.adapter.job, "source_adapter", None)
-        empty_prefix_filters = getattr(source_adapter, "empty_prefix_filters", [])
+        # Read the attribute directly, so the delete fails rather than going ahead if the Infoblox adapter is missing.
+        empty_prefix_filters = self.adapter.job.source_adapter.empty_prefix_filters
         network = ipaddress.ip_network(self.network)
         return any(
             namespace == self.namespace and network.version == entry.version and network.subnet_of(entry)

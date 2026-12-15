@@ -3,7 +3,7 @@
 import ipaddress
 import unittest
 
-from requests.exceptions import HTTPError
+from requests.exceptions import HTTPError, JSONDecodeError
 
 from nautobot_ssot.exceptions import AdapterLoadException
 from nautobot_ssot.integrations.infoblox.choices import FixedAddressTypeChoices
@@ -912,6 +912,33 @@ class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
         self.assertEqual(
             self.infoblox_adapter.empty_prefix_filters, [("Global", ipaddress.ip_network("2001:db8::/32"))]
         )
+
+    def test_non_json_subnet_response_stops_the_load(self):
+        self.conn.get_tree_from_container.return_value = []
+        self.conn.get_all_subnets.side_effect = JSONDecodeError("Expecting value", "<html>", 0)
+        with self.assertRaises(AdapterLoadException):
+            self._load_prefixes()
+
+    def test_empty_network_view_is_recorded(self):
+        self.conn.get_network_containers.return_value = []
+        self.conn.get_all_subnets.return_value = []
+        self._load_prefixes(sync_filters=[{"network_view": "default"}], include_ipv6=True)
+        self.assertEqual(
+            self.infoblox_adapter.empty_prefix_filters,
+            [("Global", ipaddress.ip_network("0.0.0.0/0")), ("Global", ipaddress.ip_network("::/0"))],
+        )
+        self.infoblox_adapter.job.logger.warning.assert_any_call(
+            "Infoblox returned no IPv4 prefixes for network view default. IPv4 Prefixes in Nautobot namespace Global "
+            "won't be deleted. Check the network view name in the sync filters."
+        )
+
+    def test_network_view_with_prefixes_is_not_recorded(self):
+        self.conn.get_network_containers.return_value = []
+        self.conn.get_all_subnets.return_value = [
+            {"network": "10.1.0.0/16", "network_view": "default", "extattrs": {}, "vlans": []}
+        ]
+        self._load_prefixes(sync_filters=[{"network_view": "default"}])
+        self.assertEqual(self.infoblox_adapter.empty_prefix_filters, [])
 
     def test_filter_entry_with_prefixes_is_not_recorded(self):
         self.conn.get_tree_from_container.return_value = []

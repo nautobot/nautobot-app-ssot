@@ -184,17 +184,34 @@ class InfobloxAdapter(Adapter):
                 all_empty_entries.extend(empty_entries)
             # Load all prefixes from a network view if there are no prefix filters
             if "network_view" in sync_filter and not (pfx_filter_ipv4 or pfx_filter_ipv6):
-                network_view = sync_filter["network_view"]
-                if include_ipv4:
-                    all_containers.extend(self.conn.get_network_containers(network_view=network_view))
-                    all_subnets.extend(self.conn.get_all_subnets(network_view=network_view, raise_on_error=True))
-                if include_ipv6:
-                    all_containers.extend(self.conn.get_network_containers(network_view=network_view, ipv6=True))
-                    all_subnets.extend(
-                        self.conn.get_all_subnets(network_view=network_view, ipv6=True, raise_on_error=True)
-                    )
+                for ipv6, included in ((False, include_ipv4), (True, include_ipv6)):
+                    if included:
+                        containers, subnets, empty_entries = self._load_network_view_prefixes(
+                            network_view=sync_filter["network_view"], ipv6=ipv6
+                        )
+                        all_containers.extend(containers)
+                        all_subnets.extend(subnets)
+                        all_empty_entries.extend(empty_entries)
 
         return all_containers, all_subnets, all_empty_entries
+
+    def _load_network_view_prefixes(self, network_view: str, ipv6: bool):
+        """Load all of the Infoblox prefixes of one IP version in a network view.
+
+        Args:
+            network_view (str): Name of the network view
+            ipv6 (bool): Whether to load IPv6 prefixes instead of IPv4 prefixes
+
+        Returns:
+            (tuple): Tuple consisting of list of container prefixes, a list of subnet prefixes and a list holding the
+                (network view, 0.0.0.0/0 or ::/0) entry if Infoblox returned no prefixes
+        """
+        kwargs = {"network_view": network_view, "ipv6": True} if ipv6 else {"network_view": network_view}
+        containers = self.conn.get_network_containers(**kwargs)
+        subnets = self.conn.get_all_subnets(**kwargs, raise_on_error=True)
+        if containers or subnets:
+            return containers, subnets, []
+        return containers, subnets, [(network_view, "::/0" if ipv6 else "0.0.0.0/0")]
 
     def _record_empty_prefix_filters(self, empty_entries: list, network_view_to_namespace_map: dict):
         """Warn about each prefix filter entry that Infoblox returned no prefixes for and store it by namespace.
@@ -204,15 +221,23 @@ class InfobloxAdapter(Adapter):
             network_view_to_namespace_map (dict): Map of Infoblox network views to Nautobot namespaces
         """
         for network_view, prefix in empty_entries:
-            self.job.logger.warning(
-                f"Infoblox returned no prefixes for sync filter entry {prefix} in network view {network_view}. "
-                "Nautobot Prefixes under it won't be deleted. Check that it exists in Infoblox as a network "
-                "container or network."
-            )
+            network = ipaddress.ip_network(prefix, strict=False)
             namespace = map_network_view_to_namespace(
                 value=network_view, network_view_to_namespace_map=network_view_to_namespace_map, direction="nv_to_ns"
             )
-            self.empty_prefix_filters.append((namespace, ipaddress.ip_network(prefix, strict=False)))
+            if network.prefixlen == 0:
+                self.job.logger.warning(
+                    f"Infoblox returned no IPv{network.version} prefixes for network view {network_view}. "
+                    f"IPv{network.version} Prefixes in Nautobot namespace {namespace} won't be deleted. Check the "
+                    "network view name in the sync filters."
+                )
+            else:
+                self.job.logger.warning(
+                    f"Infoblox returned no prefixes for sync filter entry {prefix} in network view {network_view}. "
+                    "Nautobot Prefixes under it won't be deleted. Check that it exists in Infoblox as a network "
+                    "container or network."
+                )
+            self.empty_prefix_filters.append((namespace, network))
 
     def load_prefixes(
         self, include_ipv4: bool, include_ipv6: bool, sync_filters: list, network_view_to_namespace_map: dict
@@ -230,7 +255,7 @@ class InfobloxAdapter(Adapter):
             containers, subnets, empty_entries = self._load_all_prefixes_filtered(
                 sync_filters=sync_filters, include_ipv4=include_ipv4, include_ipv6=include_ipv6
             )
-        except requests.exceptions.HTTPError as err:
+        except (requests.exceptions.HTTPError, requests.exceptions.JSONDecodeError) as err:
             self.job.logger.error(f"Error while loading prefixes: {str(err)}")
             raise AdapterLoadException(str(err)) from err
 

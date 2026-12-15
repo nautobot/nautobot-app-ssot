@@ -81,6 +81,8 @@ The sync doesn't delete Prefixes when it can't be sure they were removed from In
 
 - If Infoblox returns an error while the Prefixes are loading, the Job fails before anything is synced.
 - If Infoblox returns no Prefixes for an entry in `prefixes_ipv4` or `prefixes_ipv6`, Prefixes under that entry aren't deleted and the Job logs a warning. This happens when the entry doesn't exist in Infoblox as a network container or network.
+- If a sync filter has no prefix lists and Infoblox returns no IPv4 or no IPv6 Prefixes for its network view, Prefixes of that IP version in the matching Nautobot namespace aren't deleted and the Job logs a warning.
+- If Infoblox returns a response that isn't JSON while the Prefixes are loading, the Job fails before anything is synced.
 
 ## Screenshots
 

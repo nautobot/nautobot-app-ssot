@@ -589,6 +589,19 @@ class TestInfobloxTest(unittest.TestCase):
             with self.assertRaises(HTTPError):
                 self.infoblox_client.get_all_subnets(prefix="10.0.0.0/8", raise_on_error=True)
 
+    def test_get_all_subnets_non_json_raise_on_error(self):
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/network", text="<html>Service Unavailable</html>", status_code=200)
+            self.assertEqual(self.infoblox_client.get_all_subnets(), "<html>Service Unavailable</html>")
+            with self.assertRaises(ValueError):
+                self.infoblox_client.get_all_subnets(raise_on_error=True)
+
+    def test_get_child_subnets_from_container_non_json_raise_on_error(self):
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/network", text="<html>Service Unavailable</html>", status_code=200)
+            with self.assertRaises(ValueError):
+                self.infoblox_client.get_child_subnets_from_container(prefix="10.0.0.0/8", raise_on_error=True)
+
     def test_get_child_subnets_from_container_fail(self):
         with requests_mock.Mocker() as req:
             req.get(f"{LOCALHOST}/network", json="", status_code=500)
