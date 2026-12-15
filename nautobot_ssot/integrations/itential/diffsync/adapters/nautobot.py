@@ -13,6 +13,7 @@ from nautobot_ssot.integrations.itential.diffsync.models.nautobot import (
     NautobotDefaultAnsibleGroupModel,
 )
 from nautobot_ssot.integrations.itential.models import AutomationGatewayModel
+from nautobot_ssot.integrations.itential.utils import split_credentials
 
 
 class NautobotAnsibleDeviceAdapter(Adapter):
@@ -111,7 +112,10 @@ class NautobotAnsibleDeviceAdapter(Adapter):
     def load(self):
         """Load Nautobot Diffsync adapter."""
         self.job.logger.info("Loading default ansible group variables from Nautobot.")
-        _group = self.all_group(name="all", variables=self._default_group_vars)
+        variables, credentials, fingerprint = split_credentials(self._default_group_vars)
+        _group = self.all_group(
+            name="all", variables=variables, credentials=credentials, credentials_fingerprint=fingerprint
+        )
         self.add(_group)
 
         self.job.logger.info("Loading locations from Nautobot.")
@@ -124,8 +128,13 @@ class NautobotAnsibleDeviceAdapter(Adapter):
         for nb_device in devices:
             try:
                 if self._is_rfc1123_compliant(nb_device.name):
-                    device_vars = self._ansible_vars(nb_device)
-                    _device = self.device(name=nb_device.name, variables=device_vars)
+                    variables, credentials, fingerprint = split_credentials(self._ansible_vars(nb_device))
+                    _device = self.device(
+                        name=nb_device.name,
+                        variables=variables,
+                        credentials=credentials,
+                        credentials_fingerprint=fingerprint,
+                    )
 
                     self.add(_device)
                 else:
