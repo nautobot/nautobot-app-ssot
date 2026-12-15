@@ -143,6 +143,9 @@ class NautobotSSOTAppConfig(NautobotAppConfig):
         "servicenow_instance": "",
         "servicenow_password": "",
         "servicenow_username": "",
+        "servicenow_client_id": "",
+        "servicenow_client_secret": "",
+        "servicenow_api_key": "",
         "enable_global_search": True,
         "skip_auto_component_creation": False,
     }

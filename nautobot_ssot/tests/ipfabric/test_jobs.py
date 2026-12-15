@@ -11,7 +11,7 @@ from nautobot.tenancy.models import Tenant
 
 from nautobot_ssot.integrations.ipfabric import jobs, strict_mode, sync_scope
 from nautobot_ssot.integrations.ipfabric.strict_mode import StrictObjects
-from nautobot_ssot.integrations.ipfabric.sync_scope import SYNCABLE_OBJECTS, SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY, SYNCABLE_OBJECTS
 from nautobot_ssot.integrations.ipfabric.utilities import nbutils
 
 CONFIG = settings.PLUGINS_CONFIG.get("nautobot_ssot", {})
@@ -150,6 +150,24 @@ class IPFabricJobFormTestCase(TestCase):
         self.assertNotIn("sync_vlans", got_vars)
         self.assertIn("sync_interfaces", got_vars)
 
+    def test_the_deny_list_explanation_names_the_ipfabric_setting(self):
+        """An operator told a type was refused needs the setting that refused it."""
+        with mock.patch.dict(sync_scope.CONFIG, {"ipfabric_disabled_sync_objects": ["vlans"]}, clear=False):
+            explanations = REGISTRY.scope(("vlans",)).explanations()
+        self.assertEqual(
+            explanations,
+            [
+                "Not syncing 'vlans' as it is disabled for this Nautobot instance by the "
+                "'ipfabric_disabled_sync_objects' setting."
+            ],
+        )
+
+    def test_ipfabric_sync_settings_change_a_default(self):
+        """`ipfabric_sync_<key>` is the documented way to pre-select an object type the job ships off."""
+        self.assertFalse(REGISTRY.scope_from_job_kwargs({}).cables)
+        with mock.patch.dict(sync_scope.CONFIG, {"ipfabric_sync_cables": True}, clear=False):
+            self.assertTrue(REGISTRY.scope_from_job_kwargs({}).cables)
+
     def test_field_order_names_every_object_type(self):
         """A generated field missing from `field_order` would be appended out of place."""
         for syncable in SYNCABLE_OBJECTS:
@@ -238,7 +256,7 @@ class IPFabricSyncDataTest(TestCase):
             "tenant": None,
             "namespace": None,
             "debug": False,
-            "scope": SyncScope(scope) if scope is not None else SyncScope.from_job_kwargs({}),
+            "scope": REGISTRY.scope(scope) if scope is not None else REGISTRY.scope_from_job_kwargs({}),
             **overrides,
         }
         return job

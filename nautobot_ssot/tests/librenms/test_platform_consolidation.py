@@ -703,6 +703,19 @@ class TestManufacturerRepair(ConsolidationTestCase):
         self.assertEqual(self.cisco.name, "Cisco")
         self.assertEqual(custom.name, "Acme Networks")
 
+    def test_leaves_vendors_that_differ_from_a_wrong_name_only_in_case_alone(self):
+        """`APC` matches the wrong name `apc` on a case-insensitive database such as MySQL."""
+        vendors = [Manufacturer.objects.create(name=name) for name in ("APC", "Generic", "Linux")]
+
+        consolidator = self.consolidator(repair_network_drivers=False, repair_manufacturers=True)
+        consolidator.run()
+
+        for vendor in vendors:
+            name = vendor.name
+            vendor.refresh_from_db()
+            self.assertEqual(vendor.name, name)
+            self.assertNotIn(vendor.pk, consolidator.manufacturer_plans)
+
     def test_phase_is_off_by_default(self):
         """Nothing happens unless the operator opts in."""
         wrong = Manufacturer.objects.create(name="airos")
@@ -817,8 +830,8 @@ class TestDiffReporting(ConsolidationTestCase):
         reason = next(iter(entry["refused"]))
         self.assertIn("already used", reason)
         html = render_diff(diff)
-        self.assertIn('<li class="diff-unchanged">cisco.ios.ios<ul>', html)
-        self.assertIn(f'<li class="diff-unchanged">{escape(reason)}<ul>', html)
+        self.assertIn('<li class="diff-unchanged"><details open><summary>cisco.ios.ios</summary>', html)
+        self.assertIn(f'<li class="diff-unchanged">{escape(reason)}</li>', html)
 
     def test_unchanged_platforms_are_omitted(self):
         """Only rows with a planned action reach the diff."""

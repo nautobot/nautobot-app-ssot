@@ -3,7 +3,7 @@
 import re
 from datetime import datetime
 from unittest import skip
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
@@ -14,6 +14,7 @@ from django.urls import reverse
 from nautobot.apps.testing import TestCase, ViewTestCases
 from nautobot.apps.ui import ObjectTextPanel, SectionChoices
 from nautobot.core.testing.utils import disable_warnings
+from nautobot.extras.choices import JobResultStatusChoices
 from nautobot.extras.models import Job, JobResult
 from nautobot.users.models import ObjectPermission
 
@@ -26,6 +27,7 @@ from nautobot_ssot.views import (
     DiffPanel,
     StatisticsObjectPanel,
     SyncLogEntryUIViewSet,
+    job_skips_diff,
 )
 
 
@@ -129,6 +131,20 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
         self.assertHttpStatus(response, 200)
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_sync_diff_tab_collapsible_tree(self):
+        self.add_permissions("nautobot_ssot.view_sync")
+        self.sync.diff = {"region": {"ams": {"+": {"name": "Amsterdam"}}}}
+        self.sync.save()
+
+        url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": self.sync.pk})
+        content = self.client.get(url).content.decode()
+        self.assertIn("<details open><summary>region</summary>", content)
+        self.assertIn('data-diff-toggle="expand"', content)
+        self.assertIn('data-diff-toggle="collapse"', content)
+        # The click handler for the buttons is in the sync detail template.
+        self.assertIn('closest("[data-diff-toggle]")', content)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
     def test_sync_diff_tab_collapse_targets_panel_body(self):
         self.add_permissions("nautobot_ssot.view_sync")
 
@@ -140,6 +156,39 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
             with self.subTest(target=target):
                 self.assertEqual(len(re.findall(rf'\sid="{re.escape(target)}"', content)), 1)
                 self.assertIn(f'<div class="collapse show" id="{target}">', content)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_sync_diff_tab_job_does_not_save_diff(self):
+        """The diff tab explains that the diff is not stored when the job sets save_diff to False."""
+        self.add_permissions("nautobot_ssot.view_sync")
+
+        url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": self.sync.pk})
+        with patch.object(ExampleDataSource, "save_diff", False):
+            response = self.client.get(url)
+        self.assertHttpStatus(response, 200)
+        self.assertIn(DiffPanel.NOT_SAVED_MESSAGE, response.content.decode())
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_sync_diff_tab_dry_run_without_changes(self):
+        """A dry run with no changes shows the usual empty state even when the job sets save_diff to False."""
+        self.add_permissions("nautobot_ssot.view_sync")
+        dry_run_sync = Sync.objects.filter(dry_run=True).first()
+
+        url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": dry_run_sync.pk})
+        with patch.object(ExampleDataSource, "save_diff", False):
+            content = self.client.get(url).content.decode()
+        self.assertNotIn(DiffPanel.NOT_SAVED_MESSAGE, content)
+        self.assertIn("No diff data available.", content)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_sync_diff_tab_job_saves_diff(self):
+        """The diff tab shows the usual empty state when the job saves its diff."""
+        self.add_permissions("nautobot_ssot.view_sync")
+
+        url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": self.sync.pk})
+        content = self.client.get(url).content.decode()
+        self.assertNotIn(DiffPanel.NOT_SAVED_MESSAGE, content)
+        self.assertIn("No diff data available.", content)
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
     def test_sync_logentries_tab(self):
@@ -156,6 +205,68 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
         url = reverse("plugins:nautobot_ssot:sync_jobresult", kwargs={"pk": self.sync.pk})
         response = self.client.get(url)
         self.assertHttpStatus(response, 200)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_sync_logentries_tab_shows_only_permitted_log_entries(self):
+        sync = create_example_sync()
+        permitted, hidden = (
+            SyncLogEntry.objects.create(
+                sync=sync,
+                action=SyncLogEntryActionChoices.ACTION_NO_CHANGE,
+                status=SyncLogEntryStatusChoices.STATUS_SUCCESS,
+                message=message,
+            )
+            for message in ("Permitted log message", "Hidden log message")
+        )
+        self.add_permissions("nautobot_ssot.view_sync")
+        self.add_permissions("nautobot_ssot.view_synclogentry", constraints={"id": str(permitted.id)})
+
+        response = self.client.get(reverse("plugins:nautobot_ssot:sync_logentries", kwargs={"pk": sync.pk}))
+        self.assertHttpStatus(response, 200)
+        self.assertIn(permitted.message, response.content.decode())
+        self.assertNotIn(hidden.message, response.content.decode())
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_sync_jobresult_tab_requires_jobresult_permission(self):
+        job_result = JobResult.objects.create(
+            name="ExampleDataSource",
+            task_name="example",
+            worker="default",
+            status=JobResultStatusChoices.STATUS_SUCCESS,
+            date_done=datetime.now(),
+            result="Job result marker",
+        )
+        sync = create_example_sync(job_result=job_result)
+        self.add_permissions("nautobot_ssot.view_sync")
+        url = reverse("plugins:nautobot_ssot:sync_jobresult", kwargs={"pk": sync.pk})
+
+        response = self.client.get(url)
+        self.assertHttpStatus(response, 200)
+        self.assertNotIn("Job result marker", response.content.decode())
+
+        self.add_permissions("extras.view_jobresult")
+        response = self.client.get(url)
+        self.assertHttpStatus(response, 200)
+        self.assertIn("Job result marker", response.content.decode())
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_data_source_target_view_lists_only_permitted_syncs(self):
+        permitted, hidden = (
+            create_example_sync(source=ExampleDataSource.data_source, target=ExampleDataSource.data_target)
+            for _ in range(2)
+        )
+        self.add_permissions("extras.view_job")
+        self.add_permissions("nautobot_ssot.view_sync", constraints={"id": str(permitted.id)})
+
+        response = self.client.get(
+            reverse(
+                "plugins:nautobot_ssot:data_source",
+                kwargs={"class_path": "nautobot_ssot.jobs.examples.ExampleDataSource"},
+            )
+        )
+        self.assertHttpStatus(response, 200)
+        self.assertIn(str(permitted.pk), response.content.decode())
+        self.assertNotIn(str(hidden.pk), response.content.decode())
 
     def test_config_view_without_permission(self):
         """The SSOT config view enforces permissions."""
@@ -267,6 +378,39 @@ class SSoTViewHelpersTestCase(TestCase):
         )
         result = panel.get_value({"object": self.sync})
         self.assertIn("region", str(result))
+
+    def test_diff_panel_get_value_job_does_not_save_diff(self):
+        """DiffPanel shows a note instead of an empty diff when the job does not save it."""
+        self.sync.diff = {}
+        panel = DiffPanel(weight=300, section=SectionChoices.FULL_WIDTH, label="Diff", object_field="diff")
+        with patch("nautobot_ssot.views.job_skips_diff", return_value=True):
+            result = panel.get_value({"object": self.sync})
+        self.assertIn(DiffPanel.NOT_SAVED_MESSAGE, result)
+
+    def test_job_skips_diff(self):
+        """job_skips_diff() is True only when the job class is found and has save_diff set to False."""
+        no_job_result = MagicMock(job_result=None, dry_run=False)
+        no_job_model = MagicMock(dry_run=False)
+        no_job_model.job_result.job_model = None
+        no_job_class = MagicMock(dry_run=False)
+        no_job_class.job_result.job_model.job_class = None
+        saves_diff = MagicMock(dry_run=False)
+        saves_diff.job_result.job_model.job_class = type("SavesDiff", (), {"save_diff": True})
+        skips_diff = MagicMock(dry_run=False)
+        skips_diff.job_result.job_model.job_class = type("SkipsDiff", (), {"save_diff": False})
+        dry_run = MagicMock(dry_run=True)
+        dry_run.job_result.job_model.job_class = type("SkipsDiff", (), {"save_diff": False})
+        cases = [
+            ("no job result", no_job_result, False),
+            ("no job model", no_job_model, False),
+            ("no job class", no_job_class, False),
+            ("job saves diff", saves_diff, False),
+            ("job skips diff", skips_diff, True),
+            ("dry run of a job that skips diff", dry_run, False),
+        ]
+        for label, sync, expected in cases:
+            with self.subTest(label):
+                self.assertEqual(job_skips_diff(sync), expected)
 
     def test_statistics_panel_render_value_fallthrough(self):
         """StatisticsObjectPanel delegates unknown keys to the parent renderer."""

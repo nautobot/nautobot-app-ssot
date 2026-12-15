@@ -1,0 +1,1 @@
+Fixed the LibreNMS Platform Consolidation Manufacturer repair failing with a KeyError on MySQL when a correctly named vendor, such as `APC` or `Linux`, existed.

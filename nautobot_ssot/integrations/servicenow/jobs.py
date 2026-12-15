@@ -6,13 +6,15 @@ from django.templatetags.static import static
 from django.urls import reverse
 from nautobot.dcim.models import Device, DeviceType, Interface, Location, Manufacturer
 from nautobot.extras.jobs import BooleanVar, Job, ObjectVar
+from nautobot.extras.models import ExternalIntegration
 
 from nautobot_ssot.jobs.base import DataMapping, DataTarget
 
 from .diffsync.adapter_nautobot import NautobotDiffSync
 from .diffsync.adapter_servicenow import ServiceNowDiffSync
-from .servicenow import ServiceNowClient
-from .utils import get_servicenow_parameters
+from .exceptions import ServiceNowAuthenticationError
+from .servicenow import AUTH_METHOD_LABELS, ServiceNowClient, select_auth_method, unused_credentials
+from .utils import get_servicenow_instance, get_servicenow_parameters
 
 name = "SSoT - ServiceNow"  # pylint: disable=invalid-name
 
@@ -27,6 +29,16 @@ class ServiceNowDataTarget(DataTarget, Job):  # pylint: disable=abstract-method,
     site_filter = ObjectVar(
         description="Only sync records belonging to a single Site.",
         model=Location,
+        default=None,
+        required=False,
+    )
+
+    external_integration = ObjectVar(
+        description=(
+            "Connect using this External Integration (its remote URL, Secrets Group and TLS settings) "
+            "instead of the ServiceNow app configuration."
+        ),
+        model=ExternalIntegration,
         default=None,
         required=False,
     )
@@ -53,11 +65,25 @@ class ServiceNowDataTarget(DataTarget, Job):  # pylint: disable=abstract-method,
     @classmethod
     def config_information(cls):
         """Dictionary describing the configuration of this DataTarget."""
-        configs = get_servicenow_parameters()
+        configs = {"instance": get_servicenow_instance()}
+        try:
+            configs = get_servicenow_parameters()
+            auth_method = AUTH_METHOD_LABELS[
+                select_auth_method(
+                    configs.get("username"),
+                    configs.get("password"),
+                    configs.get("client_id"),
+                    configs.get("client_secret"),
+                    configs.get("api_key"),
+                )
+            ]
+        except ServiceNowAuthenticationError as exc:
+            auth_method = str(exc)
         return {
             "ServiceNow instance": configs.get("instance"),
+            "Authentication (app configuration)": auth_method,
             "Username": configs.get("username"),
-            # Password is intentionally omitted!
+            # Passwords, client secrets and API keys are intentionally omitted!
         }
 
     def load_source_adapter(self):
@@ -68,13 +94,28 @@ class ServiceNowDataTarget(DataTarget, Job):  # pylint: disable=abstract-method,
 
     def load_target_adapter(self):
         """Load ServiceNow adapter."""
-        configs = get_servicenow_parameters()
+        configs = get_servicenow_parameters(self.external_integration)
         snc = ServiceNowClient(
             instance=configs.get("instance"),
             username=configs.get("username"),
             password=configs.get("password"),
             worker=self,
+            client_id=configs.get("client_id"),
+            client_secret=configs.get("client_secret"),
+            api_key=configs.get("api_key"),
+            verify=configs.get("verify", True),
         )
+        self.logger.info("Connecting to ServiceNow with %s.", AUTH_METHOD_LABELS[snc.auth_method])
+        ignored = unused_credentials(
+            snc.auth_method,
+            **{name: configs.get(name) for name in ("username", "password", "client_id", "client_secret", "api_key")},
+        )
+        if ignored:
+            self.logger.warning(
+                "Ignoring the ServiceNow %s credential(s), because %s takes precedence.",
+                ", ".join(ignored),
+                AUTH_METHOD_LABELS[snc.auth_method],
+            )
 
         self.logger.info("Loading current data from ServiceNow...")
         self.target_adapter = ServiceNowDiffSync(client=snc, job=self, sync=self.sync, site_filter=self.site_filter)
@@ -85,6 +126,7 @@ class ServiceNowDataTarget(DataTarget, Job):  # pylint: disable=abstract-method,
         self.dryrun = kwargs.get("dryrun")
         self.memory_profiling = kwargs.get("memory_profiling")
         self.site_filter = kwargs.get("site_filter")
+        self.external_integration = kwargs.get("external_integration")
         self.delete_records = kwargs.get("delete_records")
         if not self.delete_records:
             self.diffsync_flags |= DiffSyncFlags.SKIP_UNMATCHED_DST

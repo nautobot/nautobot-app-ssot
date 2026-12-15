@@ -24,7 +24,7 @@ from nautobot.extras.models import CustomField, Role, Status
 
 from nautobot_ssot.integrations.ipfabric.diffsync.adapters_shared import DiffSyncModelAdapters
 from nautobot_ssot.integrations.ipfabric.diffsync.diffsync_models import Device as DeviceModel
-from nautobot_ssot.integrations.ipfabric.sync_scope import SYNCABLE_OBJECTS, SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY, SYNCABLE_OBJECTS
 from nautobot_ssot.integrations.ipfabric.utilities.utils import job_scoped_cache
 
 KNOWN_VENDOR = "known-vendor"
@@ -43,7 +43,7 @@ UNKNOWN_LOCATION = "unknown-site"
 
 def scope_without(*keys):
     """Return a scope with every object type selected except the named ones."""
-    return SyncScope(syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key not in keys)
+    return REGISTRY.scope(syncable.key for syncable in SYNCABLE_OBJECTS if syncable.key not in keys)
 
 
 def addresses_of(adapter, device_name, interface_name):

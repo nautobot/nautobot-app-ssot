@@ -39,7 +39,7 @@ When syncing from CloudVision, integration will create new Arista devices that d
 
 > When these variables are not defined in the app settings, the integration will use the default values mentioned.
 
-Devices synced from CloudVision are assigned to an Arista Platform. The integration creates or updates this Platform after migrations run, setting its manufacturer to Arista, its NAPALM driver to `eos` and its network driver to `arista_eos`. If you already have a Platform for Arista EOS devices, such as one named `Arista EOS`, set this variable to its name so the integration uses it instead of creating a new one.
+Devices synced from CloudVision are assigned to an Arista Platform. The integration creates this Platform after migrations run. If the Platform is missing during a sync, the integration creates it then. A new Platform gets the Arista manufacturer, the `eos` NAPALM driver and the `arista_eos` network driver. If the Platform already exists, the integration sets only the fields that are blank. If you already have a Platform for Arista EOS devices, such as one named `Arista EOS`, set this variable to its name so the integration uses it instead of creating a new one.
 
 | Configuration Variable | Type   | Usage                                                             | Default        |
 | ---------------------- | ------ | ----------------------------------------------------------------- | -------------- |
@@ -139,7 +139,9 @@ Upon installation, this integration creates the following custom fields in Nauto
 
 > While these contain the prefix "arista" in the custom field list (**Extensibility > Custom Fields**), when looking at them on a device the prefix is removed.
 
-Other custom fields may need to be created by the user. When a sync is run and a system tag for a device in CloudVision is found without a corresponding custom field, the sync log will display a message. To have that data synced, a custom field must be created under **Extensibility > Custom Fields** using the given name in the message.
+These custom fields only apply to Arista devices, so they are shown on the Advanced tab of the Device detail page. On a Device whose Platform is the one set in `aristacv_platform_name`, a CloudVision panel on the main tab also shows every Device custom field whose key starts with `arista_`. Existing installs move the fields to the Advanced tab the next time `nautobot-server post_upgrade` runs.
+
+Other custom fields may need to be created by the user. When a sync is run and a system tag for a device in CloudVision is found without a corresponding custom field, the sync log will display a message. To have that data synced, a custom field must be created in the Admin UI using the given name in the message.
 
 ![Custom_Fields_Arista](../../images/aristacv-custom-fields_light.png#only-light){ .on-glb }
 ![Custom_Fields_Arista](../../images/aristacv-custom-fields_dark.png#only-dark){ .on-glb }
