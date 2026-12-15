@@ -1,2 +1,0 @@
-Updated the locked `nautobot`, `django`, `djangorestframework`, `pillow`, `dnspython`, `oauthlib`, `social-auth-core` and `opentelemetry-*` package versions to mitigate security advisories.
-On Python 3.10, `pillow`, `dnspython` and `social-auth-core` stay on their previous versions, because the fixed versions require Python 3.11 or later.

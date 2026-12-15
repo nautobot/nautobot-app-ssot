@@ -1,1 +1,0 @@
-Added the `aci_site_tag_prefix` setting to add a prefix to the site Tag that the Cisco ACI integration applies to synced objects.

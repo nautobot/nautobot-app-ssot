@@ -1,1 +1,0 @@
-Fixed the ServiceNow configuration view ignoring object permission constraints and accepting Secrets Groups the user is not permitted to view.

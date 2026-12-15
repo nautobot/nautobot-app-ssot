@@ -1,1 +1,0 @@
-Fixed the CloudVision sync failing when the Platform set in `aristacv_platform_name` or the CloudVision controller Platform does not exist.

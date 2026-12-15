@@ -1,1 +1,0 @@
-Fixed APIC-SERVER-L2 controllers getting no mgmt0 interface, and interfaces from ACI device type files always getting the type "other".
