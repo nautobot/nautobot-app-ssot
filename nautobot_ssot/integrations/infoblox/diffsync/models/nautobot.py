@@ -1,10 +1,13 @@
 """Nautobot Models for Infoblox integration with SSoT app."""
 
 import functools
+import ipaddress
 
+from diffsync.enum import DiffSyncStatus
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import transaction
+from django.db.models import ProtectedError
 from django.utils.text import slugify
 from nautobot.extras.choices import CustomFieldTypeChoices
 from nautobot.extras.models import CustomField as OrmCF
@@ -227,6 +230,26 @@ def _get_ip_address_ds_key(address: object) -> tuple:
     return ip_address_key
 
 
+KEPT_UNDER_EMPTY_FILTER = "Kept, because Infoblox returned no prefixes for the sync filter entry it falls under"
+
+
+def _under_empty_prefix_filter(model) -> bool:
+    """Return True if a Prefix or IP Address is under a sync filter entry that Infoblox returned no prefixes for.
+
+    Infoblox returned nothing for such an entry, so the object being absent there doesn't mean it was removed.
+
+    Args:
+        model (NautobotNetwork | NautobotIPAddress): Diffsync model about to be deleted
+    """
+    # Read the attribute directly, so the delete fails rather than going ahead if the Infoblox adapter is missing.
+    empty_prefix_filters = model.adapter.job.source_adapter.empty_prefix_filters
+    network = ipaddress.ip_network(model.network if isinstance(model, Network) else model.address)
+    return any(
+        namespace == model.namespace and network.version == entry.version and network.subnet_of(entry)
+        for namespace, entry in empty_prefix_filters
+    )
+
+
 class NautobotNetwork(Network):
     """Nautobot implementation of the Network Model."""
 
@@ -355,6 +378,30 @@ class NautobotNetwork(Network):
         if prefix.vlan not in remaining_vlans:
             prefix.vlan = remaining_vlans[0] if remaining_vlans else None
 
+    def delete(self):
+        """Delete Prefix object in Nautobot."""
+        if NautobotDeletableModelChoices.PREFIX not in self.adapter.config.nautobot_deletable_models:
+            return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Remove the Prefix from the diff only, and report it as kept rather than "Deleted successfully".
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
+
+        _prefix = OrmPrefix.objects.get(id=self.pk)
+        try:
+            _prefix.delete()
+        except ProtectedError as err:
+            # Nautobot raises this for a top-level Prefix that still holds IP Addresses or IP Address Ranges. Django
+            # also raises it when another object references the Prefix through a protected foreign key.
+            self.adapter.job.logger.warning(
+                f"Unable to delete Prefix {self.network} in {self.namespace}. {err.args[0]}"
+            )
+            # Returning None tells diffsync the delete failed, so the Prefix stays in the adapter and in prefix_map.
+            return None
+        self.adapter.prefix_map.pop((self.namespace, self.network), None)
+        return super().delete()
+
 
 class NautobotIPAddress(IPAddress):
     """Nautobot implementation of the IPAddress Model."""
@@ -444,6 +491,11 @@ class NautobotIPAddress(IPAddress):
         """Delete IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.IP_ADDRESS not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Remove the IP Address from the diff only, and report it as kept rather than "Deleted successfully".
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         _ipaddr = OrmIPAddress.objects.get(id=self.pk)
         del self.adapter.ipaddr_map[_get_ip_address_ds_key(self)]
@@ -696,6 +748,11 @@ class NautobotDnsARecord(DnsARecord):
         """Delete A Record data on IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.DNS_A_RECORD not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Keep the DNS data on an IP Address kept for the same reason, and report it as kept.
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         if self.adapter.config.dns_record_type not in (
             DNSRecordTypeChoices.A_RECORD,
@@ -798,6 +855,11 @@ class NautobotDnsHostRecord(DnsHostRecord):
         """Delete Host Record data on IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.DNS_HOST_RECORD not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Keep the DNS data on an IP Address kept for the same reason, and report it as kept.
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         if self.adapter.config.dns_record_type != DNSRecordTypeChoices.HOST_RECORD:
             self.adapter.job.logger.warning(
@@ -883,6 +945,11 @@ class NautobotDnsPTRRecord(DnsPTRRecord):
         """Delete PTR Record data on IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.DNS_PTR_RECORD not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Keep the DNS data on an IP Address kept for the same reason, and report it as kept.
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         if self.adapter.config.dns_record_type != DNSRecordTypeChoices.A_AND_PTR_RECORD:
             self.adapter.job.logger.warning(

@@ -1,0 +1,2 @@
+Fixed the Infoblox sync deleting IP Addresses, and clearing their DNS records, under a sync filter entry or network view that Infoblox returned no prefixes for.
+Fixed the Infoblox sync loading only the first page of network containers and of networks inside a container.

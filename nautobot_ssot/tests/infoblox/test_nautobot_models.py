@@ -1021,7 +1021,7 @@ class TestModelNautobotIPAddress(TestCase):
         self.config.fixed_address_type = FixedAddressTypeChoices.RESERVED
         self.config.nautobot_deletable_models = [NautobotDeletableModelChoices.IP_ADDRESS]
         nb_adapter = NautobotAdapter(config=self.config)
-        nb_adapter.job = Mock(debug=True)
+        nb_adapter.job = Mock(debug=True, source_adapter=self.infoblox_adapter)
         nb_adapter.load()
         self.infoblox_adapter.sync_to(nb_adapter)
 
@@ -1068,7 +1068,7 @@ class TestModelNautobotIPAddress(TestCase):
         self.config.dns_record_type = DNSRecordTypeChoices.A_RECORD
         self.config.nautobot_deletable_models = [NautobotDeletableModelChoices.DNS_A_RECORD]
         nb_adapter = NautobotAdapter(config=self.config)
-        nb_adapter.job = Mock(debug=True)
+        nb_adapter.job = Mock(debug=True, source_adapter=self.infoblox_adapter)
         nb_adapter.load()
         self.infoblox_adapter.sync_to(nb_adapter)
 
@@ -1123,7 +1123,7 @@ class TestModelNautobotIPAddress(TestCase):
         self.config.dns_record_type = DNSRecordTypeChoices.HOST_RECORD
         self.config.nautobot_deletable_models = [NautobotDeletableModelChoices.DNS_HOST_RECORD]
         nb_adapter = NautobotAdapter(config=self.config)
-        nb_adapter.job = Mock(debug=True)
+        nb_adapter.job = Mock(debug=True, source_adapter=self.infoblox_adapter)
         nb_adapter.load()
         self.infoblox_adapter.sync_to(nb_adapter)
 
@@ -1182,7 +1182,7 @@ class TestModelNautobotIPAddress(TestCase):
             NautobotDeletableModelChoices.DNS_PTR_RECORD,
         ]
         nb_adapter = NautobotAdapter(config=self.config)
-        nb_adapter.job = Mock(debug=True)
+        nb_adapter.job = Mock(debug=True, source_adapter=self.infoblox_adapter)
         nb_adapter.load()
         self.infoblox_adapter.sync_to(nb_adapter)
 
