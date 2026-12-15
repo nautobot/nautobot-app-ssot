@@ -131,14 +131,18 @@ class StatisticsObjectPanel(ObjectFieldsPanel):
 
 
 def job_skips_diff(sync):
-    """Return True if the job that ran this Sync has `save_diff` set to False.
+    """Return True if this Sync is a real sync and the job that ran it has `save_diff` set to False.
 
     Args:
         sync (Sync): The Sync record to check.
 
     Returns:
-        bool: True if the job class is found and sets `save_diff` to False, otherwise False.
+        bool: True if the Sync isn't a dry run and the job class is found and sets `save_diff` to False,
+            otherwise False.
     """
+    if sync.dry_run:
+        # A dry run always stores its diff, so an empty diff means there were no changes.
+        return False
     # The flag is read from the current job class, not stored on the Sync. If a job changes `save_diff` to False,
     # older Syncs of that job with an empty diff also show the note. If it changes back to True, or the job is no
     # longer installed, Syncs that skipped the diff show "No diff data available." instead.

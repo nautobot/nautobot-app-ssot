@@ -169,6 +169,18 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
         self.assertIn(DiffPanel.NOT_SAVED_MESSAGE, response.content.decode())
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_sync_diff_tab_dry_run_without_changes(self):
+        """A dry run with no changes shows the usual empty state even when the job sets save_diff to False."""
+        self.add_permissions("nautobot_ssot.view_sync")
+        dry_run_sync = Sync.objects.filter(dry_run=True).first()
+
+        url = reverse("plugins:nautobot_ssot:sync_diff", kwargs={"pk": dry_run_sync.pk})
+        with patch.object(ExampleDataSource, "save_diff", False):
+            content = self.client.get(url).content.decode()
+        self.assertNotIn(DiffPanel.NOT_SAVED_MESSAGE, content)
+        self.assertIn("No diff data available.", content)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
     def test_sync_diff_tab_job_saves_diff(self):
         """The diff tab shows the usual empty state when the job saves its diff."""
         self.add_permissions("nautobot_ssot.view_sync")
@@ -377,21 +389,24 @@ class SSoTViewHelpersTestCase(TestCase):
 
     def test_job_skips_diff(self):
         """job_skips_diff() is True only when the job class is found and has save_diff set to False."""
-        no_job_result = MagicMock(job_result=None)
-        no_job_model = MagicMock()
+        no_job_result = MagicMock(job_result=None, dry_run=False)
+        no_job_model = MagicMock(dry_run=False)
         no_job_model.job_result.job_model = None
-        no_job_class = MagicMock()
+        no_job_class = MagicMock(dry_run=False)
         no_job_class.job_result.job_model.job_class = None
-        saves_diff = MagicMock()
+        saves_diff = MagicMock(dry_run=False)
         saves_diff.job_result.job_model.job_class = type("SavesDiff", (), {"save_diff": True})
-        skips_diff = MagicMock()
+        skips_diff = MagicMock(dry_run=False)
         skips_diff.job_result.job_model.job_class = type("SkipsDiff", (), {"save_diff": False})
+        dry_run = MagicMock(dry_run=True)
+        dry_run.job_result.job_model.job_class = type("SkipsDiff", (), {"save_diff": False})
         cases = [
             ("no job result", no_job_result, False),
             ("no job model", no_job_model, False),
             ("no job class", no_job_class, False),
             ("job saves diff", saves_diff, False),
             ("job skips diff", skips_diff, True),
+            ("dry run of a job that skips diff", dry_run, False),
         ]
         for label, sync, expected in cases:
             with self.subTest(label):

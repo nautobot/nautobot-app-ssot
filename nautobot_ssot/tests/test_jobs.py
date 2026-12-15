@@ -222,7 +222,7 @@ class JobBehaviorTestCase(_JobTestSetupMixin, TestCase):  # pylint: disable=too-
     def test_calculate_diff_save_diff_true(self):
         """calculate_diff() stores the diff on the Sync record when save_diff is True."""
         self.job.save_diff = True
-        self.job.sync = Mock()
+        self.job.sync = Mock(dry_run=False)
         self.job.source_adapter = Mock()
         self.job.target_adapter = Mock()
         self.job.source_adapter.diff_to.return_value = self._create_mock_diff()

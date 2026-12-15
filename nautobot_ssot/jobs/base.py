@@ -214,6 +214,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
     def calculate_diff(self):
         """Method to calculate the difference from SOURCE to TARGET adapter and store in `self.diff`.
 
+        The diff is also stored on `self.sync.diff`, unless `save_diff` is False and this isn't a dry run.
+
         This is a generic implementation that you could overwrite completely in your custom logic.
         """
         if self.source_adapter is not None and self.target_adapter is not None:
