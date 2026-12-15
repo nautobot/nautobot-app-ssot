@@ -112,6 +112,13 @@ class TestNautobotNetworkDelete(TestCase):
         self._sync([NautobotDeletableModelChoices.PREFIX])
         self.assertEqual(self._prefixes(), {"10.1.0.0/16"})
 
+    def test_empty_network_view_keeps_only_prefixes_of_that_ip_version(self):
+        self._nautobot_prefix("10.1.0.0/16")
+        self._nautobot_prefix("2001:db8::/32")
+        self.infoblox_adapter.empty_prefix_filters = [("dev", ipaddress.ip_network("0.0.0.0/0"))]
+        self._sync([NautobotDeletableModelChoices.PREFIX])
+        self.assertEqual(self._prefixes(), {"10.1.0.0/16"})
+
     def test_prefix_is_kept_when_infoblox_adapter_is_missing(self):
         self._nautobot_prefix("10.1.0.0/16")
         with self.assertRaises(AttributeError):
