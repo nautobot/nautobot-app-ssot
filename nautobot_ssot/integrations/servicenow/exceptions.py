@@ -104,3 +104,7 @@ class MissingReferenceError(ServiceNowReferenceError):
 
     cause = "matched no record"
     remedy = "Create the referenced record in ServiceNow, or sync it before the record that references it"
+
+
+class ServiceNowAuthenticationError(Exception):
+    """The ServiceNow credentials are incomplete, or ServiceNow refused them."""
