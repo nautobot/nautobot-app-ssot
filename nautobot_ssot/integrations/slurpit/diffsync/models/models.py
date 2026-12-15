@@ -419,7 +419,7 @@ class NautobotIPAddressToInterfaceModel(IPAddressToInterfaceModel):
         ):
             obj.interface.device.primary_ip4 = IPAddress.objects.get(
                 host=attrs["interface__device__primary_ip4__host"],
-                tenant=obj.interface.device.tenant,
+                tenant=obj.interface.device.tenant,  # pylint:disable=no-member
             )
             obj.interface.device.validated_save()  # pylint:disable=no-member
         if (

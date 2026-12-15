@@ -179,7 +179,7 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
                 f"{self.building_loctype.name} is not parent to {self.floor_loctype.name}. Please correct.",
             )
 
-    def run(
+    def run(  # pylint: disable=arguments-differ, too-many-arguments
         self,
         dryrun,
         memory_profiling,
@@ -193,7 +193,7 @@ class DnaCenterDataSource(DataSource):  # pylint: disable=too-many-instance-attr
         bulk_import,
         tenant,
         *args,
-        **kwargs,  # pylint: disable=arguments-differ, too-many-arguments
+        **kwargs,
     ):
         """Perform data synchronization."""
         self.dnac = dnac
