@@ -7,5 +7,22 @@
         li.diff-subtracted { list-style-type: "- "; color: #a94442; background-color: #f2dede;}
         li.diff-changed { list-style-type: "! "; color: #8a6d3b; background-color: #fcf8e3;}
         li.diff-unchanged { list-style-type: circle; color: #333; background-color: white;}
+        .diff-tree summary { cursor: pointer; }
     </style>
 {% endblock extra_styles %}
+
+{% block javascript %}
+    {{ block.super }}
+    <script>
+        document.addEventListener("click", (event) => {
+            const button = event.target.closest("[data-diff-toggle]");
+            if (!button) {
+                return;
+            }
+            const open = button.dataset.diffToggle === "expand";
+            button.closest(".diff-tree").querySelectorAll("details").forEach((details) => {
+                details.open = open;
+            });
+        });
+    </script>
+{% endblock javascript %}

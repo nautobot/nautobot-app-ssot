@@ -112,6 +112,19 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
     )
     snmp_location_custom_field.content_types.add(ContentType.objects.get_for_model(signal_to_model_mapping["device"]))
 
+    poller_group_cf_dict = {
+        "type": CustomFieldTypeChoices.TYPE_INTEGER,
+        "key": "librenms_poller_group",
+        "label": "LibreNMS Poller Group",
+        "description": "LibreNMS poller group ID used when the device is added to LibreNMS.",
+        "default": None,
+        "filter_logic": "exact",
+    }
+    poller_group_custom_field, _ = CustomField.objects.update_or_create(
+        key=poller_group_cf_dict["key"], defaults=poller_group_cf_dict
+    )
+    poller_group_custom_field.content_types.add(ContentType.objects.get_for_model(signal_to_model_mapping["device"]))
+
     models_to_sync = [
         "device",
         "interface",

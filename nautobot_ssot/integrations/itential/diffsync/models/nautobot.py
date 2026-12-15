@@ -1,10 +1,15 @@
 """Itential SSoT Nautobot models."""
 
+from typing import Optional
+
 from nautobot_ssot.integrations.itential.diffsync.models import base
 
 
 class NautobotAnsibleDeviceModel(base.BaseAnsibleDeviceDiffsyncModel):
     """Nautobot => Itential Ansible Device DiffSyncModel."""
+
+    # Not a DiffSync attribute, so the values never appear in a diff; only `credentials_fingerprint` is compared.
+    credentials: Optional[dict] = None
 
     @classmethod
     def create(cls, adapter, ids, attrs):
@@ -22,6 +27,9 @@ class NautobotAnsibleDeviceModel(base.BaseAnsibleDeviceDiffsyncModel):
 
 class NautobotDefaultAnsibleGroupModel(base.BaseAnsibleDefaultGroupDiffsyncModel):
     """Nautobot => Itential Default Ansible Group DiffsyncModel."""
+
+    # Not a DiffSync attribute, so the values never appear in a diff; only `credentials_fingerprint` is compared.
+    credentials: Optional[dict] = None
 
     @classmethod
     def create(cls, adapter, ids, attrs):
