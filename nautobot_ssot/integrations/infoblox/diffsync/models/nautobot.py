@@ -748,6 +748,11 @@ class NautobotDnsARecord(DnsARecord):
         """Delete A Record data on IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.DNS_A_RECORD not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Keep the DNS data on an IP Address kept for the same reason, and report it as kept.
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         if self.adapter.config.dns_record_type not in (
             DNSRecordTypeChoices.A_RECORD,
@@ -850,6 +855,11 @@ class NautobotDnsHostRecord(DnsHostRecord):
         """Delete Host Record data on IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.DNS_HOST_RECORD not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Keep the DNS data on an IP Address kept for the same reason, and report it as kept.
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         if self.adapter.config.dns_record_type != DNSRecordTypeChoices.HOST_RECORD:
             self.adapter.job.logger.warning(
@@ -935,6 +945,11 @@ class NautobotDnsPTRRecord(DnsPTRRecord):
         """Delete PTR Record data on IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.DNS_PTR_RECORD not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Keep the DNS data on an IP Address kept for the same reason, and report it as kept.
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         if self.adapter.config.dns_record_type != DNSRecordTypeChoices.A_AND_PTR_RECORD:
             self.adapter.job.logger.warning(

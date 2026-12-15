@@ -9,7 +9,7 @@ from nautobot.apps.testing import TestCase
 from nautobot.extras.models import Status
 from nautobot.ipam.models import IPAddress, Namespace, Prefix
 
-from nautobot_ssot.integrations.infoblox.choices import NautobotDeletableModelChoices
+from nautobot_ssot.integrations.infoblox.choices import DNSRecordTypeChoices, NautobotDeletableModelChoices
 from nautobot_ssot.integrations.infoblox.diffsync.adapters.infoblox import InfobloxAdapter
 from nautobot_ssot.integrations.infoblox.diffsync.adapters.nautobot import NautobotAdapter
 from nautobot_ssot.integrations.infoblox.diffsync.models.nautobot import KEPT_UNDER_EMPTY_FILTER
@@ -142,6 +142,28 @@ class TestNautobotNetworkDelete(TestCase):
         self._sync([NautobotDeletableModelChoices.IP_ADDRESS])
         self.assertEqual(
             {str(ip.address) for ip in IPAddress.objects.filter(parent__namespace=self.namespace)}, {"10.1.0.5/16"}
+        )
+
+    def _assert_dns_name_kept_under_empty_filter(self, dns_record_type, deletable_models):
+        self.config.import_ip_addresses = True
+        self.config.dns_record_type = dns_record_type
+        self._nautobot_prefix("10.1.0.0/16")
+        IPAddress.objects.create(
+            address="10.1.0.5/16", status=self.status, namespace=self.namespace, dns_name="host1.example.com"
+        )
+        self.infoblox_adapter.empty_prefix_filters = [("dev", ipaddress.ip_network("10.0.0.0/8"))]
+        self._sync([NautobotDeletableModelChoices.IP_ADDRESS, *deletable_models])
+        self.assertEqual(IPAddress.objects.get(host="10.1.0.5").dns_name, "host1.example.com")
+
+    def test_a_and_ptr_records_under_empty_filter_entry_are_kept(self):
+        self._assert_dns_name_kept_under_empty_filter(
+            DNSRecordTypeChoices.A_AND_PTR_RECORD,
+            [NautobotDeletableModelChoices.DNS_A_RECORD, NautobotDeletableModelChoices.DNS_PTR_RECORD],
+        )
+
+    def test_host_record_under_empty_filter_entry_is_kept(self):
+        self._assert_dns_name_kept_under_empty_filter(
+            DNSRecordTypeChoices.HOST_RECORD, [NautobotDeletableModelChoices.DNS_HOST_RECORD]
         )
 
     def test_prefix_is_kept_when_infoblox_adapter_is_missing(self):
