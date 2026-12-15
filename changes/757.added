@@ -1,0 +1,1 @@
+Added support for splitting the Bootstrap `global_settings.yml` and environment files into a directory with one file per top-level key.

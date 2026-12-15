@@ -2,6 +2,8 @@
 
 ARISTA_PLATFORM = "arista.eos.eos"
 CLOUDVISION_PLATFORM = "Arista EOS-CloudVision"
+# Prefix of the Device custom field keys that store CloudVision system tags.
+CUSTOM_FIELD_PREFIX = "arista_"
 DEFAULT_APPLY_IMPORT_TAG = False
 DEFAULT_CREATE_CONTROLLER = False
 DEFAULT_CVAAS_URL = "https://www.arista.io"

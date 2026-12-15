@@ -1,11 +1,14 @@
 """Itential SSoT Jobs Test Cases."""
 
+import json
+
 from django.test import override_settings
 from nautobot.apps.testing import run_job_for_testing
 from nautobot.extras.models import JobLogEntry
 
 from nautobot_ssot.integrations.itential.jobs import ItentialAutomationGatewayDataTarget
 from nautobot_ssot.integrations.itential.models import AutomationGatewayModel
+from nautobot_ssot.models import Sync
 from nautobot_ssot.tests.itential.fixtures import base
 from nautobot_ssot.tests.utils.job_helpers import get_test_job_model
 
@@ -34,6 +37,18 @@ class ItentialSSoTJobsTestCase(base.ItentialSSoTBaseTransactionTestCase):
         summary_output = '{"create": 2, "update": 1, "delete": 1, "no-change": 1, "skip": 0}'
         self.assertIn(summary_output, log_entries)
         self.assertIn("Sync complete", log_entries)
+
+    def test_job_does_not_persist_credentials(self):
+        """Credentials sent to the gateway are not stored in the Sync diff or the Sync log entry diffs."""
+        self.job = get_test_job_model(ItentialAutomationGatewayDataTarget)
+        job_result = run_job_for_testing(
+            self.job, dryrun=False, memory_profiling=False, gateway=self.gateway.pk, status=self.status.pk
+        )
+        sync = Sync.objects.get(job_result=job_result)
+        stored_diffs = json.dumps([sync.diff, *sync.logs.values_list("diff", flat=True)])
+        for credential in ("testDeviceUser", "testDevicePass"):
+            with self.subTest(credential=credential):
+                self.assertNotIn(credential, stored_diffs)
 
     def test_job_disabled_gateway(self):
         """Test job with disabled automation gateway."""

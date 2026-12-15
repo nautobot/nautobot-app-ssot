@@ -164,6 +164,9 @@ class ManufacturerConsolidatorMixin:
         renames = legacy_manufacturer_renames()
         repaired = []
         for manufacturer in ORMManufacturer.objects.filter(name__in=list(renames)).order_by("name"):
+            # MySQL compares names case-insensitively, so the filter can also return a correctly named Manufacturer.
+            if manufacturer.name not in renames:
+                continue
             plan = self._manufacturer_plan_for(manufacturer)
             correct = renames[manufacturer.name]
             plan.intended_name = correct
