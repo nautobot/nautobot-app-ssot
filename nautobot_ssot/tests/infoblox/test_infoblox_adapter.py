@@ -860,10 +860,10 @@ class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
             job=unittest.mock.Mock(), sync=unittest.mock.Mock(), conn=self.conn, config=self.config
         )
 
-    def _load_prefixes(self, sync_filters=None):
+    def _load_prefixes(self, sync_filters=None, include_ipv6=False):
         self.infoblox_adapter.load_prefixes(
             include_ipv4=True,
-            include_ipv6=False,
+            include_ipv6=include_ipv6,
             sync_filters=sync_filters or self.SYNC_FILTERS,
             network_view_to_namespace_map={"default": "Global"},
         )
@@ -901,6 +901,16 @@ class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
         self.infoblox_adapter.job.logger.warning.assert_called_once_with(
             "Infoblox returned no prefixes for sync filter entry 10.0.0.0/8 in network view default. Nautobot "
             "Prefixes under it won't be deleted. Check that it exists in Infoblox as a network container or network."
+        )
+
+    def test_ipv6_filter_entry_without_prefixes_is_recorded(self):
+        self.conn.get_tree_from_container.return_value = []
+        self.conn.get_all_subnets.return_value = []
+        self._load_prefixes(
+            sync_filters=[{"network_view": "default", "prefixes_ipv6": ["2001:db8::/32"]}], include_ipv6=True
+        )
+        self.assertEqual(
+            self.infoblox_adapter.empty_prefix_filters, [("Global", ipaddress.ip_network("2001:db8::/32"))]
         )
 
     def test_filter_entry_with_prefixes_is_not_recorded(self):
