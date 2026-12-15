@@ -1034,6 +1034,47 @@ def markdownlint(context, fix=False):
     run_command(context, command)
 
 
+@task(
+    iterable=["path"],
+    help={
+        "path": "Directory to check (repeatable). Defaults to `docs`.",
+        "fix": "Compress the images that are not optimized.",
+    },
+)
+def compress_images(context, path=None, fix=False):
+    """Check whether the PNG images are well optimized, and optionally compress them. Run with `poetry run invoke`."""
+    try:
+        from PIL import Image  # pylint: disable=import-outside-toplevel  # Pillow is only in the Poetry environment.
+    except ImportError as err:
+        raise Exit("Pillow (PIL) must be installed, perhaps you need to use 'poetry run invoke'?") from err
+
+    unoptimized = 0
+    for root_dir in path or ["docs"]:
+        for root, _, filenames in os.walk(root_dir):
+            for filename in [f for f in filenames if f.endswith(".png")]:
+                filepath = os.path.join(root, filename)
+                img = Image.open(filepath)
+                if img.format != "PNG":
+                    print(f"{filepath} isn't actually a PNG file.")
+                    unoptimized += 1
+                    continue
+                if img.mode == "RGBA" and img.getextrema()[3][0] < 255:
+                    continue  # The alpha channel is used for transparency, so keep it.
+                if img.mode in ("RGB", "RGBA"):
+                    if fix:
+                        # Converting straight from RGBA to P uses a web-safe palette; go through RGB for an adaptive one.
+                        img.convert(mode="RGB").convert(mode="P", palette=Image.Palette.ADAPTIVE).save(
+                            filepath, optimize=True
+                        )
+                        print(f"Optimized {filepath}")
+                    else:
+                        print(f"{filepath} is not in indexed color mode.")
+                        unoptimized += 1
+
+    if unoptimized > 0:
+        raise Exit(f"Found {unoptimized} image files that are not optimized", code=1)
+
+
 @task
 def check_migrations(context):
     """Check for missing migrations."""
