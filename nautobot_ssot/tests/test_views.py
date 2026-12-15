@@ -10,10 +10,12 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from nautobot.apps.testing import ViewTestCases
 from nautobot.core.testing.utils import disable_warnings
+from nautobot.extras.choices import JobResultStatusChoices
 from nautobot.extras.models import Job, JobResult
 from nautobot.users.models import ObjectPermission
 
 from nautobot_ssot.choices import SyncLogEntryActionChoices, SyncLogEntryStatusChoices
+from nautobot_ssot.jobs.examples import ExampleDataSource
 from nautobot_ssot.models import Sync, SyncLogEntry
 from nautobot_ssot.views import SyncLogEntryUIViewSet
 
@@ -133,6 +135,80 @@ class SyncViewsTestCase(  # pylint: disable=too-many-ancestors
         url = reverse("plugins:nautobot_ssot:sync_jobresult", kwargs={"pk": self.sync.pk})
         response = self.client.get(url)
         self.assertHttpStatus(response, 200)
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_sync_logentries_tab_shows_only_permitted_log_entries(self):
+        permitted, hidden = (
+            SyncLogEntry.objects.create(
+                sync=self.sync,
+                action=SyncLogEntryActionChoices.ACTION_NO_CHANGE,
+                status=SyncLogEntryStatusChoices.STATUS_SUCCESS,
+                message=message,
+            )
+            for message in ("Permitted log message", "Hidden log message")
+        )
+        self.add_permissions("nautobot_ssot.view_sync")
+        self.add_permissions("nautobot_ssot.view_synclogentry", constraints={"id": str(permitted.id)})
+
+        response = self.client.get(reverse("plugins:nautobot_ssot:sync_logentries", kwargs={"pk": self.sync.pk}))
+        self.assertHttpStatus(response, 200)
+        self.assertIn(permitted.message, response.content.decode())
+        self.assertNotIn(hidden.message, response.content.decode())
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_sync_jobresult_tab_requires_jobresult_permission(self):
+        job_result = JobResult.objects.create(
+            name="ExampleDataSource",
+            task_name="example",
+            worker="default",
+            status=JobResultStatusChoices.STATUS_SUCCESS,
+            date_done=datetime.now(),
+            result="Job result marker",
+        )
+        sync = Sync.objects.create(
+            source="Example Data Source",
+            target="Nautobot",
+            start_time=datetime.now(),
+            dry_run=False,
+            diff={},
+            job_result=job_result,
+        )
+        self.add_permissions("nautobot_ssot.view_sync")
+        url = reverse("plugins:nautobot_ssot:sync_jobresult", kwargs={"pk": sync.pk})
+
+        response = self.client.get(url)
+        self.assertHttpStatus(response, 200)
+        self.assertNotIn("Job result marker", response.content.decode())
+
+        self.add_permissions("extras.view_jobresult")
+        response = self.client.get(url)
+        self.assertHttpStatus(response, 200)
+        self.assertIn("Job result marker", response.content.decode())
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_data_source_target_view_lists_only_permitted_syncs(self):
+        permitted, hidden = (
+            Sync.objects.create(
+                source=ExampleDataSource.data_source,
+                target=ExampleDataSource.data_target,
+                start_time=datetime.now(),
+                dry_run=False,
+                diff={},
+            )
+            for _ in range(2)
+        )
+        self.add_permissions("extras.view_job")
+        self.add_permissions("nautobot_ssot.view_sync", constraints={"id": str(permitted.id)})
+
+        response = self.client.get(
+            reverse(
+                "plugins:nautobot_ssot:data_source",
+                kwargs={"class_path": "nautobot_ssot.jobs.examples.ExampleDataSource"},
+            )
+        )
+        self.assertHttpStatus(response, 200)
+        self.assertIn(str(permitted.pk), response.content.decode())
+        self.assertNotIn(str(hidden.pk), response.content.decode())
 
 
 class SyncLogEntryViewsTestCase(ViewTestCases.ListObjectsViewTestCase):  # pylint: disable=too-many-ancestors
