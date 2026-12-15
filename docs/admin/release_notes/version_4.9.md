@@ -4,8 +4,25 @@ This document describes all new features and changes in the release. The format 
 
 ## Release Overview
 
-- Major features or milestones
-- Changes to compatibility with Nautobot and/or other apps, libraries etc.
+This release fixes three security advisories. Upgrading is recommended for all users, and for users of the ServiceNow or Itential integrations in particular.
+
+**Some existing setups behave differently after the upgrade:**
+
+- The ServiceNow integration now picks its authentication method from the credentials it is given. A Secrets Group that holds a REST Token, Key or Secret now uses API key or OAuth authentication instead of a username and password.
+- The CloudVision custom fields have moved to the Advanced tab of the Device detail page. A CloudVision panel shows them on Devices that have the CloudVision Platform.
+- Code that imported the sync scope helpers from `nautobot_ssot.integrations.ipfabric.sync_scope` needs to use `nautobot_ssot.utils.sync_scope` instead.
+- On Python 3.10, the locked `pillow`, `dnspython` and `social-auth-core` versions stay at their previous versions, because the fixed versions need Python 3.11 or later.
+
+**Highlights:**
+
+- Any sync job can now offer a toggle on its form for each object type, using `nautobot_ssot.utils.sync_scope`.
+- Jobs can set `save_diff = False` to skip storing the diff on the Sync record of a real sync. The Diff tab on the Sync detail page has collapse and expand controls.
+- The ServiceNow integration adds API key and OAuth 2.0 authentication, an optional External Integration on the Job, and support for instances outside the service-now.com domain. Records that ServiceNow refuses to create, update or delete are now logged and no longer stop the sync.
+- The Infoblox integration can delete Prefixes that were removed from Infoblox (opt-in). It now loads every page of network containers and networks, and no longer deletes IP Addresses under a filter entry that Infoblox returned no prefixes for.
+- New filters choose what gets synced: Devices by hostname in Arista CloudVision, Virtual Machines by name in vSphere, and Devices by device group in LibreNMS.
+- The DNA Center job has a Location Override that assigns every imported Device to one Location.
+- Bootstrap YAML files can be split into one file per top-level key, and Bootstrap Secrets accept any secrets provider installed in Nautobot.
+- The documentation screenshots now show the Nautobot 3.x UI, and the developer docs have new pages on creating an app, best practices and testing.
 
 <!-- towncrier release notes start -->
 
@@ -13,9 +30,9 @@ This document describes all new features and changes in the release. The format 
 
 ### Security
 
-- [#GHSA-hj4j-82pf-5v8p](https://github.com/nautobot/nautobot-app-ssot/issues/GHSA-hj4j-82pf-5v8p) - Fixed several Sync views showing related objects outside the user's view permissions.
-- [#GHSA-x947-gvrp-qmr3](https://github.com/nautobot/nautobot-app-ssot/issues/GHSA-x947-gvrp-qmr3) - Fixed the ServiceNow configuration view ignoring object permission constraints and accepting Secrets Groups the user is not permitted to view.
-- [#GHSA-x8gm-77h7-pr8c](https://github.com/nautobot/nautobot-app-ssot/issues/GHSA-x8gm-77h7-pr8c) - Fixed the Itential integration storing device and Automation Gateway credentials in Sync and Sync log entry diffs.
+- [GHSA-hj4j-82pf-5v8p](https://github.com/nautobot/nautobot-app-ssot/security/advisories/GHSA-hj4j-82pf-5v8p) - Fixed several Sync views showing related objects outside the user's view permissions.
+- [GHSA-x947-gvrp-qmr3](https://github.com/nautobot/nautobot-app-ssot/security/advisories/GHSA-x947-gvrp-qmr3) - Fixed the ServiceNow configuration view ignoring object permission constraints and accepting Secrets Groups the user is not permitted to view.
+- [GHSA-x8gm-77h7-pr8c](https://github.com/nautobot/nautobot-app-ssot/security/advisories/GHSA-x8gm-77h7-pr8c) - Fixed the Itential integration storing device and Automation Gateway credentials in Sync and Sync log entry diffs.
 - [#1498](https://github.com/nautobot/nautobot-app-ssot/issues/1498) - Updated the locked `nautobot`, `django`, `djangorestframework`, `pillow`, `dnspython`, `oauthlib`, `social-auth-core` and `opentelemetry-*` package versions to mitigate security advisories.
 - [#1498](https://github.com/nautobot/nautobot-app-ssot/issues/1498) - On Python 3.10, `pillow`, `dnspython` and `social-auth-core` stay on their previous versions, because the fixed versions require Python 3.11 or later.
 
