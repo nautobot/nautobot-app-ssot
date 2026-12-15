@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines
 """Unit tests for the ServiceNowDiffSync adapter class."""
 
 from collections import defaultdict
