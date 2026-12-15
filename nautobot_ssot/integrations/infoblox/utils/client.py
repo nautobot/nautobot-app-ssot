@@ -2018,38 +2018,78 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
             logger.error(response.text)
             return response.text
 
-    def get_tree_from_container(self, root_container: str, network_view: Optional[str] = None) -> list:
-        """Returns the list of all child containers from a given root container."""
+    def _get_all_pages(self, url_path: str, params: dict, raise_on_error: bool = False):
+        """Get every record a WAPI GET request matches, following `next_page_id` until the last page.
+
+        Without paging, WAPI returns at most `_max_results` records and doesn't say that the list was cut short.
+
+        Args:
+            url_path (str): WAPI object type to request, e.g. 'network'
+            params (dict): Query parameters. `_max_results` sets the page size.
+            raise_on_error (bool): Raise a response that isn't JSON instead of logging it and returning its text.
+
+        Returns:
+            (list) of record dicts, or the response text if a response isn't JSON and `raise_on_error` is False
+
+        Raises:
+            HTTPError: If Infoblox returns an error status.
+        """
+        params = {**params, "_paging": 1, "_return_as_object": 1}
+        results = []
+        while True:
+            response = self._request("GET", url_path, params=params)
+            try:
+                body = response.json()
+            except json.decoder.JSONDecodeError:
+                if raise_on_error:
+                    raise
+                logger.error(response.text)
+                return response.text
+            logger.debug(body)
+            results.extend(body.get("result", []))
+            if not body.get("next_page_id"):
+                return results
+            params["_page_id"] = body["next_page_id"]
+
+    def get_tree_from_container(
+        self, root_container: str, network_view: Optional[str] = None, raise_on_error: bool = False
+    ) -> list:
+        """Returns the list of all child containers from a given root container.
+
+        Args:
+            root_container (str): Network prefix of the root container, e.g. '10.0.0.0/8'
+            network_view (str): Name of the network view, e.g. 'dev'
+            raise_on_error (bool): Raise an HTTP error, or a response that isn't JSON, instead of logging it.
+        """
         flattened_tree = []
         stack = []
-        root_containers = self.get_network_containers(prefix=root_container)
-        if network_view:
-            root_containers = self.get_network_containers(prefix=root_container, network_view=network_view)
-        else:
-            root_containers = self.get_network_containers(prefix=root_container)
+        root_containers = self.get_network_containers(
+            prefix=root_container, network_view=network_view, raise_on_error=raise_on_error
+        )
         if root_containers:
             stack = [root_containers[0]]
 
-        get_child_network_containers_kwargs = {}
-        if network_view:
-            get_child_network_containers_kwargs["network_view"] = network_view
-
         while stack:
             current_node = stack.pop()
-            get_child_network_containers_kwargs.update({"prefix": current_node["network"]})
             flattened_tree.append(current_node)
-            children = self.get_child_network_containers(**get_child_network_containers_kwargs)
+            children = self.get_child_network_containers(
+                prefix=current_node["network"], network_view=network_view, raise_on_error=raise_on_error
+            )
             stack.extend(children)
 
         return flattened_tree
 
-    def get_network_containers(self, prefix: str = "", ipv6: bool = False, network_view: Optional[str] = None):
+    def get_network_containers(
+        self, prefix: str = "", ipv6: bool = False, network_view: Optional[str] = None, raise_on_error: bool = False
+    ):
         """Get all Network Containers.
 
         Args:
             prefix (str): Specific prefix (192.168.0.1/24)
             ipv6 (bool): Whether the call should be made for IPv6 network containers.
             network_view (str): Name of the network view, e.g. 'dev'
+            raise_on_error (bool): Raise a response that isn't JSON instead of logging it and returning its text.
+                An HTTP error is always raised.
 
         Returns:
             (list) of record dicts
@@ -2072,30 +2112,30 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
             url_path = "networkcontainer"
 
         params = {
-            "_return_as_object": 1,
             "_return_fields": "network,comment,network_view,extattrs,rir_organization,rir",
-            "_max_results": 100000,
+            "_max_results": 10000,
         }
         if network_view:
             params.update({"network_view": network_view})
         if prefix:
             params.update({"network": prefix})
-        response = self._request("GET", url_path, params=params)
-        try:
-            logger.debug(response.json())
-            results = response.json().get("result", [])
-        except json.decoder.JSONDecodeError:
-            logger.error(response.text)
-            return response.text
+        results = self._get_all_pages(url_path, params, raise_on_error=raise_on_error)
+        if isinstance(results, str):
+            return results
         for res in results:
             res.update({"status": "container"})
         return results
 
-    def get_child_network_containers(self, prefix: str, network_view: Optional[str] = None):
+    def get_child_network_containers(
+        self, prefix: str, network_view: Optional[str] = None, raise_on_error: bool = False
+    ):
         """Get all Child Network Containers for Container.
 
         Args:
+            prefix (str): Network prefix of the parent container, e.g. '10.0.0.0/8'
             network_view (str): Name of the network view, e.g. 'dev'
+            raise_on_error (bool): Raise a response that isn't JSON instead of logging it and returning its text.
+                An HTTP error is always raised.
 
         Returns:
             (list) of record dicts
@@ -2122,20 +2162,15 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         """
         url_path = "networkcontainer"
         params = {
-            "_return_as_object": 1,
             "_return_fields": "network,comment,network_view,extattrs,rir_organization,rir",
-            "_max_results": 100000,
+            "_max_results": 10000,
         }
         if network_view:
             params.update({"network_view": network_view})
         params.update({"network_container": prefix})
-        response = self._request("GET", url_path, params=params)
-        try:
-            logger.debug(response.json())
-            results = response.json().get("result", [])
-        except json.decoder.JSONDecodeError:
-            logger.error(response.text)
-            return response.text
+        results = self._get_all_pages(url_path, params, raise_on_error=raise_on_error)
+        if isinstance(results, str):
+            return results
         for res in results:
             res.update({"status": "container"})
         return results
@@ -2178,7 +2213,6 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         """
         url_path = "network"
         params = {
-            "_return_as_object": 1,
             "_return_fields": "network,network_view,comment,extattrs,rir_organization,rir,vlans",
             "_max_results": 10000,
         }
@@ -2187,21 +2221,12 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         params.update({"network_container": prefix})
 
         try:
-            response = self._request("GET", url_path, params=params)
+            return self._get_all_pages(url_path, params, raise_on_error=raise_on_error)
         except HTTPError as err:
             if raise_on_error:
                 raise
             logger.error(err.response.text)
             return []
-        try:
-            logger.debug(response.json())
-            results = response.json().get("result")
-            return results
-        except json.decoder.JSONDecodeError:
-            if raise_on_error:
-                raise
-            logger.error(response.text)
-            return response.text
 
     def get_network_views(self):
         """Get all network views.

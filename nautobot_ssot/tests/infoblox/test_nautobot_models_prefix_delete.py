@@ -3,6 +3,7 @@
 import ipaddress
 from unittest.mock import Mock, patch
 
+from diffsync.enum import DiffSyncStatus
 from django.db.models import ProtectedError
 from nautobot.apps.testing import TestCase
 from nautobot.extras.models import Status
@@ -11,6 +12,7 @@ from nautobot.ipam.models import IPAddress, Namespace, Prefix
 from nautobot_ssot.integrations.infoblox.choices import NautobotDeletableModelChoices
 from nautobot_ssot.integrations.infoblox.diffsync.adapters.infoblox import InfobloxAdapter
 from nautobot_ssot.integrations.infoblox.diffsync.adapters.nautobot import NautobotAdapter
+from nautobot_ssot.integrations.infoblox.diffsync.models.nautobot import KEPT_UNDER_EMPTY_FILTER
 from nautobot_ssot.tests.infoblox.fixtures_infoblox import create_default_infoblox_config, create_prefix_relationship
 
 
@@ -118,6 +120,29 @@ class TestNautobotNetworkDelete(TestCase):
         self.infoblox_adapter.empty_prefix_filters = [("dev", ipaddress.ip_network("0.0.0.0/0"))]
         self._sync([NautobotDeletableModelChoices.PREFIX])
         self.assertEqual(self._prefixes(), {"10.1.0.0/16"})
+
+    def test_prefix_under_empty_filter_entry_is_reported_as_kept(self):
+        self._nautobot_prefix("10.1.0.0/16")
+        self.infoblox_adapter.empty_prefix_filters = [("dev", ipaddress.ip_network("10.0.0.0/8"))]
+        self.config.nautobot_deletable_models = [NautobotDeletableModelChoices.PREFIX]
+        nb_adapter = NautobotAdapter(config=self.config)
+        nb_adapter.job = Mock(debug=False, logger=Mock(), source_adapter=self.infoblox_adapter)
+        nb_adapter.load()
+        prefix = nb_adapter.get("prefix", {"network": "10.1.0.0/16", "namespace": "dev"})
+        prefix.delete()
+        self.assertEqual(prefix.get_status(), (DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER))
+
+    def test_ip_address_under_empty_filter_entry_is_kept(self):
+        self.config.import_ip_addresses = True
+        self._nautobot_prefix("10.1.0.0/16")
+        self._nautobot_prefix("192.168.0.0/24")
+        IPAddress.objects.create(address="10.1.0.5/16", status=self.status, namespace=self.namespace)
+        IPAddress.objects.create(address="192.168.0.5/24", status=self.status, namespace=self.namespace)
+        self.infoblox_adapter.empty_prefix_filters = [("dev", ipaddress.ip_network("10.0.0.0/8"))]
+        self._sync([NautobotDeletableModelChoices.IP_ADDRESS])
+        self.assertEqual(
+            {str(ip.address) for ip in IPAddress.objects.filter(parent__namespace=self.namespace)}, {"10.1.0.5/16"}
+        )
 
     def test_prefix_is_kept_when_infoblox_adapter_is_missing(self):
         self._nautobot_prefix("10.1.0.0/16")

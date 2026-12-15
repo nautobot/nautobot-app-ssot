@@ -128,7 +128,9 @@ class InfobloxAdapter(Adapter):
         network_view = sync_filter["network_view"]
 
         for prefix in sync_filter[prefix_filter_attr]:
-            tree = self.conn.get_tree_from_container(root_container=prefix, network_view=network_view)
+            tree = self.conn.get_tree_from_container(
+                root_container=prefix, network_view=network_view, raise_on_error=True
+            )
             containers.extend(tree)
             # Need to check if the container has children. If it does, we need to get all subnets from the children
             # If it doesn't, we can just get all subnets from the container
@@ -207,7 +209,7 @@ class InfobloxAdapter(Adapter):
                 (network view, 0.0.0.0/0 or ::/0) entry if Infoblox returned no prefixes
         """
         kwargs = {"network_view": network_view, "ipv6": True} if ipv6 else {"network_view": network_view}
-        containers = self.conn.get_network_containers(**kwargs)
+        containers = self.conn.get_network_containers(**kwargs, raise_on_error=True)
         subnets = self.conn.get_all_subnets(**kwargs, raise_on_error=True)
         if containers or subnets:
             return containers, subnets, []
@@ -228,14 +230,14 @@ class InfobloxAdapter(Adapter):
             if network.prefixlen == 0:
                 self.job.logger.warning(
                     f"Infoblox returned no IPv{network.version} prefixes for network view {network_view}. "
-                    f"IPv{network.version} Prefixes in Nautobot namespace {namespace} won't be deleted. Check the "
-                    "network view name in the sync filters."
+                    f"IPv{network.version} Prefixes and IP Addresses in Nautobot namespace {namespace} won't be "
+                    "deleted. Check the network view name in the sync filters."
                 )
             else:
                 self.job.logger.warning(
                     f"Infoblox returned no prefixes for sync filter entry {prefix} in network view {network_view}. "
-                    "Nautobot Prefixes under it won't be deleted. Check that it exists in Infoblox as a network "
-                    "container or network."
+                    "Nautobot Prefixes and IP Addresses under it won't be deleted. Check that it exists in Infoblox "
+                    "as a network container or network."
                 )
             self.empty_prefix_filters.append((namespace, network))
 

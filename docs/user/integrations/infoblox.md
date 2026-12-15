@@ -77,12 +77,13 @@ When a Prefix is deleted, its child Prefixes, IP Addresses and IP Address Ranges
 
 If **IP Address** is also selected, a top-level Prefix whose IP Addresses were removed from Infoblox at the same time is deleted on the next sync. Prefixes are synced before IP Addresses, so on the first sync the Prefix still holds them.
 
-The sync doesn't delete Prefixes when it can't be sure they were removed from Infoblox:
+The sync doesn't delete Prefixes or IP Addresses when it can't be sure they were removed from Infoblox:
 
 - If Infoblox returns an error while the Prefixes are loading, the Job fails before anything is synced.
-- If Infoblox returns no Prefixes for an entry in `prefixes_ipv4` or `prefixes_ipv6`, Prefixes under that entry aren't deleted and the Job logs a warning. This happens when the entry doesn't exist in Infoblox as a network container or network.
-- If a sync filter has no prefix lists and Infoblox returns no IPv4 or no IPv6 Prefixes for its network view, Prefixes of that IP version in the matching Nautobot namespace aren't deleted and the Job logs a warning.
-- If Infoblox returns a response that isn't JSON while the Prefixes are loading, the Job fails before anything is synced.
+- If Infoblox returns no Prefixes for an entry in `prefixes_ipv4` or `prefixes_ipv6`, Prefixes and IP Addresses under that entry aren't deleted and the Job logs a warning. This happens when the entry doesn't exist in Infoblox as a network container or network.
+- If a sync filter has no prefix lists and Infoblox returns no IPv4 or no IPv6 Prefixes for its network view, Prefixes and IP Addresses of that IP version in the matching Nautobot namespace aren't deleted and the Job logs a warning.
+- If Infoblox returns a response that isn't JSON, or an empty response, while the Prefixes are loading, the Job fails before anything is synced.
+- In the Job's sync log, a Prefix or IP Address kept for one of these reasons is reported as kept, not deleted.
 
 ## Screenshots
 

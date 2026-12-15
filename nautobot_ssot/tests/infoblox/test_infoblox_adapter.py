@@ -100,7 +100,9 @@ class TestInfobloxAdapter(unittest.TestCase):
         self.assertEqual(mock_extra_attr_dict.call_count, 4)
         mock_build_vlan_map.assert_called_once()
         self.assertEqual(len(self.infoblox_adapter.get_all("prefix")), 4)
-        self.infoblox_adapter.conn.get_network_containers.assert_has_calls([unittest.mock.call(network_view="default")])
+        self.infoblox_adapter.conn.get_network_containers.assert_has_calls(
+            [unittest.mock.call(network_view="default", raise_on_error=True)]
+        )
         self.infoblox_adapter.conn.get_all_subnets.assert_has_calls(
             [unittest.mock.call(network_view="default", raise_on_error=True)]
         )
@@ -187,8 +189,8 @@ class TestInfobloxAdapter(unittest.TestCase):
         )
         self.infoblox_adapter.conn.get_tree_from_container.assert_has_calls(
             [
-                unittest.mock.call(root_container="10.0.0.0/8", network_view="default"),
-                unittest.mock.call(root_container="192.168.0.0/16", network_view="default"),
+                unittest.mock.call(root_container="10.0.0.0/8", network_view="default", raise_on_error=True),
+                unittest.mock.call(root_container="192.168.0.0/16", network_view="default", raise_on_error=True),
             ]
         )
         self.assertEqual(self.infoblox_adapter.conn.get_tree_from_container.call_count, 2)
@@ -362,7 +364,10 @@ class TestInfobloxAdapter(unittest.TestCase):
         mock_build_vlan_map.assert_called_once()
         self.assertEqual(len(self.infoblox_adapter.get_all("prefix")), 6)
         self.infoblox_adapter.conn.get_network_containers.assert_has_calls(
-            [unittest.mock.call(network_view="default"), unittest.mock.call(network_view="default", ipv6=True)]
+            [
+                unittest.mock.call(network_view="default", raise_on_error=True),
+                unittest.mock.call(network_view="default", ipv6=True, raise_on_error=True),
+            ]
         )
         self.infoblox_adapter.conn.get_all_subnets.assert_has_calls(
             [
@@ -900,7 +905,8 @@ class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
         self.assertEqual(self.infoblox_adapter.empty_prefix_filters, [("Global", ipaddress.ip_network("10.0.0.0/8"))])
         self.infoblox_adapter.job.logger.warning.assert_called_once_with(
             "Infoblox returned no prefixes for sync filter entry 10.0.0.0/8 in network view default. Nautobot "
-            "Prefixes under it won't be deleted. Check that it exists in Infoblox as a network container or network."
+            "Prefixes and IP Addresses under it won't be deleted. Check that it exists in Infoblox as a network "
+            "container or network."
         )
 
     def test_ipv6_filter_entry_without_prefixes_is_recorded(self):
@@ -919,6 +925,20 @@ class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
         with self.assertRaises(AdapterLoadException):
             self._load_prefixes()
 
+    def test_non_json_container_tree_response_stops_the_load(self):
+        self.conn.get_tree_from_container.side_effect = JSONDecodeError("Expecting value", "<html>", 0)
+        with self.assertRaises(AdapterLoadException):
+            self._load_prefixes()
+        self.conn.get_tree_from_container.assert_called_once_with(
+            root_container="10.0.0.0/8", network_view="default", raise_on_error=True
+        )
+
+    def test_non_json_network_view_container_response_stops_the_load(self):
+        self.conn.get_network_containers.side_effect = JSONDecodeError("Expecting value", "", 0)
+        with self.assertRaises(AdapterLoadException):
+            self._load_prefixes(sync_filters=[{"network_view": "default"}])
+        self.conn.get_network_containers.assert_called_once_with(network_view="default", raise_on_error=True)
+
     def test_empty_network_view_is_recorded(self):
         self.conn.get_network_containers.return_value = []
         self.conn.get_all_subnets.return_value = []
@@ -928,8 +948,8 @@ class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
             [("Global", ipaddress.ip_network("0.0.0.0/0")), ("Global", ipaddress.ip_network("::/0"))],
         )
         self.infoblox_adapter.job.logger.warning.assert_any_call(
-            "Infoblox returned no IPv4 prefixes for network view default. IPv4 Prefixes in Nautobot namespace Global "
-            "won't be deleted. Check the network view name in the sync filters."
+            "Infoblox returned no IPv4 prefixes for network view default. IPv4 Prefixes and IP Addresses in Nautobot "
+            "namespace Global won't be deleted. Check the network view name in the sync filters."
         )
 
     def test_network_view_with_prefixes_is_not_recorded(self):

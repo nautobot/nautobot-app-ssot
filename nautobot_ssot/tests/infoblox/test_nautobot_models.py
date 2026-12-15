@@ -1021,7 +1021,7 @@ class TestModelNautobotIPAddress(TestCase):
         self.config.fixed_address_type = FixedAddressTypeChoices.RESERVED
         self.config.nautobot_deletable_models = [NautobotDeletableModelChoices.IP_ADDRESS]
         nb_adapter = NautobotAdapter(config=self.config)
-        nb_adapter.job = Mock(debug=True)
+        nb_adapter.job = Mock(debug=True, source_adapter=self.infoblox_adapter)
         nb_adapter.load()
         self.infoblox_adapter.sync_to(nb_adapter)
 

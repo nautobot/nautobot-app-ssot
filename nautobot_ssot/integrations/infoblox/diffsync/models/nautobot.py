@@ -3,6 +3,7 @@
 import functools
 import ipaddress
 
+from diffsync.enum import DiffSyncStatus
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import transaction
@@ -229,6 +230,26 @@ def _get_ip_address_ds_key(address: object) -> tuple:
     return ip_address_key
 
 
+KEPT_UNDER_EMPTY_FILTER = "Kept, because Infoblox returned no prefixes for the sync filter entry it falls under"
+
+
+def _under_empty_prefix_filter(model) -> bool:
+    """Return True if a Prefix or IP Address is under a sync filter entry that Infoblox returned no prefixes for.
+
+    Infoblox returned nothing for such an entry, so the object being absent there doesn't mean it was removed.
+
+    Args:
+        model (NautobotNetwork | NautobotIPAddress): Diffsync model about to be deleted
+    """
+    # Read the attribute directly, so the delete fails rather than going ahead if the Infoblox adapter is missing.
+    empty_prefix_filters = model.adapter.job.source_adapter.empty_prefix_filters
+    network = ipaddress.ip_network(model.network if isinstance(model, Network) else model.address)
+    return any(
+        namespace == model.namespace and network.version == entry.version and network.subnet_of(entry)
+        for namespace, entry in empty_prefix_filters
+    )
+
+
 class NautobotNetwork(Network):
     """Nautobot implementation of the Network Model."""
 
@@ -361,10 +382,11 @@ class NautobotNetwork(Network):
         """Delete Prefix object in Nautobot."""
         if NautobotDeletableModelChoices.PREFIX not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
-        if self._under_empty_prefix_filter():
-            # Infoblox returned nothing for this filter entry, so its absence there doesn't mean it was removed.
-            # Remove the Prefix from the diff only, as when Prefix isn't selected for deletion.
-            return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Remove the Prefix from the diff only, and report it as kept rather than "Deleted successfully".
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         _prefix = OrmPrefix.objects.get(id=self.pk)
         try:
@@ -379,16 +401,6 @@ class NautobotNetwork(Network):
             return None
         self.adapter.prefix_map.pop((self.namespace, self.network), None)
         return super().delete()
-
-    def _under_empty_prefix_filter(self):
-        """Return True if this Prefix is under a sync filter entry that Infoblox returned no prefixes for."""
-        # Read the attribute directly, so the delete fails rather than going ahead if the Infoblox adapter is missing.
-        empty_prefix_filters = self.adapter.job.source_adapter.empty_prefix_filters
-        network = ipaddress.ip_network(self.network)
-        return any(
-            namespace == self.namespace and network.version == entry.version and network.subnet_of(entry)
-            for namespace, entry in empty_prefix_filters
-        )
 
 
 class NautobotIPAddress(IPAddress):
@@ -479,6 +491,11 @@ class NautobotIPAddress(IPAddress):
         """Delete IPAddress object in Nautobot."""
         if NautobotDeletableModelChoices.IP_ADDRESS not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if _under_empty_prefix_filter(self):
+            # Remove the IP Address from the diff only, and report it as kept rather than "Deleted successfully".
+            super().delete()
+            self.set_status(DiffSyncStatus.SUCCESS, KEPT_UNDER_EMPTY_FILTER)
+            return self
 
         _ipaddr = OrmIPAddress.objects.get(id=self.pk)
         del self.adapter.ipaddr_map[_get_ip_address_ds_key(self)]
