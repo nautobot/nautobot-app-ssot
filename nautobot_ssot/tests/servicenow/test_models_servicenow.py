@@ -6,7 +6,7 @@ from copy import deepcopy
 from unittest.mock import MagicMock
 
 import requests
-from diffsync.enum import DiffSyncStatus
+from diffsync.enum import DiffSyncFlags, DiffSyncStatus
 from diffsync.exceptions import ObjectNotCreated, ObjectNotDeleted, ObjectNotUpdated
 from nautobot.apps.testing import TestCase
 
@@ -257,6 +257,9 @@ class CreateFailureTestCase(TestCase):
         with self.assertRaises(ObjectNotCreated) as context:
             models.Device.create(adapter, ids={"name": "switch1"}, attrs={})
         self.assertIn("Column name written as switch1 is missing from ServiceNow's response", str(context.exception))
+        self.assertIn(
+            "ServiceNow created the record as sys_id new123 in table cmdb_ci_ip_switch", str(context.exception)
+        )
 
 
 class UpdateFailureTestCase(TestCase):
@@ -623,9 +626,45 @@ class CompanyCreateTestCase(TestCase):
         with self.assertRaises(ObjectNotCreated) as context:
             models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
         adapter.client.resource.return_value.create.assert_not_called()
-        for expected in ("'ARUBA' (sys_id old123)", "names differ"):
+        for expected in ("'ARUBA' (sys_id old123)", "none has an exact name match"):
             self.assertIn(expected, str(context.exception))
         self.assertNotIn("set manufacturer to true", str(context.exception))
+
+    def test_every_existing_company_is_named(self):
+        """With several existing records, the operator needs every sys_id to find and fix them."""
+        adapter = self._adapter(
+            existing=[
+                {"sys_id": "old123", "name": "Aruba", "manufacturer": "false"},
+                {"sys_id": "old456", "name": "Aruba", "manufacturer": "false"},
+            ]
+        )
+        with self.assertRaises(ObjectNotCreated) as context:
+            models.Company.create(adapter, ids={"name": "Aruba"}, attrs={"manufacturer": True})
+        adapter.client.resource.return_value.create.assert_not_called()
+        self.assertIn("'Aruba' (sys_id old123), 'Aruba' (sys_id old456)", str(context.exception))
+
+    def test_sync_continues_past_a_company_that_is_not_created(self):
+        """One refused company must fail on its own, and the companies after it must still be created."""
+        adapter = self._adapter(existing=[])
+        adapter.client.get_all_by_query.side_effect = lambda table, query, **kwargs: (
+            [{"sys_id": "old123", "name": "Aruba", "manufacturer": "false"}] if query["name"] == "Aruba" else []
+        )
+        adapter.client.resource.return_value.create.side_effect = lambda payload: MagicMock(
+            **{"one.return_value": {"sys_id": "co456", "name": payload["name"], "manufacturer": "true"}}
+        )
+        adapter.sync_complete = MagicMock()
+        source = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
+        source.add(models.Company(name="Aruba", manufacturer=True))
+        source.add(models.Company(name="Cisco", manufacturer=True))
+
+        source.sync_to(adapter, flags=DiffSyncFlags.CONTINUE_ON_FAILURE)
+
+        created = [
+            call.kwargs["payload"]["name"] for call in adapter.client.resource.return_value.create.call_args_list
+        ]
+        self.assertEqual(created, ["Cisco"])
+        self.assertIsNone(adapter.get_or_none("company", "Aruba"))
+        self.assertIsNotNone(adapter.get_or_none("company", "Cisco"))
 
     def test_failed_lookup_is_reported_not_created(self):
         """If ServiceNow refuses the lookup, the company may exist, so creating it could duplicate it."""

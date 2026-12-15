@@ -237,6 +237,9 @@ class ServiceNowCRUDMixin:
 
         message = written_record_mismatch(sn_record, created_record, adapter.job.logger)
         if message:
+            # The record now exists in ServiceNow. If the next sync can't load it back, it creates another copy,
+            # so name this one for the operator to find.
+            message = f"{message}. ServiceNow created the record as sys_id {object_id} in table {entry['table']}."
             adapter.job.logger.warning(message)
             raise ObjectNotCreated(message)
 
@@ -398,8 +401,8 @@ class Company(ServiceNowCRUDMixin, DiffSyncModel):
             if any(record_matches(record, table_query) for record in existing):
                 message = (
                     f"Company {ids['name']!r} matches existing ServiceNow record(s) {found} in table {table}, but "
-                    "the names differ (for example in letter case), so the sync could not pair them. Rename the "
-                    "company in Nautobot or in ServiceNow so the names match exactly."
+                    "none has an exact name match, so the sync could not pair them. Rename the company in Nautobot "
+                    "or in ServiceNow so the names match exactly."
                 )
             else:
                 current = "; ".join(
