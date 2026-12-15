@@ -188,22 +188,23 @@ class SlurpitAdapter(Adapter):
 
         async def normalize_and_find_prefix(entry):
             address = entry.get("IP", "")
-            if address:
-                if isinstance(address, list):
-                    address = address[0]
-                if "/" not in address:
-                    address = f"{address}/32"
-            else:
+            if not address:
                 return None
+            if isinstance(address, list):
+                address = address[0]
 
             try:
+                if "/" not in address:
+                    # An address without a prefix length is a single host: /32 for IPv4 or /128 for IPv6.
+                    address = f"{address}/{ipaddress.ip_address(address).max_prefixlen}"
                 network = ipaddress.ip_network(address, strict=False)
                 entry["normalized_address"] = address
             except ValueError:
                 return None
 
             for prefix in precomputed_filtered_networks:
-                if network.subnet_of(prefix["network"]):
+                # subnet_of() raises TypeError when the two networks are different IP versions.
+                if network.version == prefix["network"].version and network.subnet_of(prefix["network"]):
                     entry["prefix"] = str(prefix["network"])
                     entry["vrf"] = prefix["Vrf"]
                     break
@@ -229,7 +230,8 @@ class SlurpitAdapter(Adapter):
             raise IndexError(f"No planning found for name: {planning_name}")
 
         search_data = {"planning_id": planning["id"], "unique_results": True, "latest": True}
-        results = self.run_async(self.client.planning.search_plannings(search_data, limit=30000))
+        # The SDK's default auto-pagination requests every page of results, 1000 rows at a time.
+        results = self.run_async(self.client.planning.search_plannings(search_data))
         return results if results else []
 
     # Data loading functions
@@ -340,11 +342,33 @@ class SlurpitAdapter(Adapter):
                     "system_of_record": "Slurpit",
                     "last_synced_from_sor": datetime.today().date().isoformat(),
                 }
-                if device.ipv4:
-                    self.hostname_to_primary_ip[device.hostname] = device.ipv4
+                if primary_ip := self._get_primary_ip(device):
+                    self.hostname_to_primary_ip[device.hostname] = primary_ip
                 self.add(self.device(**data))
             except ObjectAlreadyExists as err:
-                self.job.logger.warning(f"Duplicate device {device.name}. {err}")
+                self.job.logger.warning(f"Duplicate device {device.hostname}. {err}")
+
+    @staticmethod
+    def _get_primary_ip(device):
+        """Return the device's management address as an `ipaddress` object, or None when it is empty or not a valid IP.
+
+        Slurpit reports the management address in `address`, which may include a prefix length. The prefix length is
+        discarded.
+        """
+        if not device.address:
+            return None
+        try:
+            return ipaddress.ip_interface(device.address).ip
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _same_ip(ip_obj, host):
+        """Return True if `host` parses to the same IP address as `ip_obj`."""
+        try:
+            return ipaddress.ip_address(host) == ip_obj
+        except ValueError:
+            return False
 
     def load_interfaces(self):
         """Load interfaces from Slurpit."""
@@ -380,8 +404,11 @@ class SlurpitAdapter(Adapter):
                                 "interface__device__name": interface.get("hostname"),
                                 "ip_address__host": ip_address.get("host"),
                             }
-                            if self.hostname_to_primary_ip.get(interface.get("hostname")) == ip_address.get("host"):
-                                interface_match_data["interface__device__primary_ip4__host"] = ip_address.get("host")
+                            primary_ip = self.hostname_to_primary_ip.get(interface.get("hostname"))
+                            if primary_ip and self._same_ip(primary_ip, ip_address.get("host")):
+                                interface_match_data[f"interface__device__primary_ip{primary_ip.version}__host"] = (
+                                    ip_address.get("host")
+                                )
 
                             self.add(self.ipassignment(**interface_match_data))
 
@@ -485,7 +512,10 @@ class SlurpitAdapter(Adapter):
 
         for ip_address in ip_addresses:
             try:
-                mask_length = int(ip_address.get("prefix", "").split("/")[1]) if ip_address.get("prefix") else 32
+                if ip_address.get("prefix"):
+                    mask_length = int(ip_address["prefix"].split("/")[1])
+                else:
+                    mask_length = ipaddress.ip_interface(ip_address["normalized_address"]).max_prefixlen
                 data = {
                     "host": ip_address.get("normalized_address", "").split("/")[0],
                     "mask_length": mask_length,

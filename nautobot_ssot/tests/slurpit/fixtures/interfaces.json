@@ -610,5 +610,23 @@
         "timestamp": [
             "2024-11-14 0:12:00"
         ]
+    },
+    {
+        "Interface": "Loopback60",
+        "Line": "up",
+        "Protocol": "up",
+        "MAC_normalized": "",
+        "MAC_vendor": "",
+        "MAC": "",
+        "Description": "",
+        "IP_fqdn": "",
+        "IP": "2001:db8:10::1",
+        "Duplex": "",
+        "Speed": "",
+        "Vlan": "",
+        "hostname": "sandbox-xr",
+        "timestamp": [
+            "2024-11-14 0:12:00"
+        ]
     }
 ]

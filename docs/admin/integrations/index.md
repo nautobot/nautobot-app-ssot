@@ -38,7 +38,7 @@ The table below lists the Python package extra that installs each integration's 
 | LibreNMS           | None           | `requests`                                                                          | REST API v0 (`/api/v0/`)                                                                     |
 | Cisco Meraki       | `meraki`       | `meraki` `>=1.37.2,<1.46.0` on Python 3.10, `>=3.0.2,<4` on Python 3.11 and later  | Dashboard API v1                                                                             |
 | ServiceNow         | `servicenow`   | A bundled copy of `pysnow`                                                          | Table API (`/api/now/table/`)                                                                |
-| Slurpit            | `slurpit`      | `slurpit-sdk` `0.9.107`                                                             | Slurpit REST API through the SDK                                                             |
+| Slurpit            | `slurpit`      | `slurpit-sdk` `0.9.158`                                                             | Slurpit REST API through the SDK                                                             |
 | SolarWinds         | None           | `requests`                                                                          | SolarWinds Information Service (SWIS) v3 JSON API, on port 17774 by default                  |
 | vSphere            | None           | `requests`                                                                          | vSphere Automation REST API (`/rest/vcenter/...`)                                            |
 
