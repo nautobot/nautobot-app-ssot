@@ -1,1 +1,0 @@
-Updated the locked `nautobot`, `pillow`, `djangorestframework`, `opentelemetry`, `oauthlib`, `dnspython` and `social-auth-core` versions to mitigate security advisories.
