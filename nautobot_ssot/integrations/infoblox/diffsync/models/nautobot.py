@@ -1,6 +1,7 @@
 """Nautobot Models for Infoblox integration with SSoT app."""
 
 import functools
+import ipaddress
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldDoesNotExist, ValidationError
@@ -360,19 +361,34 @@ class NautobotNetwork(Network):
         """Delete Prefix object in Nautobot."""
         if NautobotDeletableModelChoices.PREFIX not in self.adapter.config.nautobot_deletable_models:
             return super().delete()
+        if self._under_empty_prefix_filter():
+            # Infoblox returned nothing for this filter entry, so its absence there doesn't mean it was removed.
+            # Remove the Prefix from the diff only, as when Prefix isn't selected for deletion.
+            return super().delete()
 
         _prefix = OrmPrefix.objects.get(id=self.pk)
         try:
             _prefix.delete()
-        except ProtectedError:
+        except ProtectedError as err:
+            # Nautobot raises this for a top-level Prefix that still holds IP Addresses or IP Address Ranges. Django
+            # also raises it when another object references the Prefix through a protected foreign key.
             self.adapter.job.logger.warning(
-                f"Unable to delete Prefix {self.network} in {self.namespace}. It has no parent Prefix and "
-                "still holds IP Addresses or IP Address Ranges."
+                f"Unable to delete Prefix {self.network} in {self.namespace}. {err.args[0]}"
             )
             # Returning None tells diffsync the delete failed, so the Prefix stays in the adapter and in prefix_map.
             return None
         self.adapter.prefix_map.pop((self.namespace, self.network), None)
         return super().delete()
+
+    def _under_empty_prefix_filter(self):
+        """Return True if this Prefix is under a sync filter entry that Infoblox returned no prefixes for."""
+        source_adapter = getattr(self.adapter.job, "source_adapter", None)
+        empty_prefix_filters = getattr(source_adapter, "empty_prefix_filters", [])
+        network = ipaddress.ip_network(self.network)
+        return any(
+            namespace == self.namespace and network.version == entry.version and network.subnet_of(entry)
+            for namespace, entry in empty_prefix_filters
+        )
 
 
 class NautobotIPAddress(IPAddress):

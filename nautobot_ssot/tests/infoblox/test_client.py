@@ -583,6 +583,19 @@ class TestInfobloxTest(unittest.TestCase):
 
         self.assertEqual(response, [])
 
+    def test_get_all_subnets_fail_raise_on_error(self):
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/network", json="", status_code=500)
+            with self.assertRaises(HTTPError):
+                self.infoblox_client.get_all_subnets(prefix="10.0.0.0/8", raise_on_error=True)
+
+    def test_get_child_subnets_from_container_fail(self):
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/network", json="", status_code=500)
+            self.assertEqual(self.infoblox_client.get_child_subnets_from_container(prefix="10.0.0.0/8"), [])
+            with self.assertRaises(HTTPError):
+                self.infoblox_client.get_child_subnets_from_container(prefix="10.0.0.0/8", raise_on_error=True)
+
     def test_get_authoritative_zone_success(self):
         """Test get_authoritative_zone success."""
         mock_response = get_authoritative_zone()

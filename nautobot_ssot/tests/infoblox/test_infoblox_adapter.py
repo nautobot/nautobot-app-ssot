@@ -1,7 +1,11 @@
 """Unit tests for the Infoblox DiffSync adapter class."""
 
+import ipaddress
 import unittest
 
+from requests.exceptions import HTTPError
+
+from nautobot_ssot.exceptions import AdapterLoadException
 from nautobot_ssot.integrations.infoblox.choices import FixedAddressTypeChoices
 from nautobot_ssot.integrations.infoblox.diffsync.adapters.infoblox import InfobloxAdapter
 from nautobot_ssot.integrations.infoblox.utils.diffsync import build_vlan_map
@@ -97,7 +101,9 @@ class TestInfobloxAdapter(unittest.TestCase):
         mock_build_vlan_map.assert_called_once()
         self.assertEqual(len(self.infoblox_adapter.get_all("prefix")), 4)
         self.infoblox_adapter.conn.get_network_containers.assert_has_calls([unittest.mock.call(network_view="default")])
-        self.infoblox_adapter.conn.get_all_subnets.assert_has_calls([unittest.mock.call(network_view="default")])
+        self.infoblox_adapter.conn.get_all_subnets.assert_has_calls(
+            [unittest.mock.call(network_view="default", raise_on_error=True)]
+        )
         subnet_with_attrs = self.infoblox_adapter.get("prefix", "10.0.0.0/23__Global")
         self.assertEqual(subnet_with_attrs.ext_attrs, {"attr1": "data", "attr2": "value"})
         self.assertEqual(subnet_with_attrs.vlans, {10: {"vid": 10, "name": "ten", "group": "group_a"}})
@@ -188,13 +194,15 @@ class TestInfobloxAdapter(unittest.TestCase):
         self.assertEqual(self.infoblox_adapter.conn.get_tree_from_container.call_count, 2)
         self.infoblox_adapter.conn.get_child_subnets_from_container.assert_has_calls(
             [
-                unittest.mock.call(prefix="10.0.0.0/8", network_view="default"),
-                unittest.mock.call(prefix="10.0.0.0/16", network_view="default"),
+                unittest.mock.call(prefix="10.0.0.0/8", network_view="default", raise_on_error=True),
+                unittest.mock.call(prefix="10.0.0.0/16", network_view="default", raise_on_error=True),
             ]
         )
         self.assertEqual(self.infoblox_adapter.conn.get_child_subnets_from_container.call_count, 2)
         self.infoblox_adapter.conn.get_all_subnets.assert_called_once()
-        self.infoblox_adapter.conn.get_all_subnets.assert_called_with("192.168.0.0/16", network_view="default")
+        self.infoblox_adapter.conn.get_all_subnets.assert_called_with(
+            "192.168.0.0/16", network_view="default", raise_on_error=True
+        )
         mock_default_extra_attrs.assert_called_once()
         self.assertEqual(mock_extra_attr_dict.call_count, 4)
         mock_build_vlan_map.assert_not_called()
@@ -357,7 +365,10 @@ class TestInfobloxAdapter(unittest.TestCase):
             [unittest.mock.call(network_view="default"), unittest.mock.call(network_view="default", ipv6=True)]
         )
         self.infoblox_adapter.conn.get_all_subnets.assert_has_calls(
-            [unittest.mock.call(network_view="default"), unittest.mock.call(network_view="default", ipv6=True)]
+            [
+                unittest.mock.call(network_view="default", raise_on_error=True),
+                unittest.mock.call(network_view="default", ipv6=True, raise_on_error=True),
+            ]
         )
         ipv6_subnet = self.infoblox_adapter.get("prefix", "2001:5b0:4100::/40__Global")
         self.assertEqual(ipv6_subnet.ext_attrs, {"attr1": "data"})
@@ -835,3 +846,67 @@ class TestInfobloxAdapter(unittest.TestCase):
                 self.assertEqual(self.infoblox_adapter.get_all("vlan")[0].vlangroup, expected_group)
                 prefix_vlan_map = build_vlan_map(vlans=[{"id": 20, "name": "vlan", "vlan": ref}])
                 self.assertEqual(prefix_vlan_map[20]["group"], expected_group)
+
+
+class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
+    """Test that a failed or empty Infoblox prefix load can't lead to Prefixes being deleted in Nautobot."""
+
+    SYNC_FILTERS = [{"network_view": "default", "prefixes_ipv4": ["10.0.0.0/8"]}]
+
+    def setUp(self):
+        self.config = create_default_infoblox_config()
+        self.conn = unittest.mock.Mock()
+        self.infoblox_adapter = InfobloxAdapter(
+            job=unittest.mock.Mock(), sync=unittest.mock.Mock(), conn=self.conn, config=self.config
+        )
+
+    def _load_prefixes(self, sync_filters=None):
+        self.infoblox_adapter.load_prefixes(
+            include_ipv4=True,
+            include_ipv6=False,
+            sync_filters=sync_filters or self.SYNC_FILTERS,
+            network_view_to_namespace_map={"default": "Global"},
+        )
+
+    def test_subnet_http_error_stops_the_load(self):
+        self.conn.get_tree_from_container.return_value = []
+        self.conn.get_all_subnets.side_effect = HTTPError("500 Server Error")
+        with self.assertRaises(AdapterLoadException):
+            self._load_prefixes()
+        self.conn.get_all_subnets.assert_called_once_with(
+            prefix="10.0.0.0/8", network_view="default", raise_on_error=True
+        )
+
+    def test_child_subnet_http_error_stops_the_load(self):
+        self.conn.get_tree_from_container.return_value = [{"network": "10.0.0.0/8", "network_view": "default"}]
+        self.conn.get_child_subnets_from_container.side_effect = HTTPError("500 Server Error")
+        with self.assertRaises(AdapterLoadException):
+            self._load_prefixes()
+        self.conn.get_child_subnets_from_container.assert_called_once_with(
+            prefix="10.0.0.0/8", network_view="default", raise_on_error=True
+        )
+
+    def test_network_view_http_error_stops_the_load(self):
+        self.conn.get_network_containers.return_value = []
+        self.conn.get_all_subnets.side_effect = HTTPError("500 Server Error")
+        with self.assertRaises(AdapterLoadException):
+            self._load_prefixes(sync_filters=[{"network_view": "default"}])
+        self.conn.get_all_subnets.assert_called_once_with(network_view="default", raise_on_error=True)
+
+    def test_filter_entry_without_prefixes_is_recorded(self):
+        self.conn.get_tree_from_container.return_value = []
+        self.conn.get_all_subnets.return_value = []
+        self._load_prefixes()
+        self.assertEqual(self.infoblox_adapter.empty_prefix_filters, [("Global", ipaddress.ip_network("10.0.0.0/8"))])
+        self.infoblox_adapter.job.logger.warning.assert_called_once_with(
+            "Infoblox returned no prefixes for sync filter entry 10.0.0.0/8 in network view default. Nautobot "
+            "Prefixes under it won't be deleted. Check that it exists in Infoblox as a network container or network."
+        )
+
+    def test_filter_entry_with_prefixes_is_not_recorded(self):
+        self.conn.get_tree_from_container.return_value = []
+        self.conn.get_all_subnets.return_value = [
+            {"network": "10.1.0.0/16", "network_view": "default", "extattrs": {}, "vlans": []}
+        ]
+        self._load_prefixes()
+        self.assertEqual(self.infoblox_adapter.empty_prefix_filters, [])

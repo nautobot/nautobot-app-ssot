@@ -1,7 +1,9 @@
 """Tests for deleting Prefixes that are no longer in Infoblox (GitHub issue #1424)."""
 
-from unittest.mock import Mock
+import ipaddress
+from unittest.mock import Mock, patch
 
+from django.db.models import ProtectedError
 from nautobot.apps.testing import TestCase
 from nautobot.extras.models import Status
 from nautobot.ipam.models import IPAddress, Namespace, Prefix
@@ -46,7 +48,7 @@ class TestNautobotNetworkDelete(TestCase):
     def _sync(self, deletable_models):
         self.config.nautobot_deletable_models = deletable_models
         nb_adapter = NautobotAdapter(config=self.config)
-        nb_adapter.job = Mock(debug=False, logger=Mock())
+        nb_adapter.job = Mock(debug=False, logger=Mock(), source_adapter=self.infoblox_adapter)
         nb_adapter.load()
         self.infoblox_adapter.sync_to(nb_adapter)
         return nb_adapter
@@ -84,11 +86,31 @@ class TestNautobotNetworkDelete(TestCase):
         nb_adapter = self._sync([NautobotDeletableModelChoices.PREFIX])
         self.assertEqual(self._prefixes(), {"10.1.0.0/16"})
         self.assertTrue(IPAddress.objects.filter(host="10.1.0.5").exists())
-        warnings = [call.args[0] for call in nb_adapter.job.logger.warning.call_args_list]
-        (warning,) = [message for message in warnings if message.startswith("Unable to delete Prefix 10.1.0.0/16")]
-        self.assertEqual(
-            warning,
-            "Unable to delete Prefix 10.1.0.0/16 in dev. It has no parent Prefix and still holds IP Addresses or "
-            "IP Address Ranges.",
-        )
+        (warning,) = self._delete_warnings(nb_adapter, "10.1.0.0/16")
+        self.assertIn("Cannot delete Prefix 10.1.0.0/16", warning)
         self.assertIn(("dev", "10.1.0.0/16"), nb_adapter.prefix_map)
+
+    def test_prefix_referenced_by_another_object_is_kept(self):
+        self._nautobot_prefix("10.1.0.0/16")
+        reason = (
+            "Cannot delete some instances of model 'Prefix' because they are referenced through protected foreign "
+            "keys: 'VirtualServer.source_nat_pool'."
+        )
+        with patch.object(Prefix, "delete", side_effect=ProtectedError(reason, set())):
+            nb_adapter = self._sync([NautobotDeletableModelChoices.PREFIX])
+        self.assertEqual(self._prefixes(), {"10.1.0.0/16"})
+        self.assertEqual(
+            self._delete_warnings(nb_adapter, "10.1.0.0/16"), [f"Unable to delete Prefix 10.1.0.0/16 in dev. {reason}"]
+        )
+
+    def test_prefix_under_empty_filter_entry_is_kept(self):
+        self._nautobot_prefix("10.1.0.0/16")
+        self._nautobot_prefix("192.168.0.0/24")
+        self.infoblox_adapter.empty_prefix_filters = [("dev", ipaddress.ip_network("10.0.0.0/8"))]
+        self._sync([NautobotDeletableModelChoices.PREFIX])
+        self.assertEqual(self._prefixes(), {"10.1.0.0/16"})
+
+    @staticmethod
+    def _delete_warnings(nb_adapter, network):
+        warnings = [call.args[0] for call in nb_adapter.job.logger.warning.call_args_list]
+        return [message for message in warnings if message.startswith(f"Unable to delete Prefix {network}")]

@@ -73,7 +73,14 @@ When **Prefix** is selected, any Prefix within the sync filters that is no longe
 !!! warning
     This includes Prefixes that were created in Nautobot rather than synced from Infoblox. Check the sync filters before selecting **Prefix**.
 
-When a Prefix is deleted, its child Prefixes, IP Addresses and IP Address Ranges move to its parent Prefix. If the Prefix has no parent and still holds IP Addresses or IP Address Ranges, Nautobot blocks the delete, so the sync keeps it and logs a warning.
+When a Prefix is deleted, its child Prefixes, IP Addresses and IP Address Ranges (Nautobot 3.2 and later) move to its parent Prefix. Nautobot blocks the delete if the Prefix has no parent and still holds IP Addresses or IP Address Ranges, or if another object refers to it. In that case the sync keeps the Prefix and logs a warning with the reason Nautobot gave.
+
+If **IP Address** is also selected, a top-level Prefix whose IP Addresses were removed from Infoblox at the same time is deleted on the next sync. Prefixes are synced before IP Addresses, so on the first sync the Prefix still holds them.
+
+The sync doesn't delete Prefixes when it can't be sure they were removed from Infoblox:
+
+- If Infoblox returns an error while the Prefixes are loading, the Job fails before anything is synced.
+- If Infoblox returns no Prefixes for an entry in `prefixes_ipv4` or `prefixes_ipv6`, Prefixes under that entry aren't deleted and the Job logs a warning. This happens when the entry doesn't exist in Infoblox as a network container or network.
 
 ## Screenshots
 

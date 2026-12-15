@@ -1107,13 +1107,17 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
             data[prefix_range["network_view"]][prefix_range["network"]].append(str_range)
         return data
 
-    def get_all_subnets(self, prefix: str = None, ipv6: bool = False, network_view: Optional[str] = None):
+    def get_all_subnets(
+        self, prefix: str = None, ipv6: bool = False, network_view: Optional[str] = None, raise_on_error: bool = False
+    ):
         """Get all Subnets.
 
         Args:
             prefix (str): Network prefix - '10.220.0.0/22'
             ipv6 (bool): Whether or not the call should be made for IPv6 subnets.
             network_view (str): Name of the network view, e.g. 'dev'
+            raise_on_error (bool): Raise the HTTPError from the first request instead of logging it and returning an
+                empty list.
 
         Returns:
             (list) of record dicts
@@ -1158,6 +1162,8 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         try:
             response = self._request("GET", url_path, params=params)
         except HTTPError as err:
+            if raise_on_error:
+                raise
             logger.error(err.response.text)
             return []
         try:
@@ -2135,12 +2141,15 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
             res.update({"status": "container"})
         return results
 
-    def get_child_subnets_from_container(self, prefix: str, network_view: Optional[str] = None):
+    def get_child_subnets_from_container(
+        self, prefix: str, network_view: Optional[str] = None, raise_on_error: bool = False
+    ):
         """Get child subnets from container.
 
         Args:
             prefix (str): Network prefix - '10.220.0.0/22'
             network_view (str): Name of the network view, e.g. 'dev'
+            raise_on_error (bool): Raise the HTTPError instead of logging it and returning an empty list.
 
         Returns:
             (list) of record dicts
@@ -2180,6 +2189,8 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         try:
             response = self._request("GET", url_path, params=params)
         except HTTPError as err:
+            if raise_on_error:
+                raise
             logger.error(err.response.text)
             return []
         try:
