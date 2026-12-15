@@ -37,6 +37,7 @@ from nautobot.apps.views import (
 from nautobot.core.ui.utils import flatten_context
 from nautobot.core.views.paginator import get_paginate_count
 from nautobot.extras.models import Job as JobModel
+from nautobot.extras.models import JobResult
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -230,7 +231,11 @@ class DataSourceTargetView(ObjectView):
         if not job_class or not issubclass(job_class, (DataSource, DataTarget)):
             raise Http404
 
-        syncs = Sync.annotated_queryset().filter(source=job_class.data_source, target=job_class.data_target)
+        syncs = (
+            Sync.annotated_queryset()
+            .restrict(request.user, "view")
+            .filter(source=job_class.data_source, target=job_class.data_target)
+        )
         table = SyncTableSingleSourceOrTarget(syncs, user=request.user)
 
         return {
@@ -366,7 +371,7 @@ class SyncUIViewSet(
     def logentries(self, request, *args, **kwargs):
         """Log entries action for Sync UIViewSet."""
         sync = self.get_object()
-        queryset = sync.logs.all()
+        queryset = SyncLogEntry.objects.restrict(request.user, "view").filter(sync=sync)
         filterset = SyncLogEntryFilterSet(request.GET, queryset=queryset, request=request)
 
         table = SyncLogEntryTable(filterset.qs, user=request.user)
@@ -380,7 +385,9 @@ class SyncUIViewSet(
     @action(detail=True, url_path="jobresult", custom_view_base_action="view")
     def jobresult(self, request, *args, **kwargs):
         """Job result action for Sync UIViewSet."""
-        return Response({})
+        sync = self.get_object()
+        job_result = JobResult.objects.restrict(request.user, "view").filter(pk=sync.job_result_id).first()
+        return Response({"job_result": job_result})
 
 
 class SyncLogEntryUIViewSet(ObjectListViewMixin):

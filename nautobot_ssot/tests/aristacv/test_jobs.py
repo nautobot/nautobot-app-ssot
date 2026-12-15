@@ -8,6 +8,7 @@ from nautobot.apps.testing import TestCase
 from nautobot.extras.models import JobResult
 
 from nautobot_ssot.integrations.aristacv import jobs
+from nautobot_ssot.utils.name_filter import NameFilter
 
 
 class CloudVisionDataSourceJobTest(TestCase):
@@ -239,3 +240,87 @@ class CloudVisionAdapterLoadingTest(TestCase):
         job.logger.warning = Mock()
         job.load_target_adapter()
         job.logger.warning.assert_any_call(self.IP_WARNING, "")
+
+
+@override_settings(
+    PLUGINS_CONFIG={
+        "nautobot_ssot": {
+            "aristacv_cvaas_url": "https://www.arista.io",
+            "aristacv_cvp_user": "admin",
+            "aristacv_from_cloudvision_default_site": "HQ",
+            "aristacv_from_cloudvision_default_device_role": "Router",
+        },
+    },
+)
+class CloudVisionJobDeviceFilterTest(TestCase):
+    """Test that both Jobs build the device filter and pass it to both adapters."""
+
+    databases = ("default", "job_logs")
+
+    def _make_job(self, job_class):
+        """Return a Job instance with a JobResult and a mocked info logger."""
+        job = job_class()
+        job.job_result = JobResult.objects.create(name="fake job", task_name="fake job", worker="default")
+        job.debug = False
+        job.logger.info = Mock()
+        return job
+
+    def test_device_filter_is_empty_by_default(self):
+        for job_class in (jobs.CloudVisionDataSource, jobs.CloudVisionDataTarget):
+            with self.subTest(job_class=job_class.__name__):
+                self.assertFalse(job_class().device_filter)
+
+    @patch("nautobot_ssot.integrations.aristacv.jobs.DataTarget.run")
+    @patch("nautobot_ssot.integrations.aristacv.jobs.DataSource.run")
+    def test_run_builds_device_filter_from_patterns(self, mock_source_run, mock_target_run):
+        for job_class, mock_run in (
+            (jobs.CloudVisionDataSource, mock_source_run),
+            (jobs.CloudVisionDataTarget, mock_target_run),
+        ):
+            with self.subTest(job_class=job_class.__name__):
+                job = self._make_job(job_class)
+                job.run(device_include_pattern="^leaf", device_exclude_pattern="-test$", dryrun=True, debug=False)
+                self.assertTrue(mock_run.called)
+                self.assertTrue(job.device_filter.matches("leaf1"))
+                self.assertFalse(job.device_filter.matches("leaf1-test"))
+                self.assertFalse(job.device_filter.matches("spine1"))
+                job.logger.info.assert_called_once_with(
+                    "Only syncing devices that pass the hostname filter: %s", job.device_filter
+                )
+
+    @patch("nautobot_ssot.integrations.aristacv.jobs.DataSource.run")
+    def test_run_without_patterns_does_not_filter(self, mock_run):
+        job = self._make_job(jobs.CloudVisionDataSource)
+        job.run(dryrun=True, debug=False)
+        self.assertTrue(mock_run.called)
+        self.assertFalse(job.device_filter)
+        job.logger.info.assert_not_called()
+
+    @patch("nautobot_ssot.integrations.aristacv.jobs.DataTarget.run")
+    @patch("nautobot_ssot.integrations.aristacv.jobs.DataSource.run")
+    def test_run_rejects_invalid_pattern(self, mock_source_run, mock_target_run):
+        for job_class, mock_run in (
+            (jobs.CloudVisionDataSource, mock_source_run),
+            (jobs.CloudVisionDataTarget, mock_target_run),
+        ):
+            with self.subTest(job_class=job_class.__name__):
+                job = self._make_job(job_class)
+                job.logger.error = Mock()
+                with self.assertRaisesRegex(ValueError, "Invalid exclude pattern"):
+                    job.run(device_exclude_pattern="leaf(")
+                mock_run.assert_not_called()
+                job.logger.error.assert_called_once()
+                self.assertIn("Invalid exclude pattern 'leaf('", job.logger.error.call_args.args[0])
+
+    @patch("nautobot_ssot.integrations.aristacv.jobs.NautobotAdapter")
+    @patch("nautobot_ssot.integrations.aristacv.jobs.CloudvisionAdapter")
+    @patch("nautobot_ssot.integrations.aristacv.jobs.CloudvisionApi")
+    def test_adapters_receive_device_filter(self, _mock_api, mock_cv_adapter, mock_nb_adapter):
+        for job_class in (jobs.CloudVisionDataSource, jobs.CloudVisionDataTarget):
+            with self.subTest(job_class=job_class.__name__):
+                job = self._make_job(job_class)
+                job.device_filter = NameFilter(include="^leaf")
+                job.load_source_adapter()
+                job.load_target_adapter()
+                self.assertIs(mock_cv_adapter.call_args.kwargs["device_filter"], job.device_filter)
+                self.assertIs(mock_nb_adapter.call_args.kwargs["device_filter"], job.device_filter)
