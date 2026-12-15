@@ -15,6 +15,7 @@ from jinja2 import Environment, FileSystemLoader
 
 from nautobot_ssot.contrib.model import DiffSyncModel
 from nautobot_ssot.integrations.servicenow.exceptions import ServiceNowReferenceError
+from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import NoResults
 
 from . import models
 
@@ -449,6 +450,11 @@ class ServiceNowDiffSync(Adapter):  # pylint: disable=too-many-instance-attribut
                         self.job.logger.error(
                             f"ServiceNow refused to delete {grouping} record {sn_object['sys_id']}: "
                             f"{models.describe_http_error(error)}"
+                        )
+                    except NoResults:
+                        self.job.logger.warning(
+                            f"{grouping} record {sn_object['sys_id']} was not deleted, because it is no longer in "
+                            "ServiceNow."
                         )
                 self.objects_to_delete[grouping] = []
 

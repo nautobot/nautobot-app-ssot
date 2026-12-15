@@ -13,7 +13,7 @@ from nautobot_ssot.integrations.servicenow.diffsync.adapter_servicenow import Se
 from nautobot_ssot.integrations.servicenow.exceptions import AmbiguousReferenceError
 from nautobot_ssot.integrations.servicenow.jobs import ServiceNowDataTarget
 from nautobot_ssot.integrations.servicenow.servicenow import ServiceNowClient
-from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import MultipleResults
+from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import MultipleResults, NoResults
 
 
 class MockServiceNowClient:
@@ -682,6 +682,18 @@ class ServiceNowDeleteQueueTestCase(TestCase):
         self.assertIn("interface record int123: HTTP 403 (Insufficient rights)", error)
         self.assertEqual(adapter.objects_to_delete["interface"], [])
 
+    def test_record_already_gone_is_logged_and_the_remaining_deletions_still_run(self):
+        adapter = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
+        gone, device = MagicMock(), MagicMock()
+        gone.delete.side_effect = NoResults("No records found")
+        gone.__getitem__.side_effect = {"sys_id": "int123"}.__getitem__
+        adapter.objects_to_delete["interface"].append(gone)
+        adapter.objects_to_delete["device"].append(device)
+        adapter.sync_complete(source=MagicMock(), diff=MagicMock())
+        device.delete.assert_called_once()
+        warning = adapter.job.logger.warning.call_args.args[0]
+        self.assertIn("interface record int123 was not deleted", warning)
+
 
 class ServiceNowClientPaginationTestCase(TestCase):
     """Test that ServiceNowClient.all_table_entries paginates the full result set."""
@@ -857,6 +869,12 @@ class ServiceNowClientReferenceTestCase(TestCase):
     def test_get_all_by_query_returns_empty_list_on_http_error(self):
         client, _ = self._client(get_error=requests.exceptions.HTTPError("400 Client Error"))
         self.assertEqual(client.get_all_by_query(self.TABLE, self.QUERY), [])
+
+    def test_get_all_by_query_raises_on_http_error_when_asked(self):
+        """A caller that would act on an empty result as "no such record" can ask for the error instead."""
+        client, _ = self._client(get_error=requests.exceptions.HTTPError("503 Server Error"))
+        with self.assertRaises(requests.exceptions.HTTPError):
+            client.get_all_by_query(self.TABLE, self.QUERY, raise_on_error=True)
 
     def test_diagnostics_reach_the_job_log(self):
         """Client-side diagnostics must reach the Job Result, not only the module logger."""

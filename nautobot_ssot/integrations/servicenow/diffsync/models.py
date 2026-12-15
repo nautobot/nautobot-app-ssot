@@ -349,7 +349,16 @@ class Company(ServiceNowCRUDMixin, DiffSyncModel):
         refused by ServiceNow, on every sync; reporting it instead tells the operator what to change.
         """
         table = adapter.mapping_data[cls.get_type()]["table"]
-        existing = adapter.client.get_all_by_query(table, {"name": ids["name"]})
+        try:
+            existing = adapter.client.get_all_by_query(table, {"name": ids["name"]}, raise_on_error=True)
+        except requests.exceptions.HTTPError as error:
+            # Without the lookup, creating could duplicate a record that already exists, so don't.
+            message = (
+                f"Company {ids['name']!r} was not created, because ServiceNow refused the lookup for an existing "
+                f"record in table {table}: {describe_http_error(error)}"
+            )
+            adapter.job.logger.error(message)
+            raise ObjectNotCreated(message) from error
         if existing:
             table_query = adapter.table_query_for(table)
             found = ", ".join(f"{record.get('name')!r} (sys_id {record.get('sys_id')})" for record in existing)
