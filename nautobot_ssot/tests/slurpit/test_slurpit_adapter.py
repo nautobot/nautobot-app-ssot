@@ -252,6 +252,16 @@ class SlurpitAdapterHelpersTestCase(TestCase):
         self.assertEqual("10.10.20.175", device.address)
         self.assertEqual("IPv4", device.family)
 
+    def test_device_from_older_server_has_no_primary_ip(self):
+        """Test a device payload from an older Slurpit server, which reports `ipv4` instead of `address`."""
+        payload = load_json("./nautobot_ssot/tests/slurpit/fixtures/devices.json")[0]
+        del payload["address"]
+        del payload["family"]
+        payload["ipv4"] = "10.10.20.175"
+        device = Device(**payload)
+        self.assertIsNone(device.address)
+        self.assertIsNone(SlurpitAdapter._get_primary_ip(device))  # pylint: disable=protected-access
+
     def test_get_primary_ip(self):
         """Test _get_primary_ip() handles IPv4, IPv6, prefix notation and missing or invalid addresses."""
         cases = {

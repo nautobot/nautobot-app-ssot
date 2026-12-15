@@ -1,5 +1,5 @@
 Fixed Slurpit integration failing with `Device.__init__() got an unexpected keyword argument 'address'` against current Slurpit servers.
-Fixed Slurpit integration failing to load planning data (interfaces, VLANs, routing table, hardware info).
+Fixed Slurpit integration failing to load planning data (interfaces, VLANs, VRFs, prefixes and inventory items).
 Fixed Slurpit integration to set the primary IPv6 address, rather than the primary IPv4 address, for devices whose management address is IPv6.
 Fixed Slurpit integration failing to load interface IP addresses when the routing table has both IPv4 and IPv6 prefixes.
 Fixed Slurpit integration giving an IPv6 interface address without a prefix length a /32 mask instead of /128.
