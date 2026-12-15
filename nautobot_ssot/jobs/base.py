@@ -169,12 +169,19 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
         either source set to True opts in. Requires a Nautobot version that ships
         `nautobot.apps.dcim.SkipAutoComponentCreation`; on older Nautobot versions the opt-in
         is a no-op and a one-shot warning is logged.
+      - `save_diff` - if False, the consolidated diff is not stored on the Sync record of a real sync. The
+        diff is still calculated and used for the sync, and the changes to each object are recorded in the
+        sync logs. A dry run still stores the diff, because a dry run doesn't write sync logs.
+        Defaults to True.
     """
 
     # Opt-in: suppress Nautobot's automatic Device/Module component instantiation during sync_data().
     # Resolved together with the PLUGINS_CONFIG setting of the same name (OR semantics) by the
     # _maybe_suppress_auto_component_creation decorator applied to sync_data().
     skip_auto_component_creation: bool = False
+
+    # Set to False to skip storing the consolidated diff on the Sync record of a real sync, e.g. for very large syncs.
+    save_diff: bool = True
 
     dryrun = DryRunVar(
         description="Perform a dry-run, making no actual changes to Nautobot data.",
@@ -207,6 +214,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
     def calculate_diff(self):
         """Method to calculate the difference from SOURCE to TARGET adapter and store in `self.diff`.
 
+        The diff is also stored on `self.sync.diff`, unless `save_diff` is False and this isn't a dry run.
+
         This is a generic implementation that you could overwrite completely in your custom logic.
         """
         if self.source_adapter is not None and self.target_adapter is not None:
@@ -215,12 +224,16 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             summary = self.diff.summary()
             self.sync.summary = summary
             self.sync.save()
-            try:
-                self.sync.diff = self.diff.dict()
-                self.sync.save()
-            except OperationalError:
-                self.logger.warning("Unable to save JSON diff to the database; likely the diff is too large.")
-                self.sync.refresh_from_db()
+            # A dry run doesn't write sync logs, so the stored diff is its only record of the changes to each object.
+            if self.save_diff or self.sync.dry_run:
+                try:
+                    self.sync.diff = self.diff.dict()
+                    self.sync.save()
+                except OperationalError:
+                    self.logger.warning("Unable to save JSON diff to the database; likely the diff is too large.")
+                    self.sync.refresh_from_db()
+            else:
+                self.logger.info("Not saving the diff to the database because save_diff is False on this job.")
             # Log the summary as JSON so that log tooling can parse it. `default=str` turns any value that JSON
             # cannot encode into a string, so a custom Diff class with such a value does not fail the sync.
             self.logger.info(json.dumps(summary, default=str))

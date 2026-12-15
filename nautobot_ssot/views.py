@@ -130,12 +130,37 @@ class StatisticsObjectPanel(ObjectFieldsPanel):
         return super().render_value(key, value, context)
 
 
+def job_skips_diff(sync):
+    """Return True if this Sync is a real sync and the job that ran it has `save_diff` set to False.
+
+    Args:
+        sync (Sync): The Sync record to check.
+
+    Returns:
+        bool: True if the Sync isn't a dry run and the job class is found and sets `save_diff` to False,
+            otherwise False.
+    """
+    if sync.dry_run:
+        # A dry run always stores its diff, so an empty diff means there were no changes.
+        return False
+    # The flag is read from the current job class, not stored on the Sync. If a job changes `save_diff` to False,
+    # older Syncs of that job with an empty diff also show the note. If it changes back to True, or the job is no
+    # longer installed, Syncs that skipped the diff show "No diff data available." instead.
+    job_model = sync.job_result.job_model if sync.job_result else None
+    job_class = job_model.job_class if job_model else None
+    return job_class is not None and not getattr(job_class, "save_diff", True)
+
+
 class DiffPanel(ObjectTextPanel):
     """Custom ObjectTextPanel to support the rendering of sync diffs."""
+
+    NOT_SAVED_MESSAGE = "This job does not store the sync diff. See the Sync Logs tab for the changes to each object."
 
     def get_value(self, context):
         """Render the value for the diff."""
         obj = get_obj_from_context(context, "object")
+        if not obj.diff and job_skips_diff(obj):
+            return format_html("<p>{}</p>", self.NOT_SAVED_MESSAGE)
         request = context.get("request")
         if request is not None:
             return render_diff_paginated(obj.diff, request)
