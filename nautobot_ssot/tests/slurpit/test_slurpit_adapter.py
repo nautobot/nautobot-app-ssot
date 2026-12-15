@@ -151,7 +151,8 @@ class SlurpitDiffSyncTestCase(TestCase):
             {"normalized_prefix": "10.0.0.0/8", "Vrf": None},
             {"normalized_prefix": "2001:db8::/32", "Vrf": "blue"},
         ]
-        interfaces = [{"IP": "2001:db8::1"}, {"IP": "10.1.1.1"}]
+        # Slurpit can return a list of addresses for an interface; the first one is used.
+        interfaces = [{"IP": ["2001:db8::1", "2001:db8::2"]}, {"IP": "10.1.1.1"}]
         ipv6, ipv4 = self.slurpit.run_async(self.slurpit.filter_interfaces(interfaces))
         self.assertEqual(ipv6["normalized_address"], "2001:db8::1/128")
         self.assertEqual(ipv6["prefix"], "2001:db8::/32")
