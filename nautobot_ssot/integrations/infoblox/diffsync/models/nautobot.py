@@ -93,7 +93,7 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
         obj (object): The object that's being created or updated and needs processing.
         extattrs (dict): The Extensibility Attributes to be analyzed and applied to passed `prefix`.
     """
-    location_ext_attr = (getattr(adapter.config, "infoblox_location_ext_attr", "") or "").lower()
+    location_ext_attr = custom_field_key(getattr(adapter.config, "infoblox_location_ext_attr", "") or "")
     location_attr_names = [location_ext_attr] if location_ext_attr else DEFAULT_LOCATION_EXT_ATTRS
 
     for attr, attr_value in extattrs.items():  # pylint: disable=too-many-nested-blocks
@@ -177,7 +177,7 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
                         f"in Extensibility Attributes '{attr}', but multiple tenant assignments are not "
                         f"supported by Nautobot. {err}"
                     )
-            # A relationship EA always gets a Text field, as before.
+            # A relationship EA always gets a Text field.
             definition = None if is_relationship_ext_attr(attr, location_ext_attr) else adapter.ext_attr_defs.get(attr)
             _cf_dict = {
                 "key": custom_field_key(attr),

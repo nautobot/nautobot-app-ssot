@@ -30,6 +30,9 @@ def custom_field_key(ext_attr_name: str) -> str:
 def index_definitions(definitions: list) -> tuple:
     """Index WAPI `extensibleattributedef` records by custom field key.
 
+    Args:
+        definitions (list): `extensibleattributedef` records with `name`, `type` and `flags`.
+
     Returns:
         tuple: (dict of key to `{"name", "type", "multi"}`, sorted list of keys that two EA names share). Shared keys
             are left out, so those EAs stay Text. WAPI flag `V` marks an EA that allows multiple values.
@@ -100,7 +103,7 @@ def is_relationship_ext_attr(key: str, location_ext_attr: str) -> bool:
     Uses the same comparison as `process_ext_attrs`, so the two always agree.
     """
     key = key.lower()
-    location_keys = (location_ext_attr.lower(),) if location_ext_attr else DEFAULT_LOCATION_EXT_ATTRS
+    location_keys = (custom_field_key(location_ext_attr),) if location_ext_attr else DEFAULT_LOCATION_EXT_ATTRS
     return key in location_keys or key in TENANT_EXT_ATTRS or key == "vrf" or "role" in key
 
 
@@ -110,7 +113,19 @@ def ext_attrs_update(  # pylint: disable=too-many-arguments
     """Return the WAPI `{"extattrs+": ...}` update that sets the EAs whose Nautobot value differs, or `{}`.
 
     Only single-value EAs defined in Infoblox are written. Relationship EAs, excluded EAs (`cf_fields_ignore`, by
-    name or key) and empty values are skipped: the sync never removes an EA. `name` identifies the object in logs.
+    name or key) and empty values are skipped: the sync never removes an EA.
+
+    Args:
+        desired (dict): Nautobot custom field values, by custom field key.
+        current (dict): Infoblox EA values, by custom field key.
+        definitions (dict): EA definitions from `index_definitions`.
+        location_ext_attr (str): The configured Location EA name, or `""` for the defaults.
+        excluded (list): EA names or custom field keys to skip.
+        logger: Logger for values that can't be converted to the EA's type.
+        name (str): Identifies the object in log messages.
+
+    Returns:
+        dict: The `{"extattrs+": ...}` payload, or `{}` when nothing differs.
     """
     to_set = {}
     for key, value in desired.items():

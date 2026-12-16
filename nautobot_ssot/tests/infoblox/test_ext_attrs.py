@@ -123,3 +123,8 @@ class TestExtAttrsUpdate(unittest.TestCase):
         self.assertEqual(payload, {"extattrs+": {"Owner": {"value": "b"}}})
         self.assertEqual(logger.warning.call_count, 2)
         self.assertIn("10.0.0.0/24-default", logger.warning.call_args.args)
+
+    def test_configured_location_ext_attr_is_skipped(self):
+        definitions = {"region_site": _definition("STRING", name="Region Site")}
+        payload = ext_attrs.ext_attrs_update({"region_site": "x"}, {}, definitions, "Region Site", [], Mock(), "pfx")
+        self.assertEqual(payload, {})
