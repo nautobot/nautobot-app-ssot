@@ -719,7 +719,10 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             diff={},
         )
 
-        # Add _structlog_to_sync_log_entry as a processor for structlog calls from DiffSync
+        # Add _structlog_to_sync_log_entry as a processor for structlog calls from DiffSync. structlog's
+        # configuration is process-wide, so it is restored afterwards: left in place, any later DiffSync use in
+        # this process would record its log lines against this job's Sync.
+        previous_structlog_config = structlog.get_config()
         structlog.configure(
             processors=[
                 self._structlog_to_sync_log_entry,
@@ -730,7 +733,10 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
             wrapper_class=structlog.stdlib.BoundLogger,
             cache_logger_on_first_use=True,
         )
-        self.sync_data(self.memory_profiling)
+        try:
+            self.sync_data(self.memory_profiling)
+        finally:
+            structlog.configure(**previous_structlog_config)
 
 
 # pylint: disable=abstract-method
