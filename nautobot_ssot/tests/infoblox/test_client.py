@@ -1060,3 +1060,17 @@ class TestInfobloxTest(unittest.TestCase):
             resp = self.infoblox_client.get_authoritative_zones_for_dns_view(mock_view)
 
         self.assertEqual(resp, mock_response["result"])
+
+    def test_get_ext_attr_definitions(self):
+        definitions = [{"name": "Owner", "type": "STRING", "flags": "I"}]
+        with requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/extensibleattributedef", json=definitions)
+            self.assertEqual(self.infoblox_client.get_ext_attr_definitions(), definitions)
+        self.assertEqual(req.last_request.qs["_return_fields"], ["name,type,flags"])
+
+    def test_update_ext_attrs_puts_the_payload_to_the_ref(self):
+        data = {"extattrs+": {"Owner": {"value": "b"}}}
+        with requests_mock.Mocker() as req:
+            req.put(f"{LOCALHOST}/network/abc", json="network/abc")
+            self.infoblox_client.update_ext_attrs(ref="network/abc", data=data)
+        self.assertEqual(req.last_request.json(), data)

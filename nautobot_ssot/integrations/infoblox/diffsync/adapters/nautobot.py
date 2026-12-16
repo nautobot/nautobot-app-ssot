@@ -123,18 +123,20 @@ class NautobotAdapter(NautobotMixin, Adapter):  # pylint: disable=too-many-insta
     vlan_map = {}
     vlangroup_map = {}
 
-    def __init__(self, *args, job=None, sync=None, config, **kwargs):
+    def __init__(self, *args, job=None, sync=None, config, ext_attr_defs=None, **kwargs):
         """Initialize Nautobot.
 
         Args:
             job (object, optional): Nautobot job. Defaults to None.
             sync (object, optional): Nautobot DiffSync. Defaults to None.
             config (object): Infoblox config object.
+            ext_attr_defs (dict, optional): Infoblox EA definitions keyed by custom field key.
         """
         super().__init__(*args, **kwargs)
         self.job = job
         self.sync = sync
         self.config = config
+        self.ext_attr_defs = ext_attr_defs or {}
         self._clear_cache()
         self.excluded_cfs = config.cf_fields_ignore.get("custom_fields", [])
 

@@ -70,6 +70,12 @@ class SSOTInfobloxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         verbose_name="Enable Sync from Nautobot to Infoblox",
         help_text="Enable syncing of data from Nautobot to Infoblox.",
     )
+    sync_ext_attrs_to_infoblox = models.BooleanField(
+        default=False,
+        verbose_name="Sync Extensibility Attributes to Infoblox",
+        help_text="When syncing from Nautobot to Infoblox, write the custom field values of Prefixes to their "
+        "Infoblox network or network container Extensibility Attributes.",
+    )
     enable_sync_to_nautobot = models.BooleanField(
         default=True,
         verbose_name="Enable Sync from Infoblox to Nautobot",

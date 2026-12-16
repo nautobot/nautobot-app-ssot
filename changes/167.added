@@ -1,0 +1,1 @@
+Added the `sync_ext_attrs_to_infoblox` option to the Infoblox integration, which writes the Custom Field values of Prefixes to their Infoblox Extensibility Attributes when syncing from Nautobot to Infoblox.

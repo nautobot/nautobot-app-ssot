@@ -967,3 +967,12 @@ class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
         ]
         self._load_prefixes()
         self.assertEqual(self.infoblox_adapter.empty_prefix_filters, [])
+
+    def test_loaded_prefix_keeps_its_infoblox_ref(self):
+        """EA write-back on a Prefix update targets the `_ref` read at load."""
+        self.conn.get_tree_from_container.return_value = []
+        self.conn.get_all_subnets.return_value = [
+            {"network": "10.1.0.0/16", "network_view": "default", "extattrs": {}, "vlans": [], "_ref": "network/abc"}
+        ]
+        self._load_prefixes()
+        self.assertEqual(self.infoblox_adapter.get("prefix", "10.1.0.0/16__Global").ref, "network/abc")

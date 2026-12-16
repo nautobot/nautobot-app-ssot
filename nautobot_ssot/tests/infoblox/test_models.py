@@ -164,6 +164,7 @@ class SSOTInfobloxConfigTestCase(TestCase):  # pylint: disable=too-many-public-m
         self.assertEqual(inf_cfg_db.fixed_address_type, FixedAddressTypeChoices.MAC_ADDRESS)
         self.assertEqual(inf_cfg_db.dns_record_type, DNSRecordTypeChoices.A_RECORD)
         self.assertEqual(inf_cfg_db.infoblox_location_ext_attr, "region_site")
+        self.assertFalse(inf_cfg_db.sync_ext_attrs_to_infoblox)
         self.assertEqual(inf_cfg_db.job_enabled, True)
 
     def test_infoblox_sync_filters_must_be_a_list(self):

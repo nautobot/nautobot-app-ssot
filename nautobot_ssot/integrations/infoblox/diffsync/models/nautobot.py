@@ -8,9 +8,9 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import transaction
 from django.db.models import ProtectedError
-from django.utils.text import slugify
 from nautobot.extras.choices import CustomFieldTypeChoices
 from nautobot.extras.models import CustomField as OrmCF
+from nautobot.extras.models import CustomFieldChoice as OrmCFChoice
 from nautobot.extras.models import RelationshipAssociation as OrmRelationshipAssociation
 from nautobot.ipam.choices import IPAddressRoleChoices, IPAddressTypeChoices
 from nautobot.ipam.models import VLAN as OrmVlan
@@ -37,6 +37,14 @@ from nautobot_ssot.integrations.infoblox.diffsync.models.base import (
 from nautobot_ssot.integrations.infoblox.utils.diffsync import (
     create_tag_sync_from_infoblox,
     map_network_view_to_namespace,
+)
+from nautobot_ssot.integrations.infoblox.utils.ext_attrs import (
+    DEFAULT_LOCATION_EXT_ATTRS,
+    TENANT_EXT_ATTRS,
+    custom_field_key,
+    custom_field_type,
+    is_relationship_ext_attr,
+    to_custom_field_value,
 )
 from nautobot_ssot.integrations.infoblox.utils.nautobot import get_prefix_vlans
 
@@ -86,10 +94,11 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
         extattrs (dict): The Extensibility Attributes to be analyzed and applied to passed `prefix`.
     """
     location_ext_attr = (getattr(adapter.config, "infoblox_location_ext_attr", "") or "").lower()
-    location_attr_names = [location_ext_attr] if location_ext_attr else ["site", "facility", "location"]
+    location_attr_names = [location_ext_attr] if location_ext_attr else DEFAULT_LOCATION_EXT_ATTRS
 
     for attr, attr_value in extattrs.items():  # pylint: disable=too-many-nested-blocks
-        if attr_value:
+        # Not a plain truthiness test: an Integer EA can be 0.
+        if attr_value not in (None, "", []):
             if attr.lower() in location_attr_names:
                 if isinstance(attr_value, list):
                     adapter.job.logger.warning(
@@ -136,7 +145,11 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
                             continue
                         _assign_vrf(adapter=adapter, obj=obj, vrf_name=str(vrf_name), attr=attr)
             if "role" in attr.lower():
-                if isinstance(obj, OrmIPAddress) and attr_value.lower() in IPAddressRoleChoices.as_dict():
+                if (
+                    isinstance(obj, OrmIPAddress)
+                    and isinstance(attr_value, str)
+                    and attr_value.lower() in IPAddressRoleChoices.as_dict()
+                ):
                     obj.role = attr_value.lower()
                 else:
                     try:
@@ -151,7 +164,7 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
                             f"in Extensibility Attributes '{attr}', but multiple role assignments are not "
                             f"supported by Nautobot. {err}"
                         )
-            if attr.lower() in ["tenant", "dept", "department"]:
+            if attr.lower() in TENANT_EXT_ATTRS:
                 try:
                     obj.tenant_id = adapter.tenant_map[attr_value]
                 except KeyError as err:
@@ -164,16 +177,23 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
                         f"in Extensibility Attributes '{attr}', but multiple tenant assignments are not "
                         f"supported by Nautobot. {err}"
                     )
+            # A relationship EA always gets a Text field, as before.
+            definition = None if is_relationship_ext_attr(attr, location_ext_attr) else adapter.ext_attr_defs.get(attr)
             _cf_dict = {
-                "key": slugify(attr).replace("-", "_"),
-                "type": CustomFieldTypeChoices.TYPE_TEXT,
+                "key": custom_field_key(attr),
+                "type": custom_field_type(definition),
                 "label": attr,
                 "description": f"Auto-created by the Infoblox SSoT integration to mirror Infoblox Extensibility Attribute '{attr}'.",
                 "grouping": "Infoblox",
             }
+            # An existing custom field keeps its type: Nautobot doesn't allow changing it.
             field, _ = OrmCF.objects.get_or_create(key=_cf_dict["key"], defaults=_cf_dict)
             field.content_types.add(ContentType.objects.get_for_model(type(obj)).id)
-            obj.custom_field_data.update({_cf_dict["key"]: str(attr_value)})
+            value = to_custom_field_value(attr_value, field.type)
+            # Only a field the sync owns gets new choices; a curated Select field rejects an unknown value.
+            if field.type == CustomFieldTypeChoices.TYPE_SELECT and field.grouping == "Infoblox":
+                OrmCFChoice.objects.get_or_create(custom_field=field, value=value)
+            obj.custom_field_data.update({_cf_dict["key"]: value})
 
 
 def _create_ip_address_common(adapter: object, ids: dict, attrs: dict) -> IPAddress:
