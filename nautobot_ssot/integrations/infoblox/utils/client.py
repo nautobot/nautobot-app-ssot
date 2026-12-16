@@ -297,6 +297,10 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         Returns:
             (list): IPv4 dict objects
 
+        Raises:
+            HTTPError: Infoblox returned an error for any request or page.
+            requests.exceptions.JSONDecodeError: Infoblox returned a response that isn't JSON.
+
         Return Response:
         [
             {
@@ -1199,6 +1203,10 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
 
         Returns:
             (dict): Mapping of object '_ref' to the record dict.
+
+        Raises:
+            HTTPError: Infoblox returned an error for any page.
+            requests.exceptions.JSONDecodeError: Infoblox returned a response that isn't JSON.
         """
         if return_fields is None:
             return_fields = BULK_RECORD_RETURN_FIELDS[record_type]
