@@ -357,21 +357,15 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
                 data (dict): The data payload query of IP Addresses.
 
             Returns:
-                list: List of dicts of IP Addresses for the specified prefixes or an empty list if no response.
+                list: List of dicts of IP Addresses for the specified prefixes.
             """
-            response = None
-            try:
-                response = self._request(method="POST", path=url_path, json=data)
-            except HTTPError as err:
-                logger.error(err.response.text)
-            if response:
-                # This should flatten the results, not return the first entry
-                results = []
-                for result in response.json():
-                    results += result
-                logger.debug(results)
-                return results
-            return []
+            response = self._request(method="POST", path=url_path, json=data)
+            # This should flatten the results, not return the first entry
+            results = []
+            for result in response.json():
+                results += result
+            logger.debug(results)
+            return results
 
         def create_payload(prefix: str, view: str) -> dict:
             """Create the payload structure for querying IP Addresses from subnets.
@@ -406,7 +400,7 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
                 page_size (int): Maximum number of results to request per page.
 
             Returns:
-                list: List of dicts of IP Addresses for the prefix, or an empty list on error.
+                list: List of dicts of IP Addresses for the prefix.
             """
             params = {
                 "_paging": 1,
@@ -418,11 +412,7 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
                 "status": "USED",
             }
             results = []
-            try:
-                response = self._request("GET", "ipv4address", params=params)
-            except HTTPError as err:
-                logger.error(err.response.text)
-                return results
+            response = self._request("GET", "ipv4address", params=params)
             json_response = response.json()
             results.extend(json_response.get("result", []))
             counter = 1
@@ -1219,11 +1209,7 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
             "_return_fields": return_fields,
             "_max_results": max_results,
         }
-        try:
-            response = self._request("GET", record_type, params=params)
-        except HTTPError as err:
-            logger.error(err.response.text)
-            return records
+        response = self._request("GET", record_type, params=params)
         json_response = response.json()
         for record in json_response.get("result", []):
             records[record["_ref"]] = record

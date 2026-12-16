@@ -967,3 +967,25 @@ class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
         ]
         self._load_prefixes()
         self.assertEqual(self.infoblox_adapter.empty_prefix_filters, [])
+
+
+class TestInfobloxAdapterIPAddressLoadErrors(unittest.TestCase):
+    """An Infoblox error while loading IP Addresses stops the load instead of loading a partial set."""
+
+    def test_infoblox_error_stops_the_load(self):
+        errors = [HTTPError("500 Server Error"), JSONDecodeError("Expecting value", "<html>", 0)]
+        for method in ("get_all_ipv4address_networks", "get_all_records_by_type"):
+            for error in errors:
+                with self.subTest(method=method, error=type(error).__name__):
+                    conn = unittest.mock.Mock()
+                    conn.get_all_ipv4address_networks.return_value = []
+                    conn.get_all_records_by_type.return_value = {}
+                    getattr(conn, method).side_effect = error
+                    adapter = InfobloxAdapter(
+                        job=unittest.mock.Mock(),
+                        sync=unittest.mock.Mock(),
+                        conn=conn,
+                        config=create_default_infoblox_config(),
+                    )
+                    with self.assertRaises(AdapterLoadException):
+                        adapter.load_ipaddresses(network_view_to_namespace_map={"default": "Global"})

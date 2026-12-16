@@ -8,6 +8,7 @@ from os import path
 from unittest.mock import patch
 
 import requests_mock
+from requests.exceptions import JSONDecodeError
 from requests.models import HTTPError
 
 from nautobot_ssot.integrations.infoblox.utils.client import InvalidUrlScheme, get_default_ext_attrs, get_dns_name
@@ -155,16 +156,20 @@ class TestInfobloxTest(unittest.TestCase):
         self.assertEqual(resp, mock_response[0])
 
     def test_get_all_ipv4_address_networks_failed(self):
-        """Test get_all_ipv4_address_networks error."""
-        mock_prefix = "10.220.0.100/31"
-        mock_response = ""
-        mock_uri = "request"
-
-        with requests_mock.Mocker() as req:
-            req.post(f"{LOCALHOST}/{mock_uri}", json=mock_response, status_code=404)
-            response = self.infoblox_client.get_all_ipv4address_networks([(mock_prefix, "default")])
-
-            self.assertEqual(response, [])
+        """Test get_all_ipv4_address_networks raises on an HTTP error or a non-JSON body, batched and paged."""
+        # A /31 is fetched in a batched POST; a prefix over 1000 hosts is fetched with a paged GET.
+        for mock_prefix, method, mock_uri in (
+            ("10.220.0.100/31", "POST", "request"),
+            ("10.0.0.0/16", "GET", "ipv4address"),
+        ):
+            for response, error in (
+                ({"json": "", "status_code": 404}, HTTPError),
+                ({"text": "<html>"}, JSONDecodeError),
+            ):
+                with self.subTest(prefix=mock_prefix, error=error.__name__), requests_mock.Mocker() as req:
+                    req.register_uri(method, f"{LOCALHOST}/{mock_uri}", **response)
+                    with self.assertRaises(error):
+                        self.infoblox_client.get_all_ipv4address_networks([(mock_prefix, "default")])
 
     def test_get_all_ipv4_address_networks_medium_data_success(self):
         """Test get_all_ipv4_address_networks success with medium data set."""
@@ -307,13 +312,18 @@ class TestInfobloxTest(unittest.TestCase):
             },
         )
 
-    def test_get_all_records_by_type_failure_returns_empty(self):
-        """Test get_all_records_by_type returns an empty dict on HTTP error."""
-        mock_uri = "record:a"
-        with requests_mock.Mocker() as req:
-            req.get(f"{LOCALHOST}/{mock_uri}", json="", status_code=404)
-            resp = self.infoblox_client.get_all_records_by_type("record:a", "name,ipv4addr")
-        self.assertEqual(resp, {})
+    def test_get_all_records_by_type_failure_raises(self):
+        """Test get_all_records_by_type raises on an HTTP error or a non-JSON body, on any page."""
+        first_page = {"json": {"result": [], "next_page_id": "page2"}}
+        for name, responses, error in (
+            ("first page HTTP error", [{"json": "", "status_code": 404}], HTTPError),
+            ("first page not JSON", [{"text": "<html>"}], JSONDecodeError),
+            ("later page HTTP error", [first_page, {"json": "", "status_code": 500}], HTTPError),
+        ):
+            with self.subTest(name), requests_mock.Mocker() as req:
+                req.get(f"{LOCALHOST}/record:a", responses)
+                with self.assertRaises(error):
+                    self.infoblox_client.get_all_records_by_type("record:a", "name,ipv4addr")
 
     def test_get_all_records_by_type_aggregates_records(self):
         """Test get_all_records_by_type keys realistic records by '_ref' for each WAPI object type."""
