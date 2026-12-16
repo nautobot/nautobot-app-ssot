@@ -79,7 +79,7 @@ If **IP Address** is also selected, a top-level Prefix whose IP Addresses were r
 
 The sync doesn't delete Prefixes, IP Addresses or their DNS records when it can't be sure they were removed from Infoblox:
 
-- If Infoblox returns an error, a response that isn't JSON, or an empty response while the Prefixes, IP Addresses or DNS and fixed address records are loading, the Job fails before anything is synced. When IP Addresses are imported, the Infoblox API user needs read access to `ipv4address`, `record:a`, `record:host`, `record:ptr` and `fixedaddress`.
+- If Infoblox returns an error, a response that isn't JSON, or an empty response body while the Prefixes, IP Addresses or DNS and fixed address records are loading, the Job fails before anything is synced. When IP Addresses are imported, the Infoblox API user needs read access to `ipv4address`, `record:a`, `record:host`, `record:ptr` and `fixedaddress`.
 - If Infoblox returns no Prefixes for an entry in `prefixes_ipv4` or `prefixes_ipv6`, Prefixes, IP Addresses and DNS records under that entry aren't deleted and the Job logs a warning. This happens when the entry doesn't exist in Infoblox as a network container or network.
 - If a sync filter has no prefix lists and Infoblox returns no IPv4 or no IPv6 Prefixes for its network view, Prefixes, IP Addresses and DNS records of that IP version in the matching Nautobot namespace aren't deleted and the Job logs a warning.
 - In the Job's sync log, a Prefix, IP Address or DNS record kept for one of these reasons is reported as kept, not deleted.
