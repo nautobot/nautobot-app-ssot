@@ -21,6 +21,7 @@ from nautobot_ssot.integrations.infoblox.choices import (
     InfobloxDeletableModelChoices,
     NautobotDeletableModelChoices,
 )
+from nautobot_ssot.integrations.infoblox.utils.ext_attrs import custom_field_key
 
 
 def _get_default_sync_filters():
@@ -300,9 +301,14 @@ class SSOTInfobloxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         'process_ext_attrs' already routes to a different Nautobot field, otherwise the same
         attribute would be applied as both a Location and (e.g.) a Tenant during sync.
         """
-        location_ext_attr = (self.infoblox_location_ext_attr or "").lower()
-        if not location_ext_attr:
+        if not self.infoblox_location_ext_attr:
             return
+        # The sync compares EAs by custom field key, so `Dept.` would match the `dept` Tenant EA.
+        location_ext_attr = custom_field_key(self.infoblox_location_ext_attr)
+        if not location_ext_attr:
+            raise ValidationError(
+                {"infoblox_location_ext_attr": "`infoblox_location_ext_attr` must contain a letter or a digit."},
+            )
         if "role" in location_ext_attr:
             raise ValidationError(
                 {

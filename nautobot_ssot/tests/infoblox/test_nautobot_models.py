@@ -1876,7 +1876,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         adapter = Mock()
         adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
-        adapter.config = Mock(infoblox_location_ext_attr="region_site")
+        adapter.config = Mock(infoblox_location_ext_attr="Region Site")
         adapter.location_map = {
             location.name.lower(): {
                 "id": location.id,
