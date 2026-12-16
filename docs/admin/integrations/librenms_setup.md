@@ -50,7 +50,9 @@ The way you add your LibreNMS server instance is through the "External Integrati
 
 Once this is created, go into the Extensibility Menu and select `External Integrations`. Add an External Intergration with the Remote URL being your LibreNMS server URL (including http(s)://), set the method to `GET`, and select any other headers/settings you might need for your specific instance. Select the secrets group you created as this will inject the API token. Once created, you will select this External Integration when you run the LibreNMS to Nautobot SSoT job.
 
-![LibreNMS External Integration](../../images/librenms-external-integration.png)
+![LibreNMS External Integration](../../images/librenms-external-integration_light.png#only-light){ .on-glb }
+![LibreNMS External Integration](../../images/librenms-external-integration_dark.png#only-dark){ .on-glb }
+[//]: # "`/extras/external-integrations/<id>/edit/`"
 
 ##### Device Secrets Group
 
@@ -63,7 +65,9 @@ To build it, create Secrets for your network service account's username and pass
 Leaving the field blank is supported; Devices are then created without a Secrets Group, as before.
 
 #### LibreNMS as DataTarget
-NotYetImplemented
+The `Nautobot to LibreNMS` job uses the same External Integration. Its API token needs permission to add devices.
+
+To send SNMP credentials when devices are added, create a Secrets Group with the SNMP secrets and reference it in a `librenms` config context. To place devices on a distributed poller, set the `LibreNMS Poller Group` custom field on the Device, or set a default poller group on the job. The app creates this custom field for Devices when it starts. See [SNMP settings](../../user/integrations/librenms.md#snmp-settings) and [Poller group](../../user/integrations/librenms.md#poller-group).
 
 
 ### LibreNMS API

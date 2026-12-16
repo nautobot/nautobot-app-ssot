@@ -64,11 +64,36 @@ An Extensibility Attribute named `vrf` on a Network is matched (by value) to a N
 - VRFs are only added to a Prefix. Removing the value in Infoblox does not remove the VRF from the Prefix.
 - IP Addresses cannot be assigned a VRF in Nautobot, so a `vrf` Extensibility Attribute on an IP Address is skipped with a warning.
 
+## Deleting Objects in Nautobot
+
+A sync from Infoblox only deletes objects in Nautobot whose type is selected in **Nautobot - deletable models** (`nautobot_deletable_models`). It is empty by default, so nothing is deleted.
+
+When **Prefix** is selected, any Prefix within the sync filters that is no longer in Infoblox is deleted.
+
+!!! warning
+    This includes Prefixes that were created in Nautobot rather than synced from Infoblox. Check the sync filters before selecting **Prefix**.
+
+When a Prefix is deleted, its child Prefixes, IP Addresses and IP Address Ranges (Nautobot 3.2 and later) move to its parent Prefix. Nautobot blocks the delete if the Prefix has no parent and still holds IP Addresses or IP Address Ranges, or if another object refers to it. In that case the sync keeps the Prefix and logs a warning with the reason Nautobot gave.
+
+If **IP Address** is also selected, a top-level Prefix whose IP Addresses were removed from Infoblox at the same time is deleted on the next sync. Prefixes are synced before IP Addresses, so on the first sync the Prefix still holds them.
+
+The sync doesn't delete Prefixes, IP Addresses or their DNS records when it can't be sure they were removed from Infoblox:
+
+- If Infoblox returns an error while the Prefixes are loading, the Job fails before anything is synced.
+- If Infoblox returns no Prefixes for an entry in `prefixes_ipv4` or `prefixes_ipv6`, Prefixes, IP Addresses and DNS records under that entry aren't deleted and the Job logs a warning. This happens when the entry doesn't exist in Infoblox as a network container or network.
+- If a sync filter has no prefix lists and Infoblox returns no IPv4 or no IPv6 Prefixes for its network view, Prefixes, IP Addresses and DNS records of that IP version in the matching Nautobot namespace aren't deleted and the Job logs a warning.
+- If Infoblox returns a response that isn't JSON, or an empty response, while the Prefixes are loading, the Job fails before anything is synced.
+- In the Job's sync log, a Prefix, IP Address or DNS record kept for one of these reasons is reported as kept, not deleted.
+
 ## Screenshots
 
-![Infoblox SSoT Status](../../images/infoblox-ssot-status.png)
+![Infoblox SSoT Status](../../images/infoblox-ssot-status_light.png#only-light){ .on-glb }
+![Infoblox SSoT Status](../../images/infoblox-ssot-status_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/`"
 
-![Infoblox SSoT Logs](../../images/infoblox-ssot-logs.png)
+![Infoblox SSoT Logs](../../images/infoblox-ssot-logs_light.png#only-light){ .on-glb }
+![Infoblox SSoT Logs](../../images/infoblox-ssot-logs_dark.png#only-dark){ .on-glb }
+[//]: # "`/plugins/ssot/logs/?action=update`"
 
 ![DiffSync Model - Network](../../images/infoblox-diffsyncmodel-network.png)
 

@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines
 """Unit tests for the ServiceNowDiffSync adapter class."""
 
 from collections import defaultdict
@@ -13,7 +14,7 @@ from nautobot_ssot.integrations.servicenow.diffsync.adapter_servicenow import Se
 from nautobot_ssot.integrations.servicenow.exceptions import AmbiguousReferenceError
 from nautobot_ssot.integrations.servicenow.jobs import ServiceNowDataTarget
 from nautobot_ssot.integrations.servicenow.servicenow import ServiceNowClient
-from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import MultipleResults
+from nautobot_ssot.integrations.servicenow.third_party.pysnow.exceptions import MultipleResults, NoResults
 
 
 class MockServiceNowClient:
@@ -639,7 +640,7 @@ class ServiceNowDiffSyncTestCase(TestCase):
         snds = ServiceNowDiffSync(job=job, sync=None, client=mock_snow_client)
 
         snds.load()
-        self.assertEqual(mock_snow_client.query_params["core_company"], [{"manufacturer": True}])
+        self.assertEqual(mock_snow_client.query_params["core_company"], [{"manufacturer": "true"}])
         self.assertEqual(mock_snow_client.field_params["core_company"], [["manufacturer", "name", "sys_id"]])
 
 
@@ -666,6 +667,36 @@ class ServiceNowDeleteQueueTestCase(TestCase):
         adapter.sync_complete(source=MagicMock(), diff=MagicMock())
         record.delete.assert_called_once()
         self.assertEqual(adapter.objects_to_delete["device"], [])
+
+    def test_refused_delete_is_logged_and_the_remaining_deletions_still_run(self):
+        adapter = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
+        refused, interface, device = MagicMock(), MagicMock(), MagicMock()
+        response = MagicMock(status_code=403, **{"json.return_value": {"error": {"message": "Insufficient rights"}}})
+        refused.delete.side_effect = requests.exceptions.HTTPError("403 Client Error", response=response)
+        refused.__getitem__.side_effect = {"sys_id": "int123"}.__getitem__
+        adapter.objects_to_delete["interface"].extend([refused, interface])
+        adapter.objects_to_delete["device"].append(device)
+        adapter.sync_complete(source=MagicMock(), diff=MagicMock())
+        interface.delete.assert_called_once()
+        device.delete.assert_called_once()
+        record_error, summary = [call.args[0] for call in adapter.job.logger.error.call_args_list]
+        self.assertIn("interface record int123: HTTP 403 (Insufficient rights)", record_error)
+        self.assertIn("1 record(s) are still in ServiceNow", summary)
+        self.assertIn("interface int123", summary)
+        self.assertEqual(adapter.objects_to_delete["interface"], [])
+
+    def test_record_already_gone_is_logged_and_the_remaining_deletions_still_run(self):
+        adapter = ServiceNowDiffSync(client=MagicMock(), job=MagicMock())
+        gone, device = MagicMock(), MagicMock()
+        gone.delete.side_effect = NoResults("No records found")
+        gone.__getitem__.side_effect = {"sys_id": "int123"}.__getitem__
+        adapter.objects_to_delete["interface"].append(gone)
+        adapter.objects_to_delete["device"].append(device)
+        adapter.sync_complete(source=MagicMock(), diff=MagicMock())
+        device.delete.assert_called_once()
+        warning = adapter.job.logger.warning.call_args.args[0]
+        self.assertIn("interface record int123 was not deleted", warning)
+        adapter.job.logger.error.assert_not_called()
 
 
 class ServiceNowClientPaginationTestCase(TestCase):
@@ -843,12 +874,36 @@ class ServiceNowClientReferenceTestCase(TestCase):
         client, _ = self._client(get_error=requests.exceptions.HTTPError("400 Client Error"))
         self.assertEqual(client.get_all_by_query(self.TABLE, self.QUERY), [])
 
+    def test_get_all_by_query_raises_on_http_error_when_asked(self):
+        """A caller that would act on an empty result as "no such record" can ask for the error instead."""
+        client, _ = self._client(get_error=requests.exceptions.HTTPError("503 Server Error"))
+        with self.assertRaises(requests.exceptions.HTTPError):
+            client.get_all_by_query(self.TABLE, self.QUERY, raise_on_error=True)
+
     def test_diagnostics_reach_the_job_log(self):
         """Client-side diagnostics must reach the Job Result, not only the module logger."""
         client, _ = self._client(self._response(one_or_none=None))
         client.worker = MagicMock()
         client.get_by_query(self.TABLE, self.QUERY)
         client.worker.logger.warning.assert_called_once()
+
+
+class NormalizeTableQueriesTestCase(TestCase):
+    """Test that `table_query` values are sent the way ServiceNow stores them."""
+
+    def test_booleans_become_lowercase_strings_and_other_values_are_kept(self):
+        mapping_data = {
+            "company": {
+                "table": "core_company",
+                "table_query": {"manufacturer": True, "active": False, "name": "Acme"},
+            },
+            "location": {"table": "cmn_location"},
+        }
+        ServiceNowDiffSync.normalize_table_queries(mapping_data)
+        self.assertEqual(
+            mapping_data["company"]["table_query"], {"manufacturer": "true", "active": "false", "name": "Acme"}
+        )
+        self.assertNotIn("table_query", mapping_data["location"])
 
 
 class FieldsForMappingsTestCase(TestCase):

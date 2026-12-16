@@ -73,6 +73,7 @@ class NautobotDeletableModelChoices(ChoiceSet):
     DNS_HOST_RECORD = "dns-host-record"
     DNS_PTR_RECORD = "dns-ptr-record"
     IP_ADDRESS = "ip-address"
+    PREFIX = "prefix"
     VLAN = "vlan"
     VLAN_GROUP = "vlan-group"
 
@@ -81,6 +82,7 @@ class NautobotDeletableModelChoices(ChoiceSet):
         (DNS_HOST_RECORD, "DNS Host Record"),
         (DNS_PTR_RECORD, "DNS PTR Record"),
         (IP_ADDRESS, "IP Address"),
+        (PREFIX, "Prefix"),
         (VLAN, "VLAN"),
         (VLAN_GROUP, "VLAN Group"),
     )

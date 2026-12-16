@@ -162,6 +162,7 @@ nav:
       - Compatibility Matrix: "admin/compatibility_matrix.md"
       - Release Notes:
           - "admin/release_notes/index.md"
+          - v4.9: "admin/release_notes/version_4.9.md"
           - v4.8: "admin/release_notes/version_4.8.md"
           - v4.7: "admin/release_notes/version_4.7.md"
           - v4.6: "admin/release_notes/version_4.6.md"

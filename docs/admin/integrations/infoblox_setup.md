@@ -109,8 +109,8 @@ This default value specifies that all IPv4 and IPv6 objects located in Infoblox 
 Infoblox Sync Filters can contain multiple entries. Each entry is a dictionary with one mandatory key `network_view` and two optional keys `prefixes_ipv4` and `prefixes_ipv6`.
 
 - `network_view` specifies the name of the Infoblox Network View/Nautobot Namespace from which to load IP objects. There can be only one filter entry per network view name.
-- `prefixes_ipv4` (optional) - a list of top-level IPv4 prefixes from which to load IPv4 networks and IP addresses. This applies to both Infoblox and Nautobot. If this key is not defined, all IPv4 addresses within the given namespace are allowed to be loaded.
-- `prefixes_ipv6` (optional) - a list of top-level IPv6 prefixes from which to load IPv6 networks and IP addresses. This applies to both Infoblox and Nautobot. If this key is not defined, all IPv6 addresses within the given namespace are allowed to be loaded.
+- `prefixes_ipv4` (optional) - a list of top-level IPv4 prefixes from which to load IPv4 networks and IP addresses. This applies to both Infoblox and Nautobot. Each prefix must exist in Infoblox as a network container or network; otherwise nothing is loaded from Infoblox for it. If this key is not defined, all IPv4 addresses within the given namespace are allowed to be loaded.
+- `prefixes_ipv6` (optional) - a list of top-level IPv6 prefixes from which to load IPv6 networks and IP addresses. This applies to both Infoblox and Nautobot. Each prefix must exist in Infoblox as a network container or network; otherwise nothing is loaded from Infoblox for it. If this key is not defined, all IPv6 addresses within the given namespace are allowed to be loaded.
 
 Below is an example showing three filters used for filtering loaded data:
 

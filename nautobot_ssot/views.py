@@ -37,6 +37,7 @@ from nautobot.apps.views import (
 from nautobot.core.ui.utils import flatten_context
 from nautobot.core.views.paginator import get_paginate_count
 from nautobot.extras.models import Job as JobModel
+from nautobot.extras.models import JobResult
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -129,12 +130,37 @@ class StatisticsObjectPanel(ObjectFieldsPanel):
         return super().render_value(key, value, context)
 
 
+def job_skips_diff(sync):
+    """Return True if this Sync is a real sync and the job that ran it has `save_diff` set to False.
+
+    Args:
+        sync (Sync): The Sync record to check.
+
+    Returns:
+        bool: True if the Sync isn't a dry run and the job class is found and sets `save_diff` to False,
+            otherwise False.
+    """
+    if sync.dry_run:
+        # A dry run always stores its diff, so an empty diff means there were no changes.
+        return False
+    # The flag is read from the current job class, not stored on the Sync. If a job changes `save_diff` to False,
+    # older Syncs of that job with an empty diff also show the note. If it changes back to True, or the job is no
+    # longer installed, Syncs that skipped the diff show "No diff data available." instead.
+    job_model = sync.job_result.job_model if sync.job_result else None
+    job_class = job_model.job_class if job_model else None
+    return job_class is not None and not getattr(job_class, "save_diff", True)
+
+
 class DiffPanel(ObjectTextPanel):
     """Custom ObjectTextPanel to support the rendering of sync diffs."""
+
+    NOT_SAVED_MESSAGE = "This job does not store the sync diff. See the Sync Logs tab for the changes to each object."
 
     def get_value(self, context):
         """Render the value for the diff."""
         obj = get_obj_from_context(context, "object")
+        if not obj.diff and job_skips_diff(obj):
+            return format_html("<p>{}</p>", self.NOT_SAVED_MESSAGE)
         request = context.get("request")
         if request is not None:
             return render_diff_paginated(obj.diff, request)
@@ -230,7 +256,11 @@ class DataSourceTargetView(ObjectView):
         if not job_class or not issubclass(job_class, (DataSource, DataTarget)):
             raise Http404
 
-        syncs = Sync.annotated_queryset().filter(source=job_class.data_source, target=job_class.data_target)
+        syncs = (
+            Sync.annotated_queryset()
+            .restrict(request.user, "view")
+            .filter(source=job_class.data_source, target=job_class.data_target)
+        )
         table = SyncTableSingleSourceOrTarget(syncs, user=request.user)
 
         return {
@@ -366,7 +396,7 @@ class SyncUIViewSet(
     def logentries(self, request, *args, **kwargs):
         """Log entries action for Sync UIViewSet."""
         sync = self.get_object()
-        queryset = sync.logs.all()
+        queryset = SyncLogEntry.objects.restrict(request.user, "view").filter(sync=sync)
         filterset = SyncLogEntryFilterSet(request.GET, queryset=queryset, request=request)
 
         table = SyncLogEntryTable(filterset.qs, user=request.user)
@@ -380,7 +410,9 @@ class SyncUIViewSet(
     @action(detail=True, url_path="jobresult", custom_view_base_action="view")
     def jobresult(self, request, *args, **kwargs):
         """Job result action for Sync UIViewSet."""
-        return Response({})
+        sync = self.get_object()
+        job_result = JobResult.objects.restrict(request.user, "view").filter(pk=sync.job_result_id).first()
+        return Response({"job_result": job_result})
 
 
 class SyncLogEntryUIViewSet(ObjectListViewMixin):

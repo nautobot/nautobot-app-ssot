@@ -27,7 +27,7 @@ from nautobot_ssot.integrations.ipfabric.diffsync.adapters_shared import DiffSyn
 from nautobot_ssot.integrations.ipfabric.jobs import IpFabricDataSource
 from nautobot_ssot.integrations.ipfabric.signals import nautobot_database_ready_callback
 from nautobot_ssot.integrations.ipfabric.strict_mode import StrictObject, StrictObjects
-from nautobot_ssot.integrations.ipfabric.sync_scope import SYNCABLE_OBJECTS, SyncScope
+from nautobot_ssot.integrations.ipfabric.sync_scope import REGISTRY, SYNCABLE_OBJECTS
 from nautobot_ssot.integrations.ipfabric.utilities import nbutils
 from nautobot_ssot.integrations.ipfabric.utilities.utils import job_scoped_cache
 from nautobot_ssot.tests.ipfabric.job_log import job_log_text
@@ -42,7 +42,7 @@ def full_scope(**overrides):
     """Return a scope with every object type selected, less whatever the caller turns off."""
     selected = {syncable.key: True for syncable in SYNCABLE_OBJECTS}
     selected.update(overrides)
-    return SyncScope(key for key, enabled in selected.items() if enabled)
+    return REGISTRY.scope(key for key, enabled in selected.items() if enabled)
 
 
 def nautobot_adapter(**overrides):
@@ -233,7 +233,7 @@ class PrefixSyncOrderTestCase(SimpleTestCase):
 
     def test_prefixes_are_off_unless_selected(self):
         """Prefixes are what another IPAM system governs, so a sync must not start writing them."""
-        self.assertFalse(SyncScope.from_job_kwargs({}).prefixes)
+        self.assertFalse(REGISTRY.scope_from_job_kwargs({}).prefixes)
 
 
 class StrictPrefixesTestCase(SimpleTestCase):
@@ -736,7 +736,7 @@ class PrefixConvergenceTestCase(PrefixTestCase):
     def adapters(self, bulk_write_mode=False):
         """Return a loaded source and destination scoped to Locations and Prefixes."""
         job = self.job()
-        scope = SyncScope(["locations", "prefixes"])
+        scope = REGISTRY.scope(["locations", "prefixes"])
         source = IPFabricDiffSync(job=job, sync=None, client=self.ipf_client(), location_filter=None, scope=scope)
         with patch.object(IPFabricDiffSync, "load_data", return_value=({}, {}, {})):
             source.load()
@@ -797,7 +797,7 @@ class PrefixConvergenceTestCase(PrefixTestCase):
         self.make_location("site1")
         held = self.make_prefix(tagged=False)
         job = self.job()
-        scope = SyncScope(["locations", "prefixes"])
+        scope = REGISTRY.scope(["locations", "prefixes"])
         source = IPFabricDiffSync(job=job, sync=None, client=self.ipf_client(), location_filter=None, scope=scope)
         with patch.object(IPFabricDiffSync, "load_data", return_value=({}, {}, {})):
             source.load()

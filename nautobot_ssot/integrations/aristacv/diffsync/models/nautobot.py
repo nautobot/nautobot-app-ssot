@@ -6,17 +6,13 @@ from django.core.exceptions import ValidationError
 from nautobot.core.settings_funcs import is_truthy
 from nautobot.dcim.models import Device as OrmDevice
 from nautobot.dcim.models import Interface as OrmInterface
-from nautobot.dcim.models import Platform as OrmPlatform
 from nautobot.extras.models import Status as OrmStatus
 from nautobot.ipam.models import IPAddress as OrmIPAddress
 from nautobot.ipam.models import IPAddressToInterface
 from nautobot.ipam.models import Namespace as OrmNamespace
 from nautobot.ipam.models import Prefix as OrmPrefix
 
-from nautobot_ssot.integrations.aristacv.constants import (
-    CLOUDVISION_PLATFORM,
-    DEFAULT_DEVICE_ROLE_COLOR,
-)
+from nautobot_ssot.integrations.aristacv.constants import DEFAULT_DEVICE_ROLE_COLOR
 from nautobot_ssot.integrations.aristacv.diffsync.models.base import (
     CustomField,
     Device,
@@ -69,9 +65,9 @@ class NautobotDevice(Device):
             )
 
         if config.create_controller and "CloudVision" in ids["name"]:
-            platform = OrmPlatform.objects.get(name=CLOUDVISION_PLATFORM)
+            platform = nautobot.verify_controller_platform()
         else:
-            platform = OrmPlatform.objects.get(name=config.platform_name)
+            platform = nautobot.verify_platform(config.platform_name)
 
         device_type_object = nautobot.verify_device_type_object(attrs["device_model"])
         software_version_object = (
@@ -104,9 +100,9 @@ class NautobotDevice(Device):
         dev = OrmDevice.objects.get(id=self.uuid)
         if not dev.platform:
             if dev.name != "CloudVision":
-                dev.platform = OrmPlatform.objects.get(name=self.adapter.job.app_config.platform_name)
+                dev.platform = nautobot.verify_platform(self.adapter.job.app_config.platform_name)
             else:
-                dev.platform = OrmPlatform.objects.get(name=CLOUDVISION_PLATFORM)
+                dev.platform = nautobot.verify_controller_platform()
         if "device_model" in attrs:
             dev.device_type = nautobot.verify_device_type_object(attrs["device_model"])
         if "serial" in attrs:

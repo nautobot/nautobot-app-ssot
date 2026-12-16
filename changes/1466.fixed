@@ -1,1 +1,0 @@
-Fixed Bootstrap failing with `UnboundLocalError` when a Circuit Termination references a Provider, Circuit, Provider Network or Location that does not exist in Nautobot. The Circuit Termination is now skipped with a warning.

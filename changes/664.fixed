@@ -1,1 +1,0 @@
-Fixed the Meraki integration creating Locations for networks that have no Devices. Locations already created for such networks are kept.

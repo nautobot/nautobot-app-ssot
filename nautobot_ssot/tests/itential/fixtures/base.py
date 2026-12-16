@@ -77,6 +77,7 @@ class ItentialSSoTBaseTestCase(TestCase):
         self.nautobot_adapter = nautobot.NautobotAnsibleDeviceAdapter(
             job=self.job, gateway=self.gateway, status=self.status, sync=None
         )
+        self.job.source_adapter = self.nautobot_adapter
 
         self.itential_adapter.load()
         self.nautobot_adapter.load()

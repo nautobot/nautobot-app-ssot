@@ -7,6 +7,7 @@ from nautobot_ssot.integrations.itential.diffsync.models.itential import (
     ItentialAnsibleDeviceModel,
     ItentialDefaultAnsibleGroupModel,
 )
+from nautobot_ssot.integrations.itential.utils import split_credentials
 
 
 class ItentialAnsibleDeviceAdapter(Adapter):
@@ -30,7 +31,10 @@ class ItentialAnsibleDeviceAdapter(Adapter):
 
         for iag_group in groups:
             if iag_group.get("name") == "all":
-                _group = self.all_group(name=iag_group.get("name"), variables=iag_group.get("variables"))
+                variables, _, fingerprint = split_credentials(iag_group.get("variables"))
+                _group = self.all_group(
+                    name=iag_group.get("name"), variables=variables, credentials_fingerprint=fingerprint
+                )
 
                 self.add(_group)
 
@@ -38,6 +42,7 @@ class ItentialAnsibleDeviceAdapter(Adapter):
         devices = self.api_client.get_devices().get("data")
 
         for iag_device in devices:
-            _device = self.device(name=iag_device.get("name"), variables=iag_device.get("variables"))
+            variables, _, fingerprint = split_credentials(iag_device.get("variables"))
+            _device = self.device(name=iag_device.get("name"), variables=variables, credentials_fingerprint=fingerprint)
 
             self.add(_device)
