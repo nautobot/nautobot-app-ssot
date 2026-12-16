@@ -1,1 +1,2 @@
 Fixed Infoblox Extensibility Attributes with a non-string value, such as an integer or a list, reporting a change on every sync, and an Integer value of 0 not being stored.
+Fixed an Infoblox Location Extensibility Attribute name containing a space or dash, such as `Region Site`, not being matched.
