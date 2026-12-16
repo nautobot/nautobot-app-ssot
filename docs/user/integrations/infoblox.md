@@ -79,7 +79,7 @@ The sync reads each Extensibility Attribute definition from Infoblox. When it cr
 - The Infoblox API user needs read access to `extensibleattributedef`. If the sync can't read the definitions, it logs a warning and creates new Custom Fields as Text.
 - A Custom Field is typed only when the sync creates it. Nautobot doesn't allow changing the type of an existing Custom Field, so fields created by earlier versions stay Text. To get the typed field, delete the Custom Field in Nautobot and run the sync again; the values are read again from Infoblox.
 - Choices are added only to Selection fields the sync created (Custom Field grouping `Infoblox`). A Selection field you manage yourself keeps its choices.
-- The Extensibility Attributes used for Location, VRF, Role and Tenant matching always keep a Text Custom Field.
+- The Custom Fields for the Extensibility Attributes used for Location, VRF, Role and Tenant matching are created as Text.
 - If two Extensibility Attribute names give the same Custom Field key, for example `Site Code` and `site-code`, both stay Text and the Job logs a warning.
 
 ### Writing Extensibility Attributes to Infoblox
@@ -87,6 +87,8 @@ The sync reads each Extensibility Attribute definition from Infoblox. When it cr
 When **Sync Extensibility Attributes to Infoblox** (`sync_ext_attrs_to_infoblox`) is enabled, the Nautobot ⟹ Infoblox Job writes the Custom Field values of Prefixes to their Infoblox network or network container:
 
 - Only single-value Extensibility Attributes defined in Infoblox are written. The sync doesn't create Extensibility Attribute definitions.
+- An Extensibility Attribute is matched to the Prefix Custom Field whose key is the Extensibility Attribute name in lower case, with spaces and dashes replaced by underscores. For example, `Cost Center` matches `cost_center`.
+- Nautobot's value replaces the value in Infoblox, including a value the network inherits from a parent network container. An Extensibility Attribute changed in Infoblox is set back to the Nautobot value, so run the Infoblox ⟹ Nautobot Job first to bring Nautobot up to date.
 - A value is set or changed, never removed. Clearing a Custom Field in Nautobot leaves the Extensibility Attribute in Infoblox.
 - The Extensibility Attributes used for Location, VRF, Role and Tenant matching, and those in **Extensible Attributes/Custom Fields to Ignore**, are never written.
 - If Infoblox rejects a value, it rejects the whole update for that Prefix: none of its changed Extensibility Attributes are written. The Job logs a warning naming the Prefix and continues with the next one.

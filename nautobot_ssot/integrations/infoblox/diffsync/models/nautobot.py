@@ -192,7 +192,8 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
             value = to_custom_field_value(attr_value, field.type)
             # Only a field the sync owns gets new choices; a curated Select field rejects an unknown value.
             if field.type == CustomFieldTypeChoices.TYPE_SELECT and field.grouping == "Infoblox":
-                OrmCFChoice.objects.get_or_create(custom_field=field, value=value)
+                if not OrmCFChoice.objects.filter(custom_field=field, value=value).exists():
+                    OrmCFChoice(custom_field=field, value=value).validated_save()
             obj.custom_field_data.update({_cf_dict["key"]: value})
 
 

@@ -42,7 +42,7 @@ def _write_ext_attrs(adapter, ref: str, desired: dict, current: dict, name: str)
     try:
         adapter.conn.update_ext_attrs(ref=ref, data=data)
     except RequestException as err:
-        adapter.job.logger.warning(f"Failed to update Extensibility Attributes for {name} due to {err}")
+        adapter.job.logger.warning("Failed to update Extensibility Attributes for %s due to %s", name, err)
 
 
 class InfobloxNetwork(Network):
