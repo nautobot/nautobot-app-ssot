@@ -40,6 +40,7 @@ Configuration instances contain the below settings:
 | Sync to Nautobot              | True                                                                           | Allows this config to be used in the job syncing from vSphere to Nautobot                                     |
 | Sync Tagged Only              | True                                                                           | Only take into consideration tagged VMs (on the Nautobot side) when performing the sync.                      |
 | Sync vSphere VM Tags          | True                                                                           | Sync tags from vSphere that are assigned to Virtual Machines.
+| Sync Guest OS                 | False                                                                          | Set each Virtual Machine's Platform to its guest OS. See [Syncing the Guest OS](#syncing-the-guest-os).        |
 | Virtual Machine Status Map    | `{"POWERED_OFF": "Offline", "POWERED_ON": "Active", "SUSPENDED": "Suspended"}` | Maps vSphere Virtual Machine status to Nautobot status.                                                       |
 | Virtual Machine IP Status Map | `{"PREFERRED": "Active", "UNKNOWN": "Reserved"}`                               | Maps vSphere IP status to Nautobot status                                                                     |
 | Virtual Machine Interface Map | `{"CONNECTED": true, "NOT_CONNECTED": false}`                                  | Maps vSphere interface state to boolean values.                                                               |
@@ -128,6 +129,19 @@ When the sync assigns a tag to a Virtual Machine, it marks that tag with the `Ma
 The marker belongs to the tag, not to a single Virtual Machine. If a tag that vSphere assigns to some Virtual Machines is also added by hand to another Virtual Machine, the sync removes it from that Virtual Machine.
 
 After upgrading, the first sync updates each tagged Virtual Machine once so that its vSphere tags get marked. Tags that were removed in vSphere before the upgrade are not marked, so they stay on the Virtual Machine until removed by hand.
+
+## Syncing the Guest OS
+
+With **Sync Guest OS** enabled, each Virtual Machine's Platform is set to the guest OS vSphere reports for it:
+
+- For a powered-on VM, the name VMware Tools reports, such as `Ubuntu Linux (64-bit)`.
+- When VMware Tools isn't running or reports no name, including for every powered-off VM, the guest OS the VM is configured with, such as `UBUNTU_64`.
+
+A Platform that doesn't exist yet is created with that name. The two names for the same OS differ, so a VM's Platform changes between them when VMware Tools starts or stops, or when the VM is powered on or off.
+
+Checking VMware Tools costs one extra vSphere API call for each powered-on VM.
+
+The setting is off by default. While it's off, the sync leaves each Virtual Machine's Platform as Nautobot has it, so Platforms set by hand are kept.
 
 ## Custom Fields, Statuses and Tags
 

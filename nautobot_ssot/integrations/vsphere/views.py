@@ -71,6 +71,7 @@ class SSOTvSphereConfigUIViewSet(
                     "default_ignore_link_local",
                     "use_clusters",
                     "sync_vsphere_tags",
+                    "sync_guest_os",
                     "primary_ip_sort_by",
                     "sync_tagged_only",
                     "default_clustergroup_name",

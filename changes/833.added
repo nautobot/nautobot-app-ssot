@@ -1,0 +1,1 @@
+Added the Sync Guest OS setting to the vSphere integration, which sets each Virtual Machine's Platform to the guest OS vSphere reports for it.
