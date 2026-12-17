@@ -11,6 +11,7 @@ from diffsync.exceptions import ObjectCrudException
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from nautobot.core.choices import ColorChoices
+from nautobot.dcim.models import Platform
 from nautobot.extras.models.customfields import CustomField, CustomFieldTypeChoices
 from nautobot.extras.models.tags import Tag
 from nautobot.ipam.models import IPAddress, Prefix
@@ -221,7 +222,16 @@ class VirtualMachineModel(vSphereModelDiffSync):
     _model = VirtualMachine
     _modelname = "virtual_machine"
     _identifiers = ("name", "cluster__name")
-    _attributes = ("status__name", "vcpus", "memory", "disk", "primary_ip4__host", "primary_ip6__host", "tags")
+    _attributes = (
+        "status__name",
+        "vcpus",
+        "memory",
+        "disk",
+        "primary_ip4__host",
+        "primary_ip6__host",
+        "tags",
+        "platform__name",
+    )
     _children = {"interface": "interfaces"}
 
     name: str
@@ -233,6 +243,7 @@ class VirtualMachineModel(vSphereModelDiffSync):
     primary_ip4__host: Optional[str] = None
     primary_ip6__host: Optional[str] = None
     tags: List[TagDict] = []
+    platform__name: Optional[str] = None
 
     interfaces: List[VMInterface] = []
 
@@ -246,6 +257,11 @@ class VirtualMachineModel(vSphereModelDiffSync):
         """
         parameters = dict(parameters)
         tags = parameters.pop("tags", None)
+        if parameters.get("platform__name"):
+            # Created here, as contrib only looks up the Platform a Virtual Machine names.
+            platform, created = Platform.objects.get_or_create(name=parameters["platform__name"])
+            if created:
+                adapter.job.logger.info(f"Created Platform {platform.name} for the guest OS of {obj}.")
         super()._update_obj_with_parameters(obj, parameters, adapter)
         if tags is None:
             return
