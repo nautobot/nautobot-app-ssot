@@ -49,6 +49,16 @@ CONSOLE_SERVER_PORT_FIELDS = {
     "logging_level": (CONSOLE_SERVER_PORT_LOGGING_LEVEL_CF_NAME, "loggingLevel"),
 }
 
+# What IP Fabric's part inventory reports about an Inventory Item beyond the fields Nautobot has for it.
+INVENTORY_ITEM_DESCRIPTION_CF_NAME = "ipfabric_part_description"
+INVENTORY_ITEM_VERSION_ID_CF_NAME = "ipfabric_part_version_id"
+
+# Each Inventory Item attribute kept in a custom field, and the custom field it is written to.
+INVENTORY_ITEM_CUSTOM_FIELDS = {
+    "part_description": INVENTORY_ITEM_DESCRIPTION_CF_NAME,
+    "part_version_id": INVENTORY_ITEM_VERSION_ID_CF_NAME,
+}
+
 SAFE_DELETE_DEVICE_STATUS = CONFIG.get("ipfabric_safe_delete_device_status", "Offline")
 SAFE_DELETE_LOCATION_STATUS = CONFIG.get("ipfabric_safe_delete_location_status", "Decommissioning")
 SAFE_DELETE_VLAN_STATUS = CONFIG.get("ipfabric_safe_delete_vlan_status", "Deprecated")

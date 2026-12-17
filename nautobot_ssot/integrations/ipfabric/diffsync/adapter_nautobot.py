@@ -2,6 +2,7 @@
 # pylint: disable=too-many-arguments
 # Load method is packed with conditionals  #  pylint: disable=too-many-branches
 # The adapter carries the job's options  #  pylint: disable=too-many-instance-attributes
+# One module loads every synced model  #  pylint: disable=too-many-lines
 """DiffSync adapter class for Nautobot as source-of-truth."""
 
 import ipaddress
@@ -31,6 +32,7 @@ from nautobot_ssot.integrations.ipfabric.constants import (
     INTERFACE_L1_CF_NAME,
     INTERFACE_L2_CF_NAME,
     INTERFACE_REASON_CF_NAME,
+    INVENTORY_ITEM_CUSTOM_FIELDS,
     PSEUDO_MANAGEMENT_INTERFACE_NAME,
     SAFE_DELETE_IPADDRESS_STATUS,
     SAFE_DELETE_PREFIX_STATUS,
@@ -63,6 +65,7 @@ DELETE_ORDER = (
     "_vlan",
     "_interface",
     "_consoleserverport",
+    "_inventoryitem",
     "_vrfdeviceassignment",
     "_device",
     "_location",
@@ -348,6 +351,36 @@ class NautobotDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-publi
                 continue
             diffsync_device.add_child(port)
 
+    def load_inventory_items(self, device_record: Device, diffsync_device):
+        """Add a Device's top-level Inventory Items as DiffSync InventoryItem models under it.
+
+        Called only for a Device IP Fabric reports parts for. See `devices_with_inventory_items`.
+        Items nested under another item are left out, as IP Fabric reports none.
+        """
+        for item_record in device_record.inventory_items.all():
+            if item_record.parent_id is not None:
+                continue
+            item = self.inventory_item(
+                adapter=self,
+                name=item_record.name,
+                device_name=device_record.name,
+                part_id=item_record.part_id or None,
+                serial=item_record.serial or None,
+                manufacturer_name=item_record.manufacturer.name if item_record.manufacturer else None,
+                **{
+                    attribute: item_record.cf.get(custom_field) or None
+                    for attribute, custom_field in INVENTORY_ITEM_CUSTOM_FIELDS.items()
+                },
+            )
+            try:
+                self.add(item)
+            except ObjectAlreadyExists:
+                self.job.logger.warning(
+                    "Duplicate Inventory Item discovered, %s:%s", device_record.name, item_record.name
+                )
+                continue
+            diffsync_device.add_child(item)
+
     def load_interface_addresses(self, device_record: Device, interface_record, interface):
         """Add each address on the Interface as a DiffSync model of its own.
 
@@ -496,6 +529,8 @@ class NautobotDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-publi
             prefetch.append("software_image_files")
         if self.scope.console_server_ports:
             prefetch.append("console_server_ports")
+        if self.scope.inventory_items:
+            prefetch.append("inventory_items__manufacturer")
         if self.scope.interfaces:
             # Each Interface reports the port it hangs off by name, which is one query per
             # Interface without this.
@@ -546,10 +581,16 @@ class NautobotDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-publi
                 continue
 
             location.add_child(device)
-            if self.scope.interfaces:
-                self.load_interfaces(device_record=device_record, diffsync_device=device)
-            if self.scope.console_server_ports and device_record.name in self.devices_with_console_server_ports:
-                self.load_console_server_ports(device_record, device)
+            self.load_device_children(device_record, device)
+
+    def load_device_children(self, device_record: Device, diffsync_device):
+        """Add the Interfaces, Console Server Ports and Inventory Items in scope under a Device."""
+        if self.scope.interfaces:
+            self.load_interfaces(device_record=device_record, diffsync_device=diffsync_device)
+        if self.scope.console_server_ports and device_record.name in self.devices_with_console_server_ports:
+            self.load_console_server_ports(device_record, diffsync_device)
+        if self.scope.inventory_items and device_record.name in self.devices_with_inventory_items:
+            self.load_inventory_items(device_record, diffsync_device)
 
     def load_vlans(self, location_objects, locations_by_name: Dict[str, Any]):
         """Add Nautobot VLAN objects as DiffSync VLAN models.

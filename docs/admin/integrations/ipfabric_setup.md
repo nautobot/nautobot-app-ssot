@@ -200,6 +200,7 @@ of that type are left untouched rather than treated as absent from the source an
 | `ip_addresses`  | `Sync IP Addresses`   | On      | `interfaces`   |
 | `primary_ip`    | `Sync Primary IP`     | On      | `ip_addresses` |
 | `console_server_ports` | `Sync Console Server Ports` | Off |          |
+| `inventory_items` | `Sync Inventory Items` | Off |              |
 | `prefixes`      | `Sync Prefixes`       | Off     |                |
 | `vlans`         | `Sync VLANs`          | On      |                |
 | `cables`        | `Sync Cables`         | Off     | `interfaces`   |

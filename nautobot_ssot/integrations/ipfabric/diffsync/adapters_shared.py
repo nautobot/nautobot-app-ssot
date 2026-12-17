@@ -36,6 +36,7 @@ class DiffSyncModelAdapters(Adapter):  # pylint: disable=too-many-instance-attri
     device = diffsync_models.Device
     interface = diffsync_models.Interface
     console_server_port = diffsync_models.ConsoleServerPort
+    inventory_item = diffsync_models.InventoryItem
     interface_address = diffsync_models.InterfaceAddress
     vlan = diffsync_models.Vlan
     cable = diffsync_models.Cable
@@ -94,6 +95,7 @@ class DiffSyncModelAdapters(Adapter):  # pylint: disable=too-many-instance-attri
         devices_without_a_software_version: Optional[Set[str]] = None,
         devices_without_a_software_image: Optional[Set[str]] = None,
         devices_with_console_server_ports: Optional[Set[str]] = None,
+        devices_with_inventory_items: Optional[Set[str]] = None,
         **kwargs,
     ):
         """Initialize the adapter with the object types this run covers.
@@ -147,6 +149,10 @@ class DiffSyncModelAdapters(Adapter):  # pylint: disable=too-many-instance-attri
         Device keeps the ports Nautobot holds for it, such as the ones created from its Device Type,
         because IP Fabric reporting none for it does not mean it has none.
 
+        `devices_with_inventory_items` holds the name of every Device IP Fabric reports at least one
+        part for. Only those Devices' Inventory Items are compared. Any other Device keeps the items
+        Nautobot holds for it, because IP Fabric reporting no parts for it does not mean it has none.
+
         `addresses_without_a_subnet` holds the `(device name, interface name, host)` of every address
         IP Fabric reports no usable subnet for. The IP Fabric adapter fills it while loading and
         reports none of those addresses; the Nautobot adapter is handed it afterwards so that it
@@ -186,6 +192,9 @@ class DiffSyncModelAdapters(Adapter):  # pylint: disable=too-many-instance-attri
         )
         self.devices_with_console_server_ports = (
             set() if devices_with_console_server_ports is None else devices_with_console_server_ports
+        )
+        self.devices_with_inventory_items = (
+            set() if devices_with_inventory_items is None else devices_with_inventory_items
         )
         # VRF names the run's Namespace holds more than one of, which the Nautobot adapter declines
         # to load. Recorded so that `Vrf.create` can decline them because the name is ambiguous,

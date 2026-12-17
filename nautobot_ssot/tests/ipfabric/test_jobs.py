@@ -37,6 +37,7 @@ class IPFabricJobTest(TestCase):
             ("Location", "Location", reverse("dcim:location_list")),
             ("Interfaces", "Interfaces", reverse("dcim:interface_list")),
             ("Serial Ports", "Console Server Ports", reverse("dcim:consoleserverport_list")),
+            ("Part Numbers", "Inventory Items", reverse("dcim:inventoryitem_list")),
             ("IP Addresses", "IP Addresses", reverse("ipam:ipaddress_list")),
             ("Managed IP Summary", "Prefixes", reverse("ipam:prefix_list")),
             ("VLANs", "VLANs", reverse("ipam:vlan_list")),

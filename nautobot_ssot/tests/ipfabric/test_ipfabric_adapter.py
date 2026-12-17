@@ -64,6 +64,7 @@ def mock_ipfabric_client():
     ipfabric_client.technology.addressing.managed_ip_ipv6.all.return_value = []
     ipfabric_client.technology.fhrp.group_state.all.return_value = []
     ipfabric_client.technology.serial_ports.all.return_value = []
+    ipfabric_client.inventory.pn.all.return_value = []
     ipfabric_client.technology.platforms.stacks_members.all.return_value = STACKS_FIXTURE
     ipfabric_client.technology.interfaces.connectivity_matrix.all.return_value = CONNECTIVITY_MATRIX_FIXTURE
     return ipfabric_client

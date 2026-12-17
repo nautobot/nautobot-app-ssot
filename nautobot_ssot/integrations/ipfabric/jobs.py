@@ -249,6 +249,7 @@ class IpFabricDataSource(DataSource):
             DataMapping("Location", None, "Location", reverse("dcim:location_list")),
             DataMapping("Interfaces", None, "Interfaces", reverse("dcim:interface_list")),
             DataMapping("Serial Ports", None, "Console Server Ports", reverse("dcim:consoleserverport_list")),
+            DataMapping("Part Numbers", None, "Inventory Items", reverse("dcim:inventoryitem_list")),
             DataMapping("IP Addresses", None, "IP Addresses", reverse("ipam:ipaddress_list")),
             DataMapping("Managed IP Summary", None, "Prefixes", reverse("ipam:prefix_list")),
             DataMapping("VLANs", None, "VLANs", reverse("ipam:vlan_list")),
@@ -412,6 +413,7 @@ class IpFabricDataSource(DataSource):
             devices_without_a_software_version=ipfabric_source.devices_without_a_software_version,
             devices_without_a_software_image=ipfabric_source.devices_without_a_software_image,
             devices_with_console_server_ports=ipfabric_source.devices_with_console_server_ports,
+            devices_with_inventory_items=ipfabric_source.devices_with_inventory_items,
             stack_device_names=ipfabric_source.stack_device_names,
         )
 
