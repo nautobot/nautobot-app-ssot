@@ -1,0 +1,1 @@
+Added Namespace and Tenant options to the vSphere job, which set the Namespace Prefixes and IP Addresses are synced into and the Tenant assigned to them.

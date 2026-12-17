@@ -125,13 +125,14 @@ class PrefixModel(vSphereModelDiffSync):
     _model = Prefix
     _modelname = "prefix"
     _identifiers = ("network", "prefix_length", "namespace__name", "status__name")
-    _attributes = ("type",)
+    _attributes = ("type", "tenant__name")
 
     network: str
     prefix_length: int
     namespace__name: str
     status__name: str
     type: str
+    tenant__name: Optional[str] = None
 
     # TODO(2.4): Overwriting this method so that the prefix ges called with `save()` before `validated_save()` due to bug https://github.com/nautobot/nautobot/issues/6738 in py3.8-stable CI test.
     @classmethod
@@ -181,12 +182,21 @@ class IPAddressModel(vSphereModelDiffSync):
     _model = IPAddress
     _modelname = "ip_address"
     _identifiers = ("host", "mask_length", "status__name")
-    _attributes = ("vm_interfaces",)
+    _attributes = ("vm_interfaces", "tenant__name")
 
     host: str
     mask_length: int
     status__name: str
     vm_interfaces: List[InterfacesDict] = []
+    tenant__name: Optional[str] = None
+
+    @classmethod
+    def _update_obj_with_parameters(cls, obj, parameters, adapter):
+        """Update the IP Address, creating a new one under its Prefix in the Namespace the sync covers."""
+        if not obj.present_in_database:
+            # Nautobot finds a new IP Address's parent Prefix in the Namespace it is given, Global otherwise.
+            obj._namespace = adapter.namespace  # pylint: disable=protected-access
+        super()._update_obj_with_parameters(obj, parameters, adapter)
 
     @classmethod
     def get_queryset(cls, config, cluster_filters):
