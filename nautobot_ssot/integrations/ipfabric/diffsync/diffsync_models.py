@@ -34,6 +34,7 @@ from nautobot.ipam.models import RouteTarget as NautobotRouteTarget
 import nautobot_ssot.integrations.ipfabric.utilities.cables as tonb_cables
 import nautobot_ssot.integrations.ipfabric.utilities.nbutils as tonb_nbutils
 from nautobot_ssot.integrations.ipfabric.constants import (
+    CONSOLE_SERVER_PORT_FIELDS,
     DEFAULT_CABLE_STATUS,
     DEFAULT_DEVICE_ROLE,
     DEFAULT_DEVICE_ROLE_COLOR,
@@ -403,7 +404,7 @@ class Device(DiffSyncExtras):
         "vc_position",
         "vc_master",
     )
-    _children = {"interface": "interfaces"}
+    _children = {"interface": "interfaces", "console_server_port": "console_server_ports"}
 
     name: str
     location_name: Optional[str] = None
@@ -426,6 +427,7 @@ class Device(DiffSyncExtras):
     mgmt_address: Optional[str] = None
 
     interfaces: List["Interface"] = []
+    console_server_ports: List["ConsoleServerPort"] = []
 
     @classmethod
     def create(cls, adapter, ids, attrs):
@@ -1520,6 +1522,80 @@ class VrfDeviceAssignment(DiffSyncExtras):
             return None
         # Neither a Status nor a Tag to mark, so Safe Delete Mode leaves the assignment in place.
         self.safe_delete(assignment, None, None)
+        return super().delete()
+
+
+class ConsoleServerPort(DiffSyncExtras):
+    """A serial port on a console server, such as an Opengear device.
+
+    A child of its Device, as an Interface is, so it is written after the Device and removed with it.
+
+    Each port is written on its own rather than through Bulk Write Mode's queue. A port Nautobot
+    already holds is updated under its name rather than duplicated, and the ports Nautobot creates
+    from a Device Type exist only once the Device has been saved.
+
+    What IP Fabric reports about the port's configuration is kept in custom fields. Nautobot's own
+    `label` is left alone, because a CMDB often has a label typed in by hand.
+    """
+
+    batched: ClassVar[bool] = False
+
+    _modelname = "console_server_port"
+    _identifiers = ("name", "device_name")
+    _shortname = ("name",)
+    _attributes = tuple(CONSOLE_SERVER_PORT_FIELDS)
+
+    name: str
+    device_name: str
+    label: Optional[str] = None
+    pinout: Optional[str] = None
+    flow_control: Optional[str] = None
+    logging_level: Optional[str] = None
+
+    @staticmethod
+    def find_device(adapter, device_name: str):
+        """Return the Nautobot Device a port is on, or None after logging why none was found."""
+        device = adapter.writer.find(NautobotDevice, device_name) or tonb_nbutils.get_syncable_device(
+            device_name, scope=adapter.device_scope
+        )
+        if device is None:
+            adapter.job.logger.warning(
+                "Unable to find a Device named %s, so its Console Server Ports are not synced.", device_name
+            )
+        return device
+
+    @classmethod
+    def create(cls, adapter, ids, attrs):
+        """Create a Console Server Port in Nautobot, or update the one of that name the Device has."""
+        device = cls.find_device(adapter, ids["device_name"])
+        if device is None:
+            return None
+        if not tonb_nbutils.write_console_server_port(device, ids["name"], attrs, logger=adapter.job.logger):
+            return None
+        return super().create(ids=ids, adapter=adapter, attrs=attrs)
+
+    def update(self, attrs):
+        """Update what IP Fabric reports about a Console Server Port in Nautobot."""
+        device = self.find_device(self.adapter, self.device_name)
+        if device is None:
+            return None
+        if not tonb_nbutils.write_console_server_port(device, self.name, attrs, logger=self.adapter.job.logger):
+            return None
+        return super().update(attrs)
+
+    def delete(self) -> Optional["DiffSyncModel"]:
+        """Delete a Console Server Port from Nautobot, or mark it under Safe Delete Mode."""
+        device = self.find_device(self.adapter, self.device_name)
+        if device is None:
+            return None
+        port = device.console_server_ports.filter(name=self.name).first()
+        if port is None:
+            self.adapter.job.logger.error(
+                "Unable to find a Console Server Port named %s on Device %s to delete.", self.name, self.device_name
+            )
+            return None
+        # Console Server Ports have no Status, so Safe Delete Mode tags one rather than marking it.
+        self.safe_delete(port, None, self.adapter.safe_delete_tag)
         return super().delete()
 
 

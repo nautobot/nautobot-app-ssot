@@ -18,6 +18,7 @@ from netutils.interface import canonical_interface_name
 from netutils.mac import mac_to_format
 
 from nautobot_ssot.integrations.ipfabric.constants import (
+    CONSOLE_SERVER_PORT_FIELDS,
     DEFAULT_CABLE_STATUS,
     DEFAULT_DEVICE_ROLE,
     DEFAULT_DEVICE_STATUS,
@@ -744,6 +745,41 @@ class IPFabricDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-insta
         if self.scope.interface_vrfs:
             self.load_interface_vrfs()
 
+    def load_console_server_ports(self):
+        """Add the serial ports IP Fabric reports as DiffSync ConsoleServerPort models under their Device.
+
+        Only Devices this run loaded are covered. Each Device that reports a port is recorded in
+        `devices_with_console_server_ports`, so the Nautobot side compares the ports of those
+        Devices and leaves every other Device's ports alone.
+        """
+        columns = ["hostname", "name", *(column for _, column in CONSOLE_SERVER_PORT_FIELDS.values())]
+        for row in self.client.technology.serial_ports.all(columns=columns):
+            device_name, port_name = self.device_name_of(row.get("hostname")), row.get("name")
+            if not device_name or not port_name:
+                continue
+            try:
+                device = self.get(self.device, {"name": device_name})
+            except ObjectNotFound:
+                if self.job.debug:
+                    self.job.logger.debug(
+                        "Not syncing the serial port %s of %s, as no such Device was loaded", port_name, device_name
+                    )
+                continue
+            # Text, because the custom fields are text. An empty value is read as none, so a field IP
+            # Fabric leaves blank compares equal to an unset custom field on the Nautobot side.
+            reported = {
+                attribute: (None if row.get(column) in (None, "") else str(row[column]))
+                for attribute, (_, column) in CONSOLE_SERVER_PORT_FIELDS.items()
+            }
+            try:
+                port = self.console_server_port(adapter=self, name=port_name, device_name=device_name, **reported)
+                self.add(port)
+            except ObjectAlreadyExists:
+                self.job.logger.warning("Duplicate serial port discovered, %s:%s", device_name, port_name)
+                continue
+            device.add_child(port)
+            self.devices_with_console_server_ports.add(device_name)
+
     def load_interface_vlans(self):
         """Add each switchport's 802.1Q mode and VLANs as DiffSync InterfaceVlan models.
 
@@ -1296,6 +1332,9 @@ class IPFabricDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-insta
                             )
                     except ObjectAlreadyExists:
                         self.job.logger.warning(f"Duplicate Device discovered, {device.model_dump()}")
+
+        if self.scope.console_server_ports:
+            self.load_console_server_ports()
 
         if self.scope.cables:
             self.load_cables()

@@ -15,6 +15,7 @@ from django.core.exceptions import ValidationError
 from django.db import Error as DjangoBaseDBError
 from nautobot.core.choices import ColorChoices
 from nautobot.dcim.models import (
+    ConsoleServerPort,
     Device,
     DeviceType,
     DeviceTypeToSoftwareImageFile,
@@ -52,6 +53,7 @@ from netutils.lib_mapper import NAPALM_LIB_MAPPER
 from netutils.mac import is_valid_mac, mac_to_format
 
 from nautobot_ssot.integrations.ipfabric.constants import (
+    CONSOLE_SERVER_PORT_FIELDS,
     DEFAULT_INTERFACE_TYPE,
     DEFAULT_SYNCED_TAG_NAME,
     INTERFACE_STATE_FIELDS,
@@ -2397,6 +2399,46 @@ def objects_left_on_the_default_synced_tag() -> int:
     if TaggedItem.objects.filter(tag__name=SYNCED_TAG_NAME).exists():
         return 0
     return TaggedItem.objects.filter(tag__name=DEFAULT_SYNCED_TAG_NAME).count()
+
+
+def write_console_server_port(
+    device: Device, name: str, reported: dict, logger: Optional[logging.Logger] = None
+) -> Optional[ConsoleServerPort]:
+    """Create or update a Device's Console Server Port with what IP Fabric reports about it.
+
+    A port Nautobot already holds under that name is updated rather than duplicated. This includes
+    a port Nautobot created from the Device Type, since Nautobot makes `(device, name)` unique.
+
+    Args:
+        device: The Device the port is on.
+        name: The port's name.
+        reported: Attribute values keyed as in `CONSOLE_SERVER_PORT_FIELDS`. Only the attributes
+            present are written, so an update sets only what changed.
+        logger: Logger to report a refused write to.
+
+    Returns:
+        The port, or None when Nautobot refused the write.
+    """
+    port = device.console_server_ports.filter(name=name).first()
+    is_new = port is None
+    if is_new:
+        port = ConsoleServerPort(device=device, name=name)
+    for attribute, (custom_field, _) in CONSOLE_SERVER_PORT_FIELDS.items():
+        if attribute in reported:
+            port.cf[custom_field] = reported[attribute]
+    try:
+        if is_new:
+            # Saved before it is tagged, as `tags.add` needs the row to exist.
+            stamp_synced(port, LAST_SYNCHRONIZED_CF_NAME)
+            port.validated_save()
+            port.tags.add(synced_tag_for(port))
+        else:
+            tag_object(nautobot_object=port, custom_field=LAST_SYNCHRONIZED_CF_NAME)
+    except (DjangoBaseDBError, ValidationError) as error:
+        if logger:
+            logger.error("Unable to write Console Server Port %s on Device %s: %s", name, device.name, error)
+        return None
+    return port
 
 
 def synced_tag_for(nautobot_object: Any, tag_name: str = SYNCED_TAG_NAME) -> Tag:

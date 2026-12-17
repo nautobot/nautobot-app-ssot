@@ -24,6 +24,7 @@ import nautobot_ssot.integrations.ipfabric.utilities.cables as tonb_cables
 import nautobot_ssot.integrations.ipfabric.utilities.nbutils as tonb_utils
 from nautobot_ssot.integrations.ipfabric.bulk_writes import PendingWrites
 from nautobot_ssot.integrations.ipfabric.constants import (
+    CONSOLE_SERVER_PORT_FIELDS,
     DEFAULT_INTERFACE_MAC,
     DEFAULT_INTERFACE_MTU,
     DEVICE_UNIQUE_SERIAL_CF_NAME,
@@ -61,6 +62,7 @@ DELETE_ORDER = (
     "_prefix",
     "_vlan",
     "_interface",
+    "_consoleserverport",
     "_vrfdeviceassignment",
     "_device",
     "_location",
@@ -321,6 +323,31 @@ class NautobotDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-publi
             diffsync_device.add_child(interface)
             self.load_interface_addresses(device_record, interface_record, interface)
 
+    def load_console_server_ports(self, device_record: Device, diffsync_device):
+        """Add a Device's Console Server Ports as DiffSync ConsoleServerPort models under it.
+
+        Called only for a Device IP Fabric reports serial ports on. See
+        `devices_with_console_server_ports`.
+        """
+        for port_record in device_record.console_server_ports.all():
+            port = self.console_server_port(
+                adapter=self,
+                name=port_record.name,
+                device_name=device_record.name,
+                **{
+                    attribute: port_record.cf.get(custom_field) or None
+                    for attribute, (custom_field, _) in CONSOLE_SERVER_PORT_FIELDS.items()
+                },
+            )
+            try:
+                self.add(port)
+            except ObjectAlreadyExists:
+                self.job.logger.warning(
+                    "Duplicate Console Server Port discovered, %s:%s", device_record.name, port_record.name
+                )
+                continue
+            diffsync_device.add_child(port)
+
     def load_interface_addresses(self, device_record: Device, interface_record, interface):
         """Add each address on the Interface as a DiffSync model of its own.
 
@@ -467,6 +494,8 @@ class NautobotDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-publi
             prefetch.append("interfaces")
         if self.scope.software_images:
             prefetch.append("software_image_files")
+        if self.scope.console_server_ports:
+            prefetch.append("console_server_ports")
         if self.scope.interfaces:
             # Each Interface reports the port it hangs off by name, which is one query per
             # Interface without this.
@@ -519,6 +548,8 @@ class NautobotDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-publi
             location.add_child(device)
             if self.scope.interfaces:
                 self.load_interfaces(device_record=device_record, diffsync_device=device)
+            if self.scope.console_server_ports and device_record.name in self.devices_with_console_server_ports:
+                self.load_console_server_ports(device_record, device)
 
     def load_vlans(self, location_objects, locations_by_name: Dict[str, Any]):
         """Add Nautobot VLAN objects as DiffSync VLAN models.
