@@ -134,6 +134,18 @@ SYNCABLE_OBJECTS: Tuple[SyncableObject, ...] = (
         default=False,
     ),
     SyncableObject(
+        key="inventory_items",
+        label="Sync Inventory Items",
+        description=(
+            "Sync the parts IP Fabric's part number inventory reports, such as line cards, power "
+            "supplies and optics, to Nautobot Inventory Items, with each part's description and "
+            "version ID recorded in custom fields. Off by default. Only Devices IP Fabric reports "
+            "parts for are covered, and only their top-level Inventory Items, so items nested under "
+            "another item are left alone."
+        ),
+        default=False,
+    ),
+    SyncableObject(
         key="prefixes",
         label="Sync Prefixes",
         description=(

@@ -20,6 +20,7 @@ from nautobot.dcim.models import (
     DeviceType,
     DeviceTypeToSoftwareImageFile,
     Interface,
+    InventoryItem,
     Location,
     LocationType,
     Manufacturer,
@@ -57,6 +58,7 @@ from nautobot_ssot.integrations.ipfabric.constants import (
     DEFAULT_INTERFACE_TYPE,
     DEFAULT_SYNCED_TAG_NAME,
     INTERFACE_STATE_FIELDS,
+    INVENTORY_ITEM_CUSTOM_FIELDS,
     LAST_SYNCHRONIZED_CF_NAME,
     SYNCED_TAG_NAME,
 )
@@ -2385,6 +2387,53 @@ def get_tagged_pks(model: Any, tag_id: Any) -> frozenset:
     Objects tagged during the run are not added here, as each is only ever considered once.
     """
     return frozenset(model.objects.filter(tags__id=tag_id).values_list("pk", flat=True))
+
+
+def write_inventory_item(
+    device: Device, name: str, reported: dict, logger: Optional[logging.Logger] = None
+) -> Optional[InventoryItem]:
+    """Create or update a Device's top-level Inventory Item with what IP Fabric reports about it.
+
+    An item Nautobot already holds under that name, with no parent item, is updated rather than
+    duplicated. Items nested under another item are never written here.
+
+    Args:
+        device: The Device the item is on.
+        name: The item's name.
+        reported: Values keyed `part_id`, `serial` and `manufacturer` (a Manufacturer or None), and
+            the attributes of `INVENTORY_ITEM_CUSTOM_FIELDS`. Only the keys present are written, so
+            an update sets only what changed.
+        logger: Logger to report a refused write to.
+
+    Returns:
+        The item, or None when Nautobot refused the write.
+    """
+    item = device.inventory_items.filter(name=name, parent__isnull=True).first()
+    is_new = item is None
+    if is_new:
+        item = InventoryItem(device=device, name=name, discovered=True)
+    for field in ("part_id", "serial"):
+        if field in reported:
+            # Blank rather than null, as Nautobot stores these.
+            setattr(item, field, reported[field] or "")
+    if "manufacturer" in reported:
+        item.manufacturer = reported["manufacturer"]
+    for attribute, custom_field in INVENTORY_ITEM_CUSTOM_FIELDS.items():
+        if attribute in reported:
+            item.cf[custom_field] = reported[attribute]
+    try:
+        if is_new:
+            # Saved before it is tagged, as `tags.add` needs the row to exist.
+            stamp_synced(item, LAST_SYNCHRONIZED_CF_NAME)
+            item.validated_save()
+            item.tags.add(synced_tag_for(item))
+        else:
+            tag_object(nautobot_object=item, custom_field=LAST_SYNCHRONIZED_CF_NAME)
+    except (DjangoBaseDBError, ValidationError) as error:
+        if logger:
+            logger.error("Unable to write Inventory Item %s on Device %s: %s", name, device.name, error)
+        return None
+    return item
 
 
 def objects_left_on_the_default_synced_tag() -> int:

@@ -780,6 +780,69 @@ class IPFabricDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-insta
             device.add_child(port)
             self.devices_with_console_server_ports.add(device_name)
 
+    def load_inventory_items(self):
+        """Add the parts IP Fabric reports as DiffSync InventoryItem models under their Device.
+
+        A part is named by its part name, or its part number when it has none. Two parts of the same
+        model in one Device, such as a pair of optics, then share a name, which cannot identify
+        either. Each of those is told apart by its serial number instead, and a part that still
+        shares its name with another is skipped with a warning.
+
+        Only Devices this run loaded are covered. Each Device that reports a part is recorded in
+        `devices_with_inventory_items`, so the Nautobot side compares the items of those Devices
+        and leaves every other Device's items alone.
+        """
+
+        def text(value) -> Optional[str]:
+            # A blank value is read as none, so a field IP Fabric leaves blank compares equal to an
+            # empty field on the Nautobot side.
+            return None if value is None else str(value).strip() or None
+
+        parts_by_device = defaultdict(list)
+        rows = self.client.inventory.pn.all(
+            columns=["hostname", "name", "dscr", "pid", "sn", "vid", "vendor"],
+            filters={"model": ["empty", False]},
+        )
+        for row in rows:
+            device_name = self.device_name_of(row.get("hostname"))
+            base_name = text(row.get("name")) or text(row.get("pid"))
+            if not device_name or not base_name:
+                continue
+            try:
+                device = self.get(self.device, {"name": device_name})
+            except ObjectNotFound:
+                if self.job.debug:
+                    self.job.logger.debug(
+                        "Not syncing the part %s of %s, as no such Device was loaded", base_name, device_name
+                    )
+                continue
+            parts_by_device[device_name].append((device, base_name, row))
+
+        for device_name, parts in parts_by_device.items():
+            shared = Counter(base_name for _, base_name, _ in parts)
+            for device, base_name, row in parts:
+                serial = text(row.get("sn"))
+                name = f"{base_name} ({serial})" if shared[base_name] > 1 and serial else base_name
+                vendor = text(row.get("vendor"))
+                try:
+                    item = self.inventory_item(
+                        adapter=self,
+                        name=name,
+                        device_name=device_name,
+                        part_id=text(row.get("pid")),
+                        serial=serial,
+                        # Capitalized as a Device's vendor is, so both name the same Manufacturer.
+                        manufacturer_name=vendor.capitalize() if vendor else None,
+                        part_description=text(row.get("dscr")),
+                        part_version_id=text(row.get("vid")),
+                    )
+                    self.add(item)
+                except ObjectAlreadyExists:
+                    self.job.logger.warning("Duplicate part discovered, %s:%s", device_name, name)
+                    continue
+                device.add_child(item)
+                self.devices_with_inventory_items.add(device_name)
+
     def load_interface_vlans(self):
         """Add each switchport's 802.1Q mode and VLANs as DiffSync InterfaceVlan models.
 
@@ -1335,6 +1398,9 @@ class IPFabricDiffSync(DiffSyncModelAdapters):  # pylint: disable=too-many-insta
 
         if self.scope.console_server_ports:
             self.load_console_server_ports()
+
+        if self.scope.inventory_items:
+            self.load_inventory_items()
 
         if self.scope.cables:
             self.load_cables()

@@ -15,6 +15,8 @@ from nautobot_ssot.integrations.ipfabric.constants import (
     INTERFACE_L1_CF_NAME,
     INTERFACE_L2_CF_NAME,
     INTERFACE_REASON_CF_NAME,
+    INVENTORY_ITEM_DESCRIPTION_CF_NAME,
+    INVENTORY_ITEM_VERSION_ID_CF_NAME,
     SAFE_DELETE_TAG_NAME,
     SYNCED_TAG_NAME,
 )
@@ -63,6 +65,7 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
     Role = apps.get_model("extras", "Role")
     Interface = apps.get_model("dcim", "Interface")
     ConsoleServerPort = apps.get_model("dcim", "ConsoleServerPort")
+    InventoryItem = apps.get_model("dcim", "InventoryItem")
     IPAddress = apps.get_model("ipam", "IPAddress")
     Manufacturer = apps.get_model("dcim", "Manufacturer")
     Location = apps.get_model("dcim", "Location")
@@ -100,6 +103,7 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
         DeviceType,
         Interface,
         ConsoleServerPort,
+        InventoryItem,
         Manufacturer,
         Location,
         VLAN,
@@ -134,6 +138,12 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
         (CONSOLE_SERVER_PORT_LOGGING_LEVEL_CF_NAME, "IPFabric Port Logging Level"),
     ):
         create_custom_field(key, label, [ConsoleServerPort], apps=apps, cf_type="type_text")
+    create_custom_field(
+        INVENTORY_ITEM_DESCRIPTION_CF_NAME, "IPFabric Part Description", [InventoryItem], apps=apps, cf_type="type_text"
+    )
+    create_custom_field(
+        INVENTORY_ITEM_VERSION_ID_CF_NAME, "IPFabric Part Version ID", [InventoryItem], apps=apps, cf_type="type_text"
+    )
     # What IP Fabric reported for a VRF but could not be applied, rather than nothing at all: a VRF
     # with no route distinguisher is otherwise indistinguishable from one whose devices disagreed
     # about what it should be.
