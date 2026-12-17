@@ -8,6 +8,10 @@ from nautobot.core.signals import nautobot_database_ready
 from nautobot.extras.choices import CustomFieldTypeChoices
 
 from nautobot_ssot.integrations.ipfabric.constants import (
+    CONSOLE_SERVER_PORT_FLOW_CONTROL_CF_NAME,
+    CONSOLE_SERVER_PORT_LABEL_CF_NAME,
+    CONSOLE_SERVER_PORT_LOGGING_LEVEL_CF_NAME,
+    CONSOLE_SERVER_PORT_PINOUT_CF_NAME,
     INTERFACE_L1_CF_NAME,
     INTERFACE_L2_CF_NAME,
     INTERFACE_REASON_CF_NAME,
@@ -58,6 +62,7 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
     DeviceType = apps.get_model("dcim", "DeviceType")
     Role = apps.get_model("extras", "Role")
     Interface = apps.get_model("dcim", "Interface")
+    ConsoleServerPort = apps.get_model("dcim", "ConsoleServerPort")
     IPAddress = apps.get_model("ipam", "IPAddress")
     Manufacturer = apps.get_model("dcim", "Manufacturer")
     Location = apps.get_model("dcim", "Location")
@@ -94,6 +99,7 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
         Device,
         DeviceType,
         Interface,
+        ConsoleServerPort,
         Manufacturer,
         Location,
         VLAN,
@@ -121,6 +127,13 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
     create_custom_field(INTERFACE_L1_CF_NAME, "IPFabric L1 State", [Interface], apps=apps, cf_type="type_text")
     create_custom_field(INTERFACE_L2_CF_NAME, "IPFabric L2 State", [Interface], apps=apps, cf_type="type_text")
     create_custom_field(INTERFACE_REASON_CF_NAME, "IPFabric State Reason", [Interface], apps=apps, cf_type="type_text")
+    for key, label in (
+        (CONSOLE_SERVER_PORT_LABEL_CF_NAME, "IPFabric Port Label"),
+        (CONSOLE_SERVER_PORT_PINOUT_CF_NAME, "IPFabric Port Pinout"),
+        (CONSOLE_SERVER_PORT_FLOW_CONTROL_CF_NAME, "IPFabric Port Flow Control"),
+        (CONSOLE_SERVER_PORT_LOGGING_LEVEL_CF_NAME, "IPFabric Port Logging Level"),
+    ):
+        create_custom_field(key, label, [ConsoleServerPort], apps=apps, cf_type="type_text")
     # What IP Fabric reported for a VRF but could not be applied, rather than nothing at all: a VRF
     # with no route distinguisher is otherwise indistinguishable from one whose devices disagreed
     # about what it should be.
