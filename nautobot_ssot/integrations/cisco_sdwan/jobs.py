@@ -126,7 +126,6 @@ class CiscoSdwanDataSource(DataSource):  # pylint: disable=too-many-instance-att
 
         name = "Cisco SD-WAN to Nautobot"
         data_source = DATA_SOURCE_NAME
-        data_target = "Nautobot"
         description = "Sync information from Cisco SD-WAN to Nautobot"
         has_sensitive_variables = False
         field_order = [

@@ -102,7 +102,6 @@ class MerakiDataSource(DataSource):  # pylint: disable=too-many-instance-attribu
 
         name = "Meraki => Nautobot"
         data_source = "Meraki"
-        data_target = "Nautobot"
         description = "Sync information from Meraki to Nautobot"
         field_order = [
             "dryrun",

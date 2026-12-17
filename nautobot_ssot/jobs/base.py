@@ -23,7 +23,6 @@ from diffsync.enum import DiffSyncFlags
 from django.conf import settings
 from django.db import connections
 from django.db.utils import OperationalError
-from django.templatetags.static import static
 from django.utils import timezone
 from django.utils.functional import classproperty
 from nautobot.extras.jobs import BooleanVar, DryRunVar, Job
@@ -33,6 +32,7 @@ from nautobot_ssot.choices import SyncLogEntryActionChoices
 from nautobot_ssot.contrib.adapter import NautobotAdapter
 from nautobot_ssot.contrib.component_creation import SkipAutoComponentCreation
 from nautobot_ssot.models import BaseModel, Sync, SyncLogEntry
+from nautobot_ssot.utils.branding import nautobot_logo, nautobot_name
 
 
 def elapsed(start: float, end: float) -> timedelta:
@@ -161,7 +161,8 @@ class DataSyncBaseJob(Job):  # pylint: disable=too-many-instance-attributes
       `**kwargs` through to `super().run()`.
     - Subclasses may optionally define any Meta field supported by Jobs, as well as the following:
       - `dryrun_default` - defaults to True if unspecified
-      - `data_source` and `data_target` as labels (by default, will use the `name` and/or "Nautobot" as appropriate)
+      - `data_source` and `data_target` as labels (by default, will use the `name` and/or "Nautobot" as appropriate,
+        or the name set by Nautobot's `BRANDING_TITLE`)
       - `data_source_icon` and `data_target_icon`
       - `skip_auto_component_creation` - if True, Nautobot's automatic Device/Module component
         instantiation is suppressed for the duration of `sync_data()`. Defaults to False. Can
@@ -739,13 +740,13 @@ class DataSource(DataSyncBaseJob):
 
     @classproperty
     def data_target(cls):
-        """For a DataSource this is always Nautobot."""
-        return "Nautobot"
+        """For a DataSource this is always Nautobot, under the name its custom branding gives it."""
+        return nautobot_name()
 
     @classproperty
     def data_target_icon(cls):
-        """For a DataSource this is always the Nautobot logo."""
-        return static("img/nautobot_logo.png")
+        """For a DataSource this is always the Nautobot logo, or the one its custom branding sets."""
+        return nautobot_logo()
 
 
 class DataTarget(DataSyncBaseJob):
@@ -753,13 +754,13 @@ class DataTarget(DataSyncBaseJob):
 
     @classproperty
     def data_source(cls):
-        """For a DataTarget this is always Nautobot."""
-        return "Nautobot"
+        """For a DataTarget this is always Nautobot, under the name its custom branding gives it."""
+        return nautobot_name()
 
     @classproperty
     def data_source_icon(cls):
-        """For a DataTarget this is always the Nautobot logo."""
-        return static("img/nautobot_logo.png")
+        """For a DataTarget this is always the Nautobot logo, or the one its custom branding sets."""
+        return nautobot_logo()
 
 
 @dataclass

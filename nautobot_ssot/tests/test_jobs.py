@@ -859,7 +859,8 @@ class DataSourceJobTestCase(TestCase):
 
     def test_data_target_icon(self):
         """A DataSource uses the Nautobot logo as its target icon."""
-        self.assertEqual(DataSource().data_target_icon, "/static/img/nautobot_logo.png")
+        # Nautobot adds its version to the URL so browsers fetch the logo again after an upgrade.
+        self.assertTrue(DataSource().data_target_icon.startswith("/static/img/nautobot_logo.png"))
 
 
 class DataTargetJobTestCase(TestCase):
@@ -879,4 +880,5 @@ class DataTargetJobTestCase(TestCase):
 
     def test_data_source_icon(self):
         """A DataTarget uses the Nautobot logo as its source icon."""
-        self.assertEqual(DataTarget().data_source_icon, "/static/img/nautobot_logo.png")
+        # Nautobot adds its version to the URL so browsers fetch the logo again after an upgrade.
+        self.assertTrue(DataTarget().data_source_icon.startswith("/static/img/nautobot_logo.png"))

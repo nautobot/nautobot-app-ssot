@@ -37,6 +37,7 @@ from nautobot_ssot.integrations.infoblox.models import SSOTInfobloxConfig
 from nautobot_ssot.integrations.itential.models import AutomationGatewayModel
 from nautobot_ssot.integrations.servicenow.models import SSOTServiceNowConfig
 from nautobot_ssot.templatetags.shorter_timedelta import shorter_timedelta
+from nautobot_ssot.utils.branding import is_nautobot
 
 from .choices import SyncLogEntryActionChoices, SyncLogEntryStatusChoices
 
@@ -157,7 +158,7 @@ class Sync(BaseModel):  # pylint: disable=nb-string-field-blank-null
 
     def get_source_url(self):
         """Get the absolute url of the source worker associated with this instance."""
-        if self.source == "Nautobot" or not self.job_result:
+        if is_nautobot(self.source) or not self.job_result:
             return None
         return reverse(
             "plugins:nautobot_ssot:data_source",
@@ -173,7 +174,7 @@ class Sync(BaseModel):  # pylint: disable=nb-string-field-blank-null
 
     def get_target_url(self):
         """Get the absolute url of the target worker associated with this instance."""
-        if self.target == "Nautobot" or not self.job_result:
+        if is_nautobot(self.target) or not self.job_result:
             return None
         return reverse(
             "plugins:nautobot_ssot:data_target",
