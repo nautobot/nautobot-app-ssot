@@ -292,17 +292,17 @@ class InfobloxAdapter(Adapter):
         """Load InfobloxIPAddress DiffSync model."""
         if self.job.debug:
             self.job.logger.debug("Loading IP addresses from Infoblox.")
+        # Raise on any Infoblox error. A partial load would make the diff delete the objects that were never loaded.
         try:
             ipaddrs = self.conn.get_all_ipv4address_networks(prefixes=self.subnets)
-        except requests.exceptions.HTTPError as err:
+            # Bulk-fetch all DNS and fixed-address records once before loading.
+            a_records = self.conn.get_all_records_by_type("record:a")
+            host_records = self.conn.get_all_records_by_type("record:host")
+            ptr_records = self.conn.get_all_records_by_type("record:ptr")
+            fixed_addresses = self.conn.get_all_records_by_type("fixedaddress")
+        except (requests.exceptions.HTTPError, requests.exceptions.JSONDecodeError) as err:
             self.job.logger.error(f"Error while loading IP addresses: {str(err)}")
             raise AdapterLoadException(str(err)) from err
-
-        # Bulk-fetch all DNS and fixed-address records once before loading.
-        a_records = self.conn.get_all_records_by_type("record:a")
-        host_records = self.conn.get_all_records_by_type("record:host")
-        ptr_records = self.conn.get_all_records_by_type("record:ptr")
-        fixed_addresses = self.conn.get_all_records_by_type("fixedaddress")
 
         default_ext_attrs = get_default_ext_attrs(review_list=ipaddrs, excluded_attrs=self.excluded_attrs)
         for _ip in ipaddrs:
