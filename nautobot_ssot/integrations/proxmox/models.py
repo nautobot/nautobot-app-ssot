@@ -19,6 +19,7 @@ from nautobot.extras.choices import (
 )
 from nautobot.extras.models import SecretsGroupAssociation
 from nautobot.extras.models.statuses import Status
+from nautobot.extras.secrets.exceptions import SecretError
 from nautobot.ipam.models import get_default_namespace_pk
 
 from nautobot_ssot.integrations.proxmox.choices import PrimaryIpSortByChoices
@@ -54,7 +55,7 @@ def _get_default_ip_status_map():
     Returns:
         dict[str, str]: IP status to Nautobot Status name.
     """
-    return {"PREFERRED": "Active", "UNKNOWN": "Reserved"}
+    return {"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"}
 
 
 def _get_default_node_interface_type_map():
@@ -180,6 +181,14 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         verbose_name="Default Location",
         help_text="Location assigned to Devices created for Proxmox VE nodes. Required when Sync Nodes as Devices is on.",
     )
+    default_tenant = models.ForeignKey(
+        to="tenancy.Tenant",
+        on_delete=models.PROTECT,
+        blank=True,
+        null=True,
+        verbose_name="Default Tenant",
+        help_text="Tenant assigned to node Devices and Virtual Machines. When empty, the sync does not change their tenant.",
+    )
     default_device_type = models.ForeignKey(
         to="dcim.DeviceType",
         on_delete=models.PROTECT,
@@ -248,7 +257,7 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         if not isinstance(self.default_ip_status_map, dict):
             raise ValidationError({"default_ip_status_map": "IP status map must be a dict."})
 
-        required_keys = {"PREFERRED", "UNKNOWN"}
+        required_keys = {"PREFERRED", "UNKNOWN", "REMOVED"}
         if set(self.default_ip_status_map) != required_keys:
             raise ValidationError(
                 {"default_ip_status_map": f"IP status map keys must be exactly: {', '.join(sorted(required_keys))}."}
@@ -291,7 +300,8 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         The SecretsGroup must contain a REST Username secret (Token ID, `user@realm!tokenid`) and a REST Token secret.
 
         Raises:
-            ValidationError: If the URL does not use `https`, or the SecretsGroup or either secret is missing.
+            ValidationError: If the URL does not use `https`, the SecretsGroup or either secret is missing, or a
+                secret's value cannot be read.
         """
         if not self.proxmox_instance_id:
             # Django reports the missing required field itself.
@@ -302,30 +312,29 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
             )
         if not self.proxmox_instance.secrets_group:
             raise ValidationError({"proxmox_instance": "Proxmox VE instance must have Secrets group assigned."})
-        try:
-            self.proxmox_instance.secrets_group.get_secret_value(
-                access_type=SecretsGroupAccessTypeChoices.TYPE_REST,
-                secret_type=SecretsGroupSecretTypeChoices.TYPE_USERNAME,
-            )
-        except SecretsGroupAssociation.DoesNotExist:
-            raise ValidationError(  # pylint: disable=raise-missing-from
-                {
-                    "proxmox_instance": "Secrets group for the Proxmox VE instance must have a secret with type "
-                    "Username and access type REST that contains the API Token ID (user@realm!tokenid)."
-                }
-            )
-        try:
-            self.proxmox_instance.secrets_group.get_secret_value(
-                access_type=SecretsGroupAccessTypeChoices.TYPE_REST,
-                secret_type=SecretsGroupSecretTypeChoices.TYPE_TOKEN,
-            )
-        except SecretsGroupAssociation.DoesNotExist:
-            raise ValidationError(  # pylint: disable=raise-missing-from
-                {
-                    "proxmox_instance": "Secrets group for the Proxmox VE instance must have a secret with type "
-                    "Token and access type REST that contains the API Token Secret."
-                }
-            )
+        secrets_group = self.proxmox_instance.secrets_group
+        for secret_type, label, contents in (
+            (SecretsGroupSecretTypeChoices.TYPE_USERNAME, "Username", "API Token ID (user@realm!tokenid)"),
+            (SecretsGroupSecretTypeChoices.TYPE_TOKEN, "Token", "API Token Secret"),
+        ):
+            try:
+                secrets_group.get_secret_value(
+                    access_type=SecretsGroupAccessTypeChoices.TYPE_REST, secret_type=secret_type
+                )
+            except SecretsGroupAssociation.DoesNotExist as error:
+                raise ValidationError(
+                    {
+                        "proxmox_instance": "Secrets group for the Proxmox VE instance must have a secret with type "
+                        f"{label} and access type REST that contains the {contents}."
+                    }
+                ) from error
+            except SecretError as error:
+                raise ValidationError(
+                    {
+                        "proxmox_instance": f"The REST {label} secret ({contents}) in Secrets group {secrets_group} "
+                        f"could not be read: {error.message}"
+                    }
+                ) from error
 
     def clean(self):
         """Validate the config."""

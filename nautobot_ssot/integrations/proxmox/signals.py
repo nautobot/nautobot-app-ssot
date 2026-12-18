@@ -13,6 +13,11 @@ from nautobot.extras.choices import (
 
 from nautobot_ssot.integrations.proxmox.constants import (
     CLUSTER_TYPE_NAME,
+    CONFIG_NODES_RELATIONSHIP_KEY,
+    CONFIG_NODES_RELATIONSHIP_LABEL,
+    CONFIG_RELATIONSHIP_DESTINATION_LABEL,
+    CONFIG_VMS_RELATIONSHIP_KEY,
+    CONFIG_VMS_RELATIONSHIP_LABEL,
     GLOBAL_NAMESPACE_NAME,
     HOST_RELATIONSHIP_KEY,
     HOST_RELATIONSHIP_LABEL,
@@ -100,14 +105,14 @@ def nautobot_database_ready_callback(  # pylint: disable=unused-argument,too-man
             "color": ColorChoices.COLOR_GREEN,
         },
     )
-    for content_type in (device_ct, vm_ct, vminterface_ct, ipaddress_ct):
+    for content_type in (device_ct, interface_ct, vm_ct, vminterface_ct, ipaddress_ct):
         tag_sync_from_proxmox.content_types.add(content_type)
 
     custom_field, _ = CustomField.objects.get_or_create(
         key=SSOT_CUSTOM_FIELD_KEY,
         defaults={"type": CustomFieldTypeChoices.TYPE_DATE, "label": SSOT_CUSTOM_FIELD_LABEL},
     )
-    for content_type in (device_ct, vm_ct, vminterface_ct, ipaddress_ct):
+    for content_type in (device_ct, interface_ct, vm_ct, vminterface_ct, ipaddress_ct):
         custom_field.content_types.add(content_type)
     custom_field.type = CustomFieldTypeChoices.TYPE_DATE
     custom_field.save()
@@ -140,6 +145,25 @@ def nautobot_database_ready_callback(  # pylint: disable=unused-argument,too-man
             "destination_type": vm_ct,
         },
     )
+
+    # Link each VM and node Device to the config that syncs it, so a config loads, updates, and deletes only the VMs
+    # and nodes linked to it.
+    config_ct = ContentType.objects.get_for_model(apps.get_model("nautobot_ssot", "SSOTProxmoxConfig"))
+    for label, key, destination_ct, source_label in (
+        (CONFIG_VMS_RELATIONSHIP_LABEL, CONFIG_VMS_RELATIONSHIP_KEY, vm_ct, "Virtual Machines"),
+        (CONFIG_NODES_RELATIONSHIP_LABEL, CONFIG_NODES_RELATIONSHIP_KEY, device_ct, "Nodes"),
+    ):
+        Relationship.objects.get_or_create(
+            label=label,
+            defaults={
+                "key": key,
+                "type": RelationshipTypeChoices.TYPE_ONE_TO_MANY,
+                "source_type": config_ct,
+                "destination_type": destination_ct,
+                "source_label": source_label,
+                "destination_label": CONFIG_RELATIONSHIP_DESTINATION_LABEL,
+            },
+        )
 
     # Create the custom fields that store node hardware and version details on the node Device.
     node_hardware_fields = (

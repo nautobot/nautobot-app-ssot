@@ -2,11 +2,11 @@
 
 from collections import defaultdict
 
-from diffsync.exceptions import ObjectCrudException
+from diffsync.exceptions import ObjectCrudException, ObjectNotCreated
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.utils import timezone
-from nautobot.dcim.models import Device
+from nautobot.dcim.models import Device, Interface
 from nautobot.extras.models import MetadataType, ObjectMetadata
 from nautobot.extras.models.tags import Tag
 from nautobot.ipam.models import IPAddress
@@ -61,7 +61,8 @@ def mark_proxmox_tag(tag):
 class ProxmoxModelDiffSync(NautobotModel):
     """Base model that marks synced objects and passes `config` to the load queryset.
 
-    Devices, Virtual Machines, VM interfaces and IP addresses get the last-synced custom field and the SSoT tag.
+    Devices, node interfaces, Virtual Machines, VM interfaces and IP addresses get the last-synced custom field and the
+    SSoT tag.
     """
 
     @classmethod
@@ -75,7 +76,7 @@ class ProxmoxModelDiffSync(NautobotModel):
             parameters (dict[str, Any]): The parameters to update the object with.
             adapter (Adapter): The adapter used to look up related objects in the cache.
         """
-        synced = isinstance(obj, (Device, VirtualMachine, VMInterface, IPAddress))
+        synced = isinstance(obj, (Device, Interface, VirtualMachine, VMInterface, IPAddress))
         if synced:
             obj.cf[SSOT_CUSTOM_FIELD_KEY] = timezone.now().date().isoformat()
         super()._update_obj_with_parameters(obj, parameters, adapter)
@@ -112,6 +113,33 @@ class ProxmoxModelDiffSync(NautobotModel):
             QuerySet: The queryset to load the model from.
         """
         return cls._model.objects.all()
+
+    @classmethod
+    def _create_or_adopt(cls, adapter, ids, attrs, existing):
+        """Create the object, or, when `existing` is given, apply the parameters to `existing` instead.
+
+        Args:
+            adapter (NBAdapter): The Nautobot sync adapter.
+            ids (dict[str, Any]): The natural keys for the object.
+            attrs (dict[str, Any]): The attributes to assign to the object.
+            existing (Optional[Any]): A Nautobot object that the sync did not create. When it is given, the sync updates
+                it instead of creating a new object.
+
+        Returns:
+            ProxmoxModelDiffSync: The DiffSync model for the object.
+
+        Raises:
+            ObjectNotCreated: If the parameters cannot be applied to `existing`.
+        """
+        if existing is None:
+            return super().create(adapter, ids, attrs)
+        try:
+            cls._update_obj_with_parameters(existing, {**ids, **attrs}, adapter)
+        except ObjectCrudException as error:
+            raise ObjectNotCreated(error) from error
+        adapter.job.logger.info("Adopted existing %s %s.", existing._meta.verbose_name, existing)
+        # Call the DiffSync base `create`, not contrib's `create`, which would create a second object.
+        return super(NautobotModel, cls).create(adapter, ids, attrs)
 
     @classmethod
     def _update_obj_save_first(cls, obj, parameters, adapter):

@@ -7,7 +7,7 @@ from nautobot.extras.models import RelationshipAssociation, Status, Tag
 from nautobot.ipam.models import IPAddress, Namespace, Prefix
 from nautobot.virtualization.models import Cluster, ClusterGroup, VirtualMachine
 
-from nautobot_ssot.integrations.proxmox.constants import HOST_RELATIONSHIP_KEY, SSOT_TAG_NAME
+from nautobot_ssot.integrations.proxmox.constants import HOST_RELATIONSHIP_KEY, SSOT_CUSTOM_FIELD_KEY, SSOT_TAG_NAME
 
 from .proxmox_fixtures import (
     ProxmoxSyncTestMixin,
@@ -140,6 +140,38 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
         self.assertTrue(Prefix.objects.filter(network="10.0.10.0", prefix_length=24).exists())
         nb_vm = VirtualMachine.objects.get(name="web01")
         self.assertEqual(nb_vm.primary_ip.host, "10.0.10.50")
+
+    def test_hand_made_ip_with_proxmox_address_adopted(self):
+        """An IP address added by hand is updated, not duplicated, when Proxmox VE reports the same address."""
+        active = Status.objects.get(name="Active")
+        global_namespace = Namespace.objects.get(name="Global")
+        Prefix(network="10.0.10.0", prefix_length=24, namespace=global_namespace, status=active).validated_save()
+        hand_made_ip = IPAddress(
+            host="10.0.10.50", mask_length=24, namespace=global_namespace, status=active, description="added by hand"
+        )
+        hand_made_ip.validated_save()
+
+        self._seed_cluster(self.source)
+        vm = self.source.virtual_machine(**_get_virtual_machine_dict({"name": "web01"}))
+        interface = self.source.interface(**_get_vm_interface_dict({"name": "net0", "virtual_machine__name": "web01"}))
+        ip_address = self.source.ip_address(
+            host="10.0.10.50",
+            mask_length=24,
+            namespace__name="Global",
+            status__name="Active",
+            vm_interfaces=[{"name": "net0", "virtual_machine__name": "web01"}],
+            interfaces=[],
+        )
+        for item in (vm, interface, ip_address):
+            self.source.add(item)
+        vm.add_child(interface)
+        self.source.sync_to(self._nb_adapter())
+
+        adopted = IPAddress.objects.get(host="10.0.10.50")
+        self.assertEqual(adopted.pk, hand_made_ip.pk)
+        self.assertEqual(adopted.description, "added by hand")
+        self.assertIsNotNone(adopted.cf[SSOT_CUSTOM_FIELD_KEY])
+        self.assertEqual(list(adopted.vm_interfaces.values_list("name", flat=True)), ["net0"])
 
     def test_node_interface_ip_and_device_primary_ip(self):
         """A node interface IP is created and set as the Device's primary IP."""

@@ -68,7 +68,7 @@ class TestSSOTProxmoxConfigViews(  # pylint: disable=too-many-ancestors
             # The keys are in PostgreSQL `jsonb` order (shorter keys first), which is the order the saved values are
             # read back in.
             "default_vm_status_map": '{"paused": "Suspended", "running": "Active", "stopped": "Offline"}',
-            "default_ip_status_map": '{"UNKNOWN": "Reserved", "PREFERRED": "Active"}',
+            "default_ip_status_map": '{"REMOVED": "Deprecated", "UNKNOWN": "Reserved", "PREFERRED": "Active"}',
             "default_node_interface_type_map": '{"eth": "1000base-t", "bond": "lag", "vlan": "virtual", "bridge": "bridge"}',
             "primary_ip_sort_by": config.primary_ip_sort_by,
             "default_ignore_link_local": True,

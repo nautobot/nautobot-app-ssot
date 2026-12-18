@@ -170,8 +170,12 @@ class ProxmoxDiffSync(Adapter):
         # Proxmox node name -> management IP from /cluster/status, preferred as the node primary IP.
         self.node_mgmt_ip = {}
         self.cluster_name = None
-        # VMs whose config could not be read; the Nautobot adapter leaves them out so they stay unchanged.
-        self.skipped_vm_names = set()
+        # VMIDs of VMs skipped for an unmapped status or an unreadable config. The Nautobot adapter does not load them,
+        # so the sync does not change them.
+        self.skipped_vmids = set()
+        # VMIDs of QEMU VMs whose IP addresses could not be read, because the VM is not running or its guest agent did
+        # not answer. The Nautobot adapter does not load their IP addresses, so the sync does not change them.
+        self.unread_ip_vmids = set()
 
     def load_clusters(self) -> None:
         """Load the Cluster Group and Cluster from Proxmox VE cluster status."""
@@ -229,11 +233,13 @@ class ProxmoxDiffSync(Adapter):
                     "device_type__model": self.config.default_device_type.model,
                     "role__name": self.config.default_device_role.name,
                     "location__name": self.config.default_location.name,
+                    "tenant__name": self._tenant_name,
                     "status__name": ACTIVE_STATUS_NAME,
                     "clusters": [{"name": self.cluster_name}],
                     "pve_version": node_status.get("pveversion"),
                     "cpu_count": (node_status.get("cpuinfo") or {}).get("cpus"),
                     "memory_gb": bytes_to_gb(memory_total),
+                    "proxmox_config__name": self.config.name,
                 },
             )
             self.node_device_map[node_name] = node_name
@@ -382,6 +388,7 @@ class ProxmoxDiffSync(Adapter):
             status_name = self.config.default_vm_status_map.get(status_key)
             if not status_name:
                 self.job.logger.warning(f"Unknown Proxmox VM status '{status_key}' for {name}, skipping.")
+                self.skipped_vmids.add(resource.get("vmid"))
                 continue
 
             # Read the config first, so an unreadable VM is skipped rather than synced without interfaces.
@@ -390,7 +397,7 @@ class ProxmoxDiffSync(Adapter):
                 self.job.logger.warning(
                     "Unable to read config for %s on node %s, skipping: %s", name, node, self.client.last_error
                 )
-                self.skipped_vm_names.add(name)
+                self.skipped_vmids.add(resource.get("vmid"))
                 continue
 
             if name in vm_names:
@@ -408,6 +415,8 @@ class ProxmoxDiffSync(Adapter):
                 "memory": bytes_to_mb(resource.get("maxmem")),
                 "disk": bytes_to_gb(resource.get("maxdisk")),
                 "tags": self._vm_tag_list(resource),
+                "proxmox_config__name": self.config.name,
+                "tenant__name": self._tenant_name,
             }
             # A host Device only exists when nodes are synced.
             if self.config.sync_nodes_as_devices and node in self.node_device_map:
@@ -450,10 +459,12 @@ class ProxmoxDiffSync(Adapter):
         resource_type = resource.get("type")
 
         if resource_type == "qemu":
-            agent_interfaces = []
+            agent_interfaces = None
             if resource.get("status") == "running":
                 agent_interfaces = self.client.get_qemu_agent_interfaces(node, vmid)
-            self._load_qemu_interfaces(vm_config, agent_interfaces, diffsync_vm)
+            if agent_interfaces is None:
+                self.unread_ip_vmids.add(vmid)
+            self._load_qemu_interfaces(vm_config, agent_interfaces or [], diffsync_vm)
         else:
             self._load_lxc_interfaces(vm_config, diffsync_vm)
 
@@ -656,6 +667,11 @@ class ProxmoxDiffSync(Adapter):
                     "interfaces": sorted(info["interfaces"], key=device_interface_sort_key),
                 },
             )
+
+    @property
+    def _tenant_name(self):
+        """Return the name of the config's Default Tenant, or `None` when the config has none."""
+        return self.config.default_tenant.name if self.config.default_tenant else None
 
     def load(self) -> None:
         """Load data from Proxmox VE."""

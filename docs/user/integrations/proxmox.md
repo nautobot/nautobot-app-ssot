@@ -38,9 +38,15 @@ The sync calls these read-only REST endpoints (plus the QEMU guest agent and LXC
 | Proxmox VE tags | Nautobot `Tag`s on the VirtualMachine — when *Sync Proxmox VE Tags* is enabled; see [VM tag ownership](#vm-tag-ownership) |
 | NICs | `VMInterface` |
 | IP addresses | `IPAddress` + the containing `Prefix`, in the config's node or VM namespace; see [IP namespaces](#ip-namespaces) |
+| Config's **Default Tenant** | `tenant` of the node Devices and Virtual Machines; see [Tenant](#tenant) |
 
 Nautobot's `VirtualMachine` has no host Device field, so each VM is linked to its Proxmox node
-through the "Proxmox VM Host" relationship (Device → VirtualMachine).
+through the "Proxmox VM Host" relationship (Device → VirtualMachine). The host is looked up among
+the config's own node Devices. The link is removed when the VM's node is not synced as a Device, for
+example when *Sync Nodes as Devices* is disabled or the node could not be created. Each VM and node
+Device is also linked to the config that syncs it, through the "Proxmox VE Config VMs" and "Proxmox
+VE Config Nodes" relationships. A config only updates and deletes its own VMs and nodes, so configs
+that use the same Cluster name or the same node names do not change each other's objects.
 
 Every synced object has the `last_synced_from_proxmox_on` custom field set to the date of the last
 sync. The integration uses this field to identify the objects it manages. Synced objects are also
@@ -48,6 +54,18 @@ tagged "SSoT Synced from Proxmox" (configurable) for visibility in the UI; the t
 what is synced or deleted.
 
 ![Detail View](../../images/proxmox_detail.png)
+
+## Tenant
+
+When a config has a **Default Tenant**, the sync sets that tenant on its node Devices and Virtual
+Machines on every run. A tenant changed by hand is set back, and changing the config's tenant moves
+its nodes and VMs to the new tenant. When a config has no Default Tenant, the sync does not change
+their tenant, so tenants set by hand or by other apps stay. Clearing the Default Tenant keeps the
+tenant the objects already have.
+
+Nautobot's default Device uniqueness is Location + Tenant + Name. Give each config its own tenant to
+sync two clusters whose nodes share a name into the same Location, for example two clusters in one
+rack that both have a `pve1`.
 
 ## Running the job
 
@@ -68,8 +86,16 @@ what is synced or deleted.
 ## How Virtual Machines are matched
 
 Each synced VM stores a key in the `proxmox_vm_key` custom field, and the sync matches VMs on that
-key rather than on their name. Renaming a VM in Proxmox VE, or moving it to another cluster, updates
-the existing Nautobot VM and keeps its interfaces, history, and anything attached to it.
+key rather than on their name. If you rename a VM in Proxmox VE, the sync updates the same Nautobot
+VM, so its interfaces, change history, and anything you attached to it stay in place.
+
+The same applies when a VM's cluster changes but the config stays the same: for example, when you
+add a standalone node to a cluster, rename the cluster, or turn *Use Clusters* on or off. The VM
+moves to the new Cluster in Nautobot instead of being created again.
+
+Each config only manages its own VMs. If you migrate a VM to a cluster that a different config
+syncs, that config creates a new Nautobot VM for it, and the original config deletes its old VM the
+next time it runs.
 
 - **QEMU VMs** use the SMBIOS UUID from the VM config (`uuid:<uuid>`). Proxmox VE generates a new
   UUID when a VM is created or cloned and does not reuse it.
@@ -94,20 +120,83 @@ A namespace used by a config cannot be deleted. If you change a namespace on a c
 already synced, the Prefixes and IP addresses in the old namespace are left in place and are no
 longer updated. Remove them manually.
 
+## IP addresses on interfaces the sync doesn't manage
+
+The sync only adds or removes links between an IP address and the interfaces it manages: the VM
+interfaces and node interfaces that it created, or that it updated after they were added by hand.
+Links to any other interface are kept.
+
+This matters for virtual network appliances, such as a firewall VM that also runs the QEMU guest
+agent and that Device Onboarding added to Nautobot as a network Device. Both apps then report the
+same IP address. The IP address ends up on the Device's interface (from Device Onboarding) and on
+the VM's interface (from Proxmox VE), and the Device keeps it as its primary IP. If the two apps
+use different statuses or masks for that IP address, each sync overwrites the value that the other
+sync set.
+
+## What happens to IP addresses Proxmox VE no longer reports
+
+When a VM or node stops reporting an IP address that the sync manages (for example, `web01` changes
+from `10.0.10.50` to `10.0.10.60`), the next sync checks whether the old IP address contains data
+that someone added in Nautobot:
+
+- **No added data:** the sync deletes the IP address.
+- **Added data:** the sync keeps the IP address so the data isn't lost. It removes the IP address
+  from the interfaces the sync manages and sets its status to the `REMOVED` status of the [IP status
+  map](../../admin/integrations/proxmox_setup.md#ip-status-map) (`Deprecated` by default). Filter IP
+  addresses by that status to review and clean them up.
+
+Added data is anything the sync doesn't set itself: a DNS name, description, tenant, role, NAT
+inside address, or a type other than Host; tags other than the SSoT tag; custom field values;
+relationships; notes; an assignment to an interface the sync doesn't manage; or being the primary IP
+of a Device or VM the sync doesn't manage.
+
+When a VM is removed from Proxmox VE, the next sync deletes the VM and its interfaces. The sync then
+deletes or retires each of the VM's IP addresses by the same rule.
+
+If Proxmox VE reports a retired address again, the sync updates that IP address again, assigns it
+to the new interface, and sets its status from Proxmox VE.
+
+The sync leaves an IP address unchanged when it can't tell whether the IP address is gone:
+
+- the IP address belongs to a QEMU VM that is stopped or whose guest agent didn't answer
+- the VM is outside the run's Cluster Filters, or the sync skipped it
+- the node is offline or its network configuration couldn't be read
+- another config manages the VM or node
+
 ## Re-run / idempotency behavior
 
 The sync is idempotent. Each run brings Nautobot in line with Proxmox:
 
 - Unchanged objects are left untouched, changed attributes are updated, and new objects are created.
-- Devices, Virtual Machines, VM interfaces, node interfaces, and IP addresses are only updated or
-  deleted if they have the `last_synced_from_proxmox_on` custom field.
+- Virtual Machines and node Devices, with their interfaces, are only updated or deleted by the
+  config linked to them.
+- IP addresses you add by hand are left alone, unless Proxmox VE reports the same address in the
+  same namespace. Then the sync updates your IP address instead of creating a second one: it sets
+  the mask and status from Proxmox VE, links it to the Proxmox VE interfaces, and keeps the other
+  fields, such as the description and DNS name. For IP addresses that Proxmox VE no longer reports,
+  see
+  [What happens to IP addresses Proxmox VE no longer reports](#what-happens-to-ip-addresses-proxmox-ve-no-longer-reports).
+- IP addresses are matched on their address and namespace. If an IP address's mask changes in
+  Proxmox VE, the sync updates the existing Nautobot IP address and creates a Prefix for the new
+  network. The old Prefix stays in Nautobot. Nautobot keeps the IP address under the most specific
+  Prefix that contains it, so it stays under the old Prefix until you delete that Prefix.
 - Prefixes, Clusters, Cluster Groups, and Tags are matched by network or name, whether or not the
   sync created them. The sync updates a matching Prefix's type and status, a matching Cluster's type
   and group, and marks a matching Tag as a Proxmox VE tag. These objects are never deleted.
 - **Deleted when they disappear from Proxmox:** `VirtualMachine`, `VMInterface`, and node
-  `Interface` objects.
-- **Not deleted by a sync:** `Prefix`, `IPAddress`, `Device` (nodes), `Cluster`, `ClusterGroup`,
-  and `Tag`. A cluster-filtered run does not see every object, and these records may be shared
+  `Interface` objects that the sync manages.
+- **Interfaces you add by hand are kept.** If you add an interface to a synced VM or node in
+  Nautobot, the sync leaves it alone. If Proxmox VE later reports an interface with the same name,
+  the sync updates your interface instead of creating a second one. It sets the fields that the sync
+  manages (such as type, MTU, and MAC address) and keeps the rest, such as the description. From
+  then on, the sync manages it like any other synced interface and is deleted if it disappears from
+  Proxmox VE.
+- **Skipped VMs are left alone.** If a VM's status isn't in the VM status map, or the sync can't
+  read its config, the sync skips it and leaves its Nautobot record as it was. For example, when a
+  node goes offline, Proxmox reports its VMs as `unknown`, so they keep their last synced state
+  instead of being deleted. They're updated again once the node is back.
+- **Not deleted by a sync:** `Prefix`, `Device` (nodes), `Cluster`, `ClusterGroup`, and `Tag`. A
+  cluster-filtered run does not see every object, and these records may be shared
   with other data.
 - Primary IPs (VMs and nodes) and node interface links (bridge, bond, VLAN parent) are set after the
   main sync, once the referenced interfaces and IPs exist.
@@ -136,17 +225,31 @@ Nautobot, by hand or by another app, are kept.
 - **One-way sync.** Data flows from Proxmox VE to Nautobot only.
 - **QEMU VM IPs require the guest agent.** QEMU VM IP addresses come from the QEMU guest agent, so
   they are only reported for running VMs with the agent installed. VMs without a reachable agent are
-  synced without IPs. LXC container IPs come from the container config and do not need an agent.
-- **Some objects are not deleted.** `Prefix`, `IPAddress`, `Device` (nodes), `Cluster`,
-  `ClusterGroup`, and `Tag` remain in Nautobot after they are removed from Proxmox and must be
+  synced without IPs, and the IP addresses they already have in Nautobot are left unchanged. LXC
+  container IPs come from the container config and do not need an agent.
+- **Some objects are not deleted.** `Prefix`, `Device` (nodes), `Cluster`, `ClusterGroup`, and
+  `Tag` remain in Nautobot after they are removed from Proxmox and must be
   cleaned up manually.
-- **Some existing objects are matched by name.** Devices, Virtual Machines, interfaces, and IP
-  addresses are only changed if they have the `last_synced_from_proxmox_on` custom field. Virtual
-  Machines are matched by their key; see
-  [How Virtual Machines are matched](#how-virtual-machines-are-matched). Prefixes,
-  Clusters, Cluster Groups, and Tags with a matching network or name are updated even if they were
-  created outside the sync. The SSoT tag (set by the config's **SSoT Tag** field) does not affect
-  either case.
+- **Some objects are updated even if the sync didn't create them.** Prefixes, Clusters, Cluster
+  Groups, and Tags with a matching network or name are updated. An IP address or interface you added
+  by hand is updated by the sync when Proxmox VE reports the same address, or the same interface name
+  on the same VM or node. Virtual Machines and node Devices are only changed by the config linked to them;
+  Virtual Machines are matched by their key, see
+  [How Virtual Machines are matched](#how-virtual-machines-are-matched). The SSoT tag (set by the
+  config's **SSoT Tag** field) does not affect any of this.
+- **Deleting a config leaves its Virtual Machines and node Devices in Nautobot.** Their link to the
+  config is removed, so no config updates or deletes them afterwards. Delete them manually, or link
+  them to another config.
+- **Node names must be unique in Nautobot.** A node is not created if Nautobot's Device uniqueness
+  setting (`DEVICE_UNIQUENESS`) rejects its name, for example when another Device with the same name
+  is in the config's Location. Give each config its own Location or its own
+  [Default Tenant](#tenant) to sync nodes with the same name.
+- **A renamed node is synced as a new Device.** Proxmox identifies a node by its name, so after a
+  rename the sync creates a Device with the new name and moves the node's VM host links and IP
+  addresses to it. The Device with the old name stays in Nautobot: its `last_synced_from_proxmox_on`
+  date stops changing and it has no VMs. Proxmox requires a node to be empty before it is renamed
+  (see [Renaming a PVE node](https://pve.proxmox.com/wiki/Renaming_a_PVE_node)). Delete the old
+  Device manually after the first sync that follows the rename.
 - **Cluster Filters apply to Virtual Machines only.** Nodes, interfaces, prefixes, and IPs are not
   filtered.
 - **Link-local addresses are skipped by default.** Link-local and APIPA addresses on VM interfaces

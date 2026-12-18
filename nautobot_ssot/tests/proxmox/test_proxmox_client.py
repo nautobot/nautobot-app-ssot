@@ -29,7 +29,7 @@ def _config(token_id="svc@pve!nautobot", proxmox_uri="https://pve.local:8006"):
         token_secret="00000000-0000-0000-0000-000000000000",
         verify_ssl=False,
         vm_status_map={"running": "Active", "stopped": "Offline"},
-        ip_status_map={"PREFERRED": "Active", "UNKNOWN": "Reserved"},
+        ip_status_map={"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"},
         primary_ip_sort_by="Lowest",
         ignore_link_local=True,
         use_clusters=True,
@@ -87,7 +87,7 @@ class TestProxmoxClient(unittest.TestCase):
         client = ProxmoxClient(_config())
         agent_chain = mock_api.return_value.nodes.return_value.qemu.return_value.agent.return_value
         agent_chain.get.side_effect = OSError("agent not running")
-        self.assertEqual(client.get_qemu_agent_interfaces("pve1", 100), [])
+        self.assertIsNone(client.get_qemu_agent_interfaces("pve1", 100))
 
     def test_timeout_passed_to_proxmoxer(self, mock_api):
         """The configured timeout is passed to ProxmoxAPI."""

@@ -24,6 +24,15 @@ PROXMOX_TAG_METADATA_DESCRIPTION = "Tag read from Proxmox VE and managed on VMs 
 HOST_RELATIONSHIP_LABEL = "Proxmox VM Host"
 HOST_RELATIONSHIP_KEY = "proxmox_vm_host"
 
+# Custom relationships that link VirtualMachines and node Devices to the config that syncs them (one-to-many). A config
+# loads, updates, and deletes only the VMs and nodes that these relationships link to it.
+CONFIG_VMS_RELATIONSHIP_LABEL = "Proxmox VE Config VMs"
+CONFIG_VMS_RELATIONSHIP_KEY = "proxmox_config_vms"
+CONFIG_NODES_RELATIONSHIP_LABEL = "Proxmox VE Config Nodes"
+CONFIG_NODES_RELATIONSHIP_KEY = "proxmox_config_nodes"
+# Nautobot displays this label for the linked config on the VM or Device page.
+CONFIG_RELATIONSHIP_DESTINATION_LABEL = "Proxmox VE Config"
+
 # Node hardware/version detail stored on the node Device's custom fields.
 NODE_PVE_VERSION_CF = "proxmox_pve_version"
 NODE_CPU_COUNT_CF = "proxmox_cpu_count"

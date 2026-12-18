@@ -23,6 +23,7 @@ from nautobot.extras.models import (
     Tag,
 )
 from nautobot.ipam.models import Namespace
+from nautobot.tenancy.models import Tenant
 from nautobot.virtualization.models import ClusterType
 
 from nautobot_ssot.integrations.proxmox.choices import PrimaryIpSortByChoices
@@ -101,7 +102,7 @@ class TestSSOTProxmoxConfig(TestCase):  # pylint: disable=too-many-public-method
             "proxmox_instance": cls.external_integration,
             "enable_sync_to_nautobot": True,
             "default_vm_status_map": {"running": "Active", "stopped": "Offline"},
-            "default_ip_status_map": {"PREFERRED": "Active", "UNKNOWN": "Reserved"},
+            "default_ip_status_map": {"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"},
             "primary_ip_sort_by": PrimaryIpSortByChoices.LOWEST,
             "default_ignore_link_local": True,
             "job_enabled": True,
@@ -136,7 +137,9 @@ class TestSSOTProxmoxConfig(TestCase):  # pylint: disable=too-many-public-method
             config_db.default_vm_status_map,
             {"running": "Active", "stopped": "Offline", "paused": "Suspended"},
         )
-        self.assertEqual(config_db.default_ip_status_map, {"PREFERRED": "Active", "UNKNOWN": "Reserved"})
+        self.assertEqual(
+            config_db.default_ip_status_map, {"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"}
+        )
         self.assertEqual(config_db.primary_ip_sort_by, PrimaryIpSortByChoices.LOWEST)
         self.assertFalse(config_db.job_enabled)
         self.assertEqual(config_db.default_cluster_type, self.cluster_type)
@@ -169,6 +172,17 @@ class TestSSOTProxmoxConfig(TestCase):  # pylint: disable=too-many-public-method
                 config.validated_save()
                 with self.assertRaises(ProtectedError):
                     namespace.delete()
+
+    def test_default_tenant_in_use_cannot_be_deleted(self):
+        """A Tenant that a config uses as its Default Tenant cannot be deleted."""
+        tenant = Tenant.objects.create(name="Proxmox Team")
+        config_dict = deepcopy(self.proxmox_config_dict)
+        config_dict["name"] = "ProxmoxTenantConfig"
+        config = SSOTProxmoxConfig(**config_dict, default_tenant=tenant)
+        config.validated_save()
+
+        with self.assertRaises(ProtectedError):
+            tenant.delete()
 
     def test_default_node_interface_type_map_custom_value(self):
         """A custom node interface type map with valid keys/values is accepted and persisted."""
@@ -260,24 +274,28 @@ class TestSSOTProxmoxConfig(TestCase):  # pylint: disable=too-many-public-method
         self.assertEqual(failure.exception.messages[0], "No existing status found for 'DoesNotExist'.")
 
     def test_default_ip_status_map_invalid_key(self):
-        """A default_ip_status_map key other than PREFERRED or UNKNOWN is rejected."""
+        """A default_ip_status_map key other than PREFERRED, UNKNOWN or REMOVED is rejected."""
         config_dict = deepcopy(self.proxmox_config_dict)
         config_dict["default_ip_status_map"] = {"PREFERRED": "Active", "BOGUS": "Active"}
         config = SSOTProxmoxConfig(**config_dict)
         with self.assertRaises(ValidationError) as failure:
             config.full_clean()
         self.assertIn("default_ip_status_map", failure.exception.error_dict)
-        self.assertEqual(failure.exception.messages[0], "IP status map keys must be exactly: PREFERRED, UNKNOWN.")
+        self.assertEqual(
+            failure.exception.messages[0], "IP status map keys must be exactly: PREFERRED, REMOVED, UNKNOWN."
+        )
 
     def test_default_ip_status_map_missing_key(self):
-        """A default_ip_status_map missing PREFERRED or UNKNOWN is rejected."""
+        """A default_ip_status_map missing one of PREFERRED, UNKNOWN or REMOVED is rejected."""
         config_dict = deepcopy(self.proxmox_config_dict)
         config_dict["default_ip_status_map"] = {"PREFERRED": "Active"}
         config = SSOTProxmoxConfig(**config_dict)
         with self.assertRaises(ValidationError) as failure:
             config.full_clean()
         self.assertIn("default_ip_status_map", failure.exception.error_dict)
-        self.assertEqual(failure.exception.messages[0], "IP status map keys must be exactly: PREFERRED, UNKNOWN.")
+        self.assertEqual(
+            failure.exception.messages[0], "IP status map keys must be exactly: PREFERRED, REMOVED, UNKNOWN."
+        )
 
     def test_instance_must_have_secrets_group(self):
         """A proxmox_instance without a SecretsGroup is rejected."""
@@ -314,6 +332,15 @@ class TestSSOTProxmoxConfig(TestCase):  # pylint: disable=too-many-public-method
             config.full_clean()
         self.assertIn("proxmox_instance", failure.exception.error_dict)
         self.assertIn("Username", failure.exception.messages[0])
+
+    def test_unreadable_token_secret_is_validation_error(self):
+        """A token secret whose environment variable is unset is a validation error on the instance field."""
+        config = SSOTProxmoxConfig(**deepcopy(self.proxmox_config_dict))
+        with mock.patch.dict(os.environ, {"NAUTOBOT_SSOT_PROXMOX_TOKEN_ID": "svc@pve!nautobot"}, clear=True):
+            with self.assertRaises(ValidationError) as failure:
+                config.full_clean()
+        self.assertIn("proxmox_instance", failure.exception.error_dict)
+        self.assertIn("NAUTOBOT_SSOT_PROXMOX_TOKEN_SECRET", failure.exception.messages[0])
 
     def test_missing_instance_is_a_field_error(self):
         """A config without a Proxmox VE instance reports the missing field instead of raising another error."""

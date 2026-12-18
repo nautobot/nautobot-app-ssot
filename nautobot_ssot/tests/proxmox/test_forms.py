@@ -16,6 +16,7 @@ from nautobot.extras.models import (
     Tag,
 )
 from nautobot.ipam.models import get_default_namespace_pk
+from nautobot.tenancy.models import Tenant
 from nautobot.virtualization.models import ClusterType
 
 from nautobot_ssot.integrations.proxmox.forms import SSOTProxmoxConfigForm
@@ -63,7 +64,7 @@ class TestSSOTProxmoxConfigForm(TestCase):
             "sync_proxmox_tags": True,
             "default_ssot_tag": cls.ssot_tag.pk,
             "default_vm_status_map": '{"running": "Active", "stopped": "Offline", "paused": "Suspended"}',
-            "default_ip_status_map": '{"PREFERRED": "Active", "UNKNOWN": "Reserved"}',
+            "default_ip_status_map": '{"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"}',
             "default_node_interface_type_map": "{}",
             "primary_ip_sort_by": "Lowest",
             "default_ignore_link_local": True,
@@ -142,6 +143,18 @@ class TestSSOTProxmoxConfigForm(TestCase):
         self.assertEqual(self.integration.remote_url, "https://new-remote.local:8006")
         self.assertTrue(self.integration.verify_ssl)
         self.assertEqual(self.integration.timeout, 45)
+
+    def test_default_tenant_saved(self):
+        """A Default Tenant selected in the form is saved on the config."""
+        self.add_permissions("extras.change_externalintegration")
+        tenant = Tenant.objects.create(name="Proxmox Form Team")
+        form_data = dict(self.base_form_data)
+        form_data["proxmox_secrets_group"] = self.good_secrets_group.pk
+        form_data["default_tenant"] = tenant.pk
+        form = SSOTProxmoxConfigForm(data=form_data, user=self.user)
+        self.assertTrue(form.is_valid(), form.errors)
+
+        self.assertEqual(form.save().default_tenant, tenant)
 
     def test_remote_url_must_use_https(self):
         """A remote URL without the https scheme is rejected."""

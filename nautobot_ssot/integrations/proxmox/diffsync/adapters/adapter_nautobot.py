@@ -11,7 +11,6 @@ from nautobot.virtualization.models import VirtualMachine
 
 from nautobot_ssot.contrib import NautobotAdapter
 from nautobot_ssot.integrations.proxmox.constants import (
-    SSOT_CUSTOM_FIELD_KEY,
     VM_KEY_CF,
     get_ssot_tag_name,
 )
@@ -26,7 +25,10 @@ from nautobot_ssot.integrations.proxmox.diffsync.models.proxmox import (
     TagModel,
     VirtualMachineModel,
     VMInterfaceModel,
+    config_device_filter,
+    config_vm_filter,
     device_interface_sort_key,
+    synced_objects,
     vm_interface_sort_key,
 )
 
@@ -49,8 +51,17 @@ class NBAdapter(NautobotAdapter):
     interface = VMInterfaceModel
     ip_address = IPAddressModel
 
-    def __init__(
-        self, *args, job=None, sync=None, config, cluster_filters, cluster_name=None, skipped_vm_names=(), **kwargs
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        *args,
+        job=None,
+        sync=None,
+        config,
+        cluster_filters,
+        skipped_vmids=(),
+        unread_ip_vmids=(),
+        synced_node_names=None,
+        **kwargs,
     ):
         """Initialize the adapter.
 
@@ -59,15 +70,18 @@ class NBAdapter(NautobotAdapter):
             sync (Sync): The Sync record for this run.
             config (SSOTProxmoxConfig): The integration config.
             cluster_filters (QuerySet): Clusters to limit the sync to.
-            cluster_name (Optional[str]): The Cluster the source adapter loaded VMs into; VMs are limited to it.
-                `None` loads VMs from every Cluster.
-            skipped_vm_names (Iterable[str]): VMs the source adapter could not read; they are not loaded.
+            skipped_vmids (Iterable[int]): VMIDs of VMs the source adapter skipped; they are not loaded.
+            unread_ip_vmids (Iterable[int]): VMIDs of VMs whose IP addresses the source adapter could not read; their
+                IP addresses are not loaded.
+            synced_node_names (Optional[Iterable[str]]): Names of the nodes the source adapter loaded. Only IP addresses
+                on these nodes are loaded. `None` loads IP addresses on every node the config syncs.
         """
         super().__init__(*args, job=job, sync=sync, **kwargs)
         self.config = config
         self.cluster_filters = cluster_filters
-        self.cluster_name = cluster_name
-        self.skipped_vm_names = set(skipped_vm_names)
+        self.skipped_vmids = set(skipped_vmids)
+        self.unread_ip_vmids = set(unread_ip_vmids)
+        self.synced_node_names = None if synced_node_names is None else set(synced_node_names)
         self._primary_ips = []
         self._device_primary_ips = []
         self._interface_links = []
@@ -85,11 +99,27 @@ class NBAdapter(NautobotAdapter):
         value = getattr(database_object, parameter_name)
         return str(value) if value else None
 
+    def _load_tenant_name(self, database_object):
+        """Load the tenant name, or `None` when the config has no Default Tenant.
+
+        When the config has no Default Tenant, both adapters report `None`, so the sync does not change the tenant.
+
+        Args:
+            database_object (Model): The node Device or VirtualMachine to read from.
+
+        Returns:
+            Optional[str]: The tenant name, or `None`.
+        """
+        if not self.config.default_tenant_id or not database_object.tenant_id:
+            return None
+        return database_object.tenant.name
+
     def _handle_single_parameter(self, parameters, parameter_name, database_object, diffsync_model):
         """Load the parameters that are not plain model fields, and pass every other parameter to the parent class.
 
-        These are a VM's managed tags, a VM interface's VM key, an IP address's namespace, and an IP address's
-        interfaces, sorted.
+        These are the tenant of a node or VM, a VM's managed tags, a VM interface's VM key, an IP address's namespace,
+        and an IP address's links to interfaces the sync manages, sorted. Links to other interfaces are not loaded,
+        because the sync does not change them.
 
         Args:
             parameters (dict[str, Any]): The parameters being built for the DiffSync model.
@@ -97,6 +127,9 @@ class NBAdapter(NautobotAdapter):
             database_object (Model): The ORM object to read from.
             diffsync_model (Type[DiffSyncModel]): The DiffSync model being loaded.
         """
+        if diffsync_model in (DeviceModel, VirtualMachineModel) and parameter_name == "tenant__name":
+            parameters[parameter_name] = self._load_tenant_name(database_object)
+            return
         if diffsync_model is VirtualMachineModel and parameter_name == "tags":
             parameters[parameter_name] = self._load_managed_vm_tags(database_object)
             return
@@ -106,11 +139,17 @@ class NBAdapter(NautobotAdapter):
         if diffsync_model is IPAddressModel and parameter_name == "namespace__name":
             parameters[parameter_name] = database_object.parent.namespace.name
             return
+        if diffsync_model is IPAddressModel and parameter_name == "vm_interfaces":
+            links = synced_objects(database_object.vm_interfaces.all()).select_related("virtual_machine")
+            items = ({"name": link.name, "virtual_machine__name": link.virtual_machine.name} for link in links)
+            parameters[parameter_name] = sorted(items, key=vm_interface_sort_key)
+            return
+        if diffsync_model is IPAddressModel and parameter_name == "interfaces":
+            links = synced_objects(database_object.interfaces.all()).select_related("device")
+            items = ({"name": link.name, "device__name": link.device.name} for link in links)
+            parameters[parameter_name] = sorted(items, key=device_interface_sort_key)
+            return
         super()._handle_single_parameter(parameters, parameter_name, database_object, diffsync_model)
-        # The database returns related interfaces in no fixed order, so sort them as the Proxmox VE adapter does.
-        if diffsync_model is IPAddressModel and parameter_name in ("vm_interfaces", "interfaces"):
-            sort_key = vm_interface_sort_key if parameter_name == "vm_interfaces" else device_interface_sort_key
-            parameters[parameter_name] = sorted(parameters[parameter_name], key=sort_key)
 
     def _load_managed_vm_tags(self, virtual_machine):
         """Load the VM tags the sync manages, leaving out tags made in Nautobot.
@@ -154,7 +193,7 @@ class NBAdapter(NautobotAdapter):
             return None
 
     def get_node_device(self, name, purpose):
-        """Get a Proxmox VE node Device in the config's location.
+        """Get a node Device that this config syncs.
 
         Args:
             name (str): The node Device name.
@@ -165,11 +204,7 @@ class NBAdapter(NautobotAdapter):
         """
         return self._safe_get(
             Device,
-            {
-                "name": name,
-                "location": self.config.default_location,
-                "_custom_field_data__has_key": SSOT_CUSTOM_FIELD_KEY,
-            },
+            {"name": name, **config_device_filter(self.config)},
             f"Device {name} not found for {purpose}.",
             f"Multiple Devices named {name} found for {purpose}, skipping.",
         )
@@ -203,7 +238,7 @@ class NBAdapter(NautobotAdapter):
         for info in self._primary_ips:
             vm = self._safe_get(
                 VirtualMachine,
-                {f"_custom_field_data__{VM_KEY_CF}": info["vm_key"]},
+                {f"_custom_field_data__{VM_KEY_CF}": info["vm_key"], **config_vm_filter(self.config)},
                 f"VirtualMachine with key {info['vm_key']} not found, skipping primary IP assignment.",
             )
             if vm is None:
@@ -288,6 +323,29 @@ class NBAdapter(NautobotAdapter):
                 continue
             device.primary_ip4 = ip_obj
             self._safe_validated_save(device, f"set primary IP {info} on {device}")
+
+    def _handle_children(self, database_object, diffsync_model):
+        """Load the children of a loaded object, and load only the interfaces that the sync manages.
+
+        contrib loads children through the parent's related manager, which does not call the child model's
+        `get_queryset`. This method filters interfaces through `get_queryset`, so interfaces added by hand are not
+        loaded into the diff and are not deleted.
+
+        Args:
+            database_object (Any): The Nautobot object whose children are loaded.
+            diffsync_model (DiffSyncModel): The loaded DiffSync model for `database_object`.
+        """
+        if not isinstance(diffsync_model, (VirtualMachineModel, DeviceModel)):
+            super()._handle_children(database_object, diffsync_model)
+            return
+        for children_parameter, children_field in diffsync_model._children.items():
+            child_model = self._get_diffsync_class(model_name=children_parameter)
+            children = getattr(database_object, children_field).filter(
+                pk__in=child_model.get_queryset(self).values("pk")
+            )
+            parameter_names = self._get_parameter_names(child_model)
+            for child in children:
+                diffsync_model.add_child(self._load_single_object(child, child_model, parameter_names))
 
     def _load_objects(self, diffsync_model):
         """Load objects using a queryset filtered by the config and cluster filters.

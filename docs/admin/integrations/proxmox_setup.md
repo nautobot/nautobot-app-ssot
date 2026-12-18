@@ -77,7 +77,7 @@ existing Secrets Group.
 3. Create an External Integration and an `SSOTProxmoxConfig` that references it. Remote URL, Verify
    SSL, Timeout, and Secrets Group can then be set on the Config page as described above.
 
-The SSoT tag, custom fields, relationship, statuses, the "Proxmox VE Tag" metadata type, and node
+The SSoT tag, custom fields, relationships, statuses, the "Proxmox VE Tag" metadata type, and node
 Manufacturer/DeviceType/Role are created in both cases. The integration never creates a Location,
 because other integrations that sync Locations would report it as an extra object.
 
@@ -93,6 +93,11 @@ environments:
 export NAUTOBOT_SSOT_PROXMOX_TOKEN_ID="root@pam!nautobot"
 export NAUTOBOT_SSOT_PROXMOX_TOKEN_SECRET="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 ```
+
+Both secrets must be readable by the Nautobot web server, which checks them when you save the
+config, and by the Celery worker, which uses them to run the sync. If the web server can't read a
+secret, saving the config shows which secret it couldn't read. If only the worker can't read it, the
+sync fails with "Could not read the Proxmox VE API token from Secrets group …" in the job log.
 
 ### Remote URL and certificates
 
@@ -156,6 +161,7 @@ three are always required.
 | **Default Cluster Name** (`default_cluster_name`) | `Proxmox VE Default Cluster` | Name of the Cluster used when **Use Clusters** is disabled. Created by the sync if it does not exist. |
 | **Default Cluster Type** (`default_cluster_type`) | ClusterType named "Proxmox VE" (pre-created) | ClusterType assigned to synced clusters. |
 | **Default Location** (`default_location`) | None | Location assigned to node Devices. Required when **Sync Nodes as Devices** is on. Select an existing Location whose Location Type allows Devices. |
+| **Default Tenant** (`default_tenant`) | None | Tenant assigned to node Devices and Virtual Machines on every sync. When empty, the sync does not change their tenant. Give each config its own tenant to sync nodes with the same name into one Location. |
 | **Default Node Device Type** (`default_device_type`) | DeviceType named "Proxmox Node" (pre-created) | DeviceType assigned to node Devices. |
 | **Default Node Device Role** (`default_device_role`) | Role named "Proxmox Node" (pre-created) | Role assigned to node Devices. |
 | **Node Namespace** (`node_namespace`) | Global | Namespace for the Prefixes and IP addresses of Proxmox VE nodes. See [IP namespaces](../../user/integrations/proxmox.md#ip-namespaces). |
@@ -180,6 +186,7 @@ SSOTProxmoxConfig.objects.create(
     default_ssot_tag=Tag.objects.get(name="SSoT Synced from Proxmox"),
     default_cluster_type=ClusterType.objects.get(name="Proxmox VE"),
     default_location=Location.objects.get(name="Datacenter 1"),  # Replace with your Location.
+    # default_tenant=Tenant.objects.get(name="Team A"),  # Optional.
     default_device_type=DeviceType.objects.get(model="Proxmox Node"),
     default_device_role=Role.objects.get(name="Proxmox Node"),
     # Other fields use the defaults listed above; pass them here to override, e.g. job_enabled=True.
@@ -209,14 +216,20 @@ exist and enables them for Virtual Machines and VM interfaces. Default:
 #### IP status map
 
 `default_ip_status_map` maps IP states to Nautobot `Status` names. The keys must be exactly
-`PREFERRED` and `UNKNOWN`, and each value must match the name of an existing Status. The defaults use
-Nautobot's built-in `Active` and `Reserved` statuses. Changing the map updates the status of IP
-addresses that were already synced. Default:
+`PREFERRED`, `UNKNOWN`, and `REMOVED`, and each value must match the name of an existing Status. The
+defaults use Nautobot's built-in `Active`, `Reserved`, and `Deprecated` statuses. Changing the map
+updates the status of IP addresses that were already synced.
+
+`REMOVED` is the status the sync gives an IP address that Proxmox VE no longer reports but that has
+data added in Nautobot, such as a DNS name or a description. See
+[What happens to IP addresses Proxmox VE no longer reports](../../user/integrations/proxmox.md#what-happens-to-ip-addresses-proxmox-ve-no-longer-reports).
+Default:
 
 ```json
 {
     "PREFERRED": "Active",
-    "UNKNOWN": "Reserved"
+    "UNKNOWN": "Reserved",
+    "REMOVED": "Deprecated"
 }
 ```
 
@@ -262,6 +275,8 @@ filtering, reporting, and automation. To find all objects managed by the integra
 | Identifies which objects the integration manages | Custom field (Date) | key `last_synced_from_proxmox_on` ("Last synced from Proxmox on") |
 | Marks synced objects for visibility in the UI | Tag | **SSoT Synced from Proxmox** (configurable via `default_ssot_tag`) |
 | Links a VM to its host node | Relationship (Device → VM, one-to-many) | label **Proxmox VM Host**, key `proxmox_vm_host` |
+| Links a VM to the config that syncs it; a config only updates and deletes its own VMs | Relationship (Proxmox VE Config → VM, one-to-many) | label **Proxmox VE Config VMs**, key `proxmox_config_vms` |
+| Links a node Device to the config that syncs it; a config only updates its own nodes | Relationship (Proxmox VE Config → Device, one-to-many) | label **Proxmox VE Config Nodes**, key `proxmox_config_nodes` |
 | Node PVE version | Device custom field (Text) | key `proxmox_pve_version` |
 | Node CPU count | Device custom field (Integer) | key `proxmox_cpu_count` |
 | Node memory (GB) | Device custom field (Integer) | key `proxmox_memory_gb` |

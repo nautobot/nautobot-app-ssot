@@ -314,6 +314,81 @@ class TestProxmoxDiffSyncModelsUpdate(ProxmoxSyncTestMixin, TestCase):
         self.assertEqual(renamed.name, "web01-renamed")
         self.assertEqual(renamed.interfaces.get(name="net0").pk, original_interface.pk)
 
+    def test_vm_cluster_change_keeps_vm_and_interfaces(self):
+        """A VM whose cluster changes within the same config keeps its Nautobot record and interfaces."""
+
+        def sync_vm(cluster_name):
+            source = self._source()
+            self._seed_cluster(source)
+            if cluster_name != "TestCluster":
+                cluster = source.cluster(
+                    name=cluster_name, cluster_type__name="Proxmox VE", cluster_group__name="TestClusterGroup"
+                )
+                source.add(cluster)
+                source.get("clustergroup", "TestClusterGroup").add_child(cluster)
+            vm = source.virtual_machine(
+                **_get_virtual_machine_dict({"name": "web01", "vm_key": "uuid:web01", "cluster__name": cluster_name})
+            )
+            interface = source.interface(**_get_vm_interface_dict({"name": "net0", "vm_key": "uuid:web01"}))
+            source.add(vm)
+            source.add(interface)
+            vm.add_child(interface)
+            source.sync_to(self._nb_adapter())
+
+        sync_vm("TestCluster")
+        original = VirtualMachine.objects.get(name="web01")
+        original_interface = original.interfaces.get(name="net0")
+        sync_vm("RenamedCluster")
+
+        moved = VirtualMachine.objects.get(name="web01")
+        self.assertEqual(moved.pk, original.pk)
+        self.assertEqual(moved.cluster.name, "RenamedCluster")
+        self.assertEqual(moved.interfaces.get(name="net0").pk, original_interface.pk)
+
+    def test_ip_mask_change_updates_existing_ip(self):
+        """A mask change updates the existing IP address and adds a Prefix; the old Prefix stays its parent."""
+
+        def sync_ip(mask_length, network):
+            source = self._source()
+            self._seed_cluster(source)
+            vm = source.virtual_machine(**_get_virtual_machine_dict({"name": "web01"}))
+            interface = source.interface(**_get_vm_interface_dict({"name": "net0", "virtual_machine__name": "web01"}))
+            source.add(vm)
+            source.add(interface)
+            vm.add_child(interface)
+            source.add(
+                source.prefix(
+                    network=network,
+                    prefix_length=mask_length,
+                    namespace__name="Global",
+                    status__name="Active",
+                    type="network",
+                )
+            )
+            source.add(
+                source.ip_address(
+                    host="10.0.10.50",
+                    mask_length=mask_length,
+                    namespace__name="Global",
+                    status__name="Active",
+                    vm_interfaces=[{"name": "net0", "virtual_machine__name": "web01"}],
+                    interfaces=[],
+                )
+            )
+            source.sync_to(self._nb_adapter())
+
+        sync_ip(24, "10.0.10.0")
+        original = IPAddress.objects.get(host="10.0.10.50")
+        sync_ip(16, "10.0.0.0")
+
+        updated = IPAddress.objects.get(host="10.0.10.50")
+        self.assertEqual(updated.pk, original.pk)
+        self.assertEqual(updated.mask_length, 16)
+        self.assertEqual(list(updated.vm_interfaces.values_list("name", flat=True)), ["net0"])
+        self.assertTrue(Prefix.objects.filter(network="10.0.0.0", prefix_length=16).exists())
+        # Nautobot places an IP address under the most specific Prefix that contains its host.
+        self.assertEqual((updated.parent.network, updated.parent.prefix_length), ("10.0.10.0", 24))
+
     def test_same_ip_in_node_and_vm_namespaces(self):
         """The same address synced into the node and VM namespaces creates one IP in each."""
         tenants = Namespace.objects.create(name="Tenants")

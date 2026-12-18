@@ -8,6 +8,7 @@ from .proxmox_fixtures import (
     ProxmoxSyncTestMixin,
     _get_virtual_machine_dict,
     _get_vm_interface_dict,
+    create_default_proxmox_config,
 )
 
 
@@ -50,34 +51,29 @@ class TestProxmoxDiffSyncModelsDelete(ProxmoxSyncTestMixin, TestCase):
         empty_source.sync_to(self._nb_adapter())
         self.assertTrue(Tag.objects.filter(name="custom-tag").exists())
 
-    def test_virtual_machine_in_other_cluster_not_deleted(self):
-        """A VM in a Cluster this sync does not read from is kept."""
-        source = self._source()
-        self._seed_cluster(source)
-        other_cluster = source.cluster(
-            name="OtherCluster", cluster_type__name="Proxmox VE", cluster_group__name="TestClusterGroup"
-        )
-        source.add(other_cluster)
-        source.get("clustergroup", "TestClusterGroup").add_child(other_cluster)
-        source.add(
-            source.virtual_machine(**_get_virtual_machine_dict({"name": "other01", "cluster__name": "OtherCluster"}))
-        )
-        source.sync_to(self._nb_adapter())
-        self.assertTrue(VirtualMachine.objects.filter(name="other01").exists())
-
-        empty_source = self._source()
-        self._seed_cluster(empty_source)
-        empty_source.sync_to(self._nb_adapter(cluster_name="TestCluster"))
-        self.assertTrue(VirtualMachine.objects.filter(name="other01").exists())
-
-    def test_skipped_virtual_machine_not_deleted(self):
-        """A VM the source adapter could not read is kept."""
+    def test_virtual_machine_from_other_config_not_deleted(self):
+        """A VM that another config synced is kept, even when both configs use the same Cluster name."""
         source = self._source()
         self._seed_cluster(source)
         source.add(source.virtual_machine(**_get_virtual_machine_dict({"name": "web01"})))
         source.sync_to(self._nb_adapter())
+        self.assertTrue(VirtualMachine.objects.filter(name="web01").exists())
 
+        other_config = create_default_proxmox_config(name="OtherConfig")
         empty_source = self._source()
         self._seed_cluster(empty_source)
-        empty_source.sync_to(self._nb_adapter(cluster_name="TestCluster", skipped_vm_names={"web01"}))
+        empty_source.sync_to(self._nb_adapter(config=other_config))
+        self.assertTrue(VirtualMachine.objects.filter(name="web01").exists())
+
+    def test_skipped_virtual_machine_not_deleted(self):
+        """A VM the source adapter skipped is kept, matched on its VMID even after a rename in Proxmox VE."""
+        source = self._source()
+        self._seed_cluster(source)
+        source.add(source.virtual_machine(**_get_virtual_machine_dict({"name": "web01", "vmid": 100})))
+        source.sync_to(self._nb_adapter())
+
+        # The VM was renamed in Proxmox VE and then skipped, so the source has neither name.
+        empty_source = self._source()
+        self._seed_cluster(empty_source)
+        empty_source.sync_to(self._nb_adapter(skipped_vmids={100}))
         self.assertTrue(VirtualMachine.objects.filter(name="web01").exists())

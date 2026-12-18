@@ -9,6 +9,7 @@ from nautobot.extras.choices import (
     SecretsGroupSecretTypeChoices,
 )
 from nautobot.extras.jobs import BooleanVar
+from nautobot.extras.secrets.exceptions import SecretError
 from nautobot.virtualization.models import Cluster
 
 from nautobot_ssot.exceptions import InvalidUrlScheme
@@ -133,10 +134,20 @@ class ProxmoxDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
         """Load the Proxmox VE adapter.
 
         Raises:
-            ValueError: If the Remote URL does not use `https`, or the client fails to authenticate.
+            ValueError: If the API token cannot be read, the Remote URL does not use `https`, or the client fails to
+                authenticate.
         """
         self.logger.info("Connecting to Proxmox VE.")
-        client_config = _get_proxmox_client_config(self.config, self.debug)
+        try:
+            client_config = _get_proxmox_client_config(self.config, self.debug)
+        except SecretError as err:
+            self.logger.error(
+                "Could not read the Proxmox VE API token from Secrets group %s: %s. Check that the secret is available "
+                "to the Nautobot worker.",
+                self.config.proxmox_instance.secrets_group,
+                err.message,
+            )
+            raise ValueError("Proxmox VE API token could not be read.") from err
         display_url = url_without_credentials(client_config.proxmox_uri)
         if not client_config.verify_ssl:
             self.logger.warning(
@@ -179,10 +190,11 @@ class ProxmoxDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
             sync=self.sync,
             config=self.config,
             cluster_filters=self.cluster_filters,
-            # The source adapter is loaded first. `cluster_name` and `skipped_vm_names` limit the Nautobot adapter to
-            # the VMs that the source adapter loaded.
-            cluster_name=self.source_adapter.cluster_name,
-            skipped_vm_names=self.source_adapter.skipped_vm_names,
+            # The source adapter is loaded first. These arguments exclude the VMs that it skipped, and the IP
+            # addresses that it could not read, from the diff.
+            skipped_vmids=self.source_adapter.skipped_vmids,
+            unread_ip_vmids=self.source_adapter.unread_ip_vmids,
+            synced_node_names=self.source_adapter.node_device_map.keys(),
         )
         self.logger.info("Loading current data from Nautobot...")
         self.target_adapter.load()

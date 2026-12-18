@@ -71,6 +71,7 @@ class SSOTProxmoxConfigUIViewSet(
                     "default_cluster_name",
                     "default_cluster_type",
                     "default_location",
+                    "default_tenant",
                     "default_device_type",
                     "default_device_role",
                     "default_ssot_tag",

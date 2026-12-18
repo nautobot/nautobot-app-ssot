@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from django.urls import reverse
 from nautobot.apps.testing import TestCase
 from nautobot.extras.models import JobResult
+from nautobot.extras.secrets.exceptions import SecretValueNotFoundError
 
 from nautobot_ssot.integrations.proxmox import jobs
 
@@ -101,6 +102,24 @@ class TestProxmoxDataSourceJob(TestCase):
             with self.assertRaises(ValueError) as ctx:
                 job.load_source_adapter()
         self.assertEqual(str(ctx.exception), "Proxmox VE authentication failed.")
+
+    def test_load_source_adapter_raises_on_unreadable_token(self):
+        """load_source_adapter() logs the Secrets group and raises ValueError when the API token cannot be read."""
+        job = jobs.ProxmoxDataSource()
+        job.logger = MagicMock()
+        job.config = _mock_app_config()
+        job.config.proxmox_instance.secrets_group.get_secret_value.side_effect = SecretValueNotFoundError(
+            "Proxmox Token ID", "EnvironmentVariableSecretsProvider", 'Undefined environment variable "TOKEN_ID"!'
+        )
+        job.debug = False
+        job.cluster_filters = []
+
+        with patch.object(jobs, "ProxmoxClient") as mock_client_cls:
+            with self.assertRaises(ValueError) as ctx:
+                job.load_source_adapter()
+        self.assertEqual(str(ctx.exception), "Proxmox VE API token could not be read.")
+        self.assertIn('Undefined environment variable "TOKEN_ID"!', job.logger.error.call_args.args)
+        mock_client_cls.assert_not_called()
 
     def test_load_source_adapter_warns_about_certificate(self):
         """The job log warns when certificate verification is off and when the certificate fails verification."""

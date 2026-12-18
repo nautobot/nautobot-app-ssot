@@ -18,6 +18,7 @@ class Migration(migrations.Migration):
         ("extras", "0132_approval_workflow_seed_data"),
         ("ipam", "0055_rename_ipaddress_ip_version_host_mask_length_ipam_ipaddr_ip_vers_d82ba5_idx_and_more"),
         ("nautobot_ssot", "0019_backfill_infoblox_cf_grouping"),
+        ("tenancy", "0009_update_all_charfields_max_length_to_255"),
         ("virtualization", "0030_alter_virtualmachine_local_config_context_data_owner_content_type_and_more"),
     ]
 
@@ -93,6 +94,12 @@ class Migration(migrations.Migration):
                     "default_location",
                     models.ForeignKey(
                         blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, to="dcim.location"
+                    ),
+                ),
+                (
+                    "default_tenant",
+                    models.ForeignKey(
+                        blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, to="tenancy.tenant"
                     ),
                 ),
                 (

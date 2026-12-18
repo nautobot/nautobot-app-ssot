@@ -24,6 +24,7 @@ def _default_config():
     """
     return SimpleNamespace(
         pk="test-config",
+        name="ProxmoxUnitTestConfig",
         node_namespace=SimpleNamespace(name="Global"),
         vm_namespace=SimpleNamespace(name="Global"),
         use_clusters=True,
@@ -32,7 +33,7 @@ def _default_config():
         sync_proxmox_tags=True,
         default_ssot_tag=SimpleNamespace(name="SSoT Synced from Proxmox"),
         default_vm_status_map={"running": "Active", "stopped": "Offline", "paused": "Suspended"},
-        default_ip_status_map={"PREFERRED": "Active", "UNKNOWN": "Reserved"},
+        default_ip_status_map={"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"},
         default_node_interface_type_map=None,
         primary_ip_sort_by="Lowest",
         default_ignore_link_local=True,
@@ -40,6 +41,7 @@ def _default_config():
         default_cluster_name="Proxmox VE Default Cluster",
         default_cluster_type=SimpleNamespace(name="Proxmox VE"),
         default_location=SimpleNamespace(name="Proxmox VE Default Location"),
+        default_tenant=None,
         default_device_type=SimpleNamespace(model="Proxmox Node"),
         default_device_role=SimpleNamespace(name="Proxmox Node"),
     )
@@ -184,7 +186,7 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
 
     def test_node_interface_ip(self):
         """A node interface IP and its Prefix are loaded."""
-        ip = self.adapter.get("ip_address", "10.0.0.1__24__Global")
+        ip = self.adapter.get("ip_address", "10.0.0.1__Global")
         self.assertEqual(ip.mask_length, 24)
         self.assertIn({"name": "vmbr0", "device__name": "pve1"}, ip.interfaces)
         prefix = self.adapter.get("prefix", "10.0.0.0__24__Global")
@@ -196,8 +198,9 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         self.assertNotIn("ubuntu-template", names)
 
     def test_qemu_vm_loaded(self):
-        """A QEMU VM is loaded with its resources, host, tags and primary IP."""
+        """A QEMU VM is loaded with its config, resources, host, tags and primary IP."""
         vm = _vm(self.adapter, "web01")
+        self.assertEqual(vm.proxmox_config__name, "ProxmoxUnitTestConfig")
         self.assertEqual(vm.vcpus, 4)
         self.assertEqual(vm.memory, 4096)  # 4 GiB -> MB
         self.assertEqual(vm.disk, 32)  # 32 GiB
@@ -224,24 +227,24 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         """A QEMU interface and its guest-agent IP are loaded; link-local IPv6 is skipped."""
         interface = self.adapter.get("interface", {"name": "net0", "vm_key": _vm(self.adapter, "web01").vm_key})
         self.assertEqual(interface.mac_address, "AA:BB:CC:DD:EE:01")
-        ip = self.adapter.get("ip_address", "10.0.10.50__24__Global")
+        ip = self.adapter.get("ip_address", "10.0.10.50__Global")
         self.assertEqual(ip.host, "10.0.10.50")
         self.assertEqual(ip.mask_length, 24)
         self.assertEqual(ip.vm_interfaces, [{"name": "net0", "virtual_machine__name": "web01"}])
         with self.assertRaises(Exception):  # diffsync ObjectNotFound
-            self.adapter.get("ip_address", "fe80::a8bb:ccff:fedd:ee01__64__Global")
+            self.adapter.get("ip_address", "fe80::a8bb:ccff:fedd:ee01__Global")
 
     def test_lxc_interface_and_ip_from_config(self):
         """An LXC interface, IP and Prefix are loaded from the container config."""
         interface = self.adapter.get("interface", {"name": "eth0", "vm_key": _vm(self.adapter, "ct-dns").vm_key})
         self.assertEqual(interface.mac_address, "AA:BB:CC:DD:EE:02")
-        ip = self.adapter.get("ip_address", "10.0.20.10__24__Global")
+        ip = self.adapter.get("ip_address", "10.0.20.10__Global")
         self.assertEqual(ip.mask_length, 24)
         prefix = self.adapter.get("prefix", "10.0.20.0__24__Global")
         self.assertEqual(prefix.type, "network")
 
     def test_load_virtual_machines_skips_unknown_status(self):
-        """A VM whose status is not in default_vm_status_map is skipped."""
+        """A VM whose status is not in default_vm_status_map is not loaded and is recorded as skipped."""
         self.client.get_resources.return_value = [
             {
                 "vmid": 999,
@@ -265,6 +268,7 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         adapter.load()
         names = [vm.name for vm in adapter.get_all("virtual_machine")]
         self.assertNotIn("weird-vm", names)
+        self.assertEqual(adapter.skipped_vmids, {999})
 
     def test_load_virtual_machines_skips_duplicate_name(self):
         """Only the first of two same-named VMs in a cluster is loaded."""
@@ -366,7 +370,7 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         names = [vm.name for vm in adapter.get_all("virtual_machine")]
         self.assertIn("web01", names)
         self.assertNotIn("ct-dns", names)
-        self.assertEqual(adapter.skipped_vm_names, {"ct-dns"})
+        self.assertEqual(adapter.skipped_vmids, {200})
 
     def test_cluster_filter_excluding_cluster_skips_vms(self):
         """VMs are not loaded when the cluster filters do not include this cluster."""
@@ -380,6 +384,30 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         adapter = self._load(cluster_filters=[SimpleNamespace(name="pve-cluster")])
         self.assertIn("web01", [vm.name for vm in adapter.get_all("virtual_machine")])
 
+    def test_config_tenant_set_on_vms_and_nodes(self):
+        """VMs and nodes get the config's Default Tenant, or no tenant when the config has none."""
+        self.assertEqual({vm.tenant__name for vm in self._load().get_all("virtual_machine")}, {None})
+
+        config = _default_config()
+        config.default_tenant = SimpleNamespace(name="Team A")
+        adapter = ProxmoxDiffSync(
+            job=MagicMock(), sync=MagicMock(), client=self.client, config=config, cluster_filters=None
+        )
+        adapter.load()
+
+        self.assertEqual({vm.tenant__name for vm in adapter.get_all("virtual_machine")}, {"Team A"})
+        self.assertEqual({device.tenant__name for device in adapter.get_all("device")}, {"Team A"})
+
+    def test_guest_agent_without_answer_marks_ips_unread(self):
+        """A running QEMU VM whose guest agent does not answer is loaded, and its IP addresses are marked unread."""
+        self.assertEqual(self._load().unread_ip_vmids, set())
+
+        self.client.get_qemu_agent_interfaces.return_value = None
+        adapter = self._load()
+
+        self.assertEqual(adapter.unread_ip_vmids, {100})
+        self.assertIn("web01", [vm.name for vm in adapter.get_all("virtual_machine")])
+
     def test_invalid_guest_agent_ip_is_skipped(self):
         """An invalid IP from the guest agent is skipped with a warning, and the other IPs still load."""
         agent_interfaces = json_fixture(f"{real_path}/qemu_agent_interfaces.json")
@@ -391,7 +419,7 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         )
         adapter.load()
 
-        adapter.get("ip_address", "10.0.10.50__24__Global")
+        adapter.get("ip_address", "10.0.10.50__Global")
         warnings = [call.args for call in job.logger.warning.call_args_list]
         self.assertTrue(any("not-an-ip" in args for args in warnings), warnings)
 
@@ -419,9 +447,9 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         )
         adapter.load()
 
-        adapter.get("ip_address", "10.0.0.1__24__Infra")
+        adapter.get("ip_address", "10.0.0.1__Infra")
         adapter.get("prefix", "10.0.0.0__24__Infra")
-        adapter.get("ip_address", "10.0.10.50__24__Tenants")
+        adapter.get("ip_address", "10.0.10.50__Tenants")
         adapter.get("prefix", "10.0.10.0__24__Tenants")
 
 

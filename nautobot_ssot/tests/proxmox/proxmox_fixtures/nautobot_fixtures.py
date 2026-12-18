@@ -30,14 +30,15 @@ from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
 NODE_LOCATION_NAME = "Proxmox VE Default Location"
 
 DEFAULT_VM_STATUS_MAP = {"running": "Active", "stopped": "Offline", "paused": "Suspended"}
-DEFAULT_IP_STATUS_MAP = {"PREFERRED": "Active", "UNKNOWN": "Reserved"}
+DEFAULT_IP_STATUS_MAP = {"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"}
 
 
-def create_default_proxmox_config(proxmox_url="https://pve.local:8006"):
+def create_default_proxmox_config(proxmox_url="https://pve.local:8006", name="ProxmoxUnitTestConfig"):
     """Create an SSOTProxmoxConfig with its SecretsGroup, ExternalIntegration and default objects.
 
     Args:
         proxmox_url (str): Remote URL for the ExternalIntegration.
+        name (str): Name of the config.
 
     Returns:
         SSOTProxmoxConfig: The created or existing config.
@@ -92,7 +93,7 @@ def create_default_proxmox_config(proxmox_url="https://pve.local:8006"):
     device_role, _ = Role.objects.get_or_create(name=NODE_DEVICE_ROLE_NAME)
 
     config, _ = SSOTProxmoxConfig.objects.get_or_create(
-        name="ProxmoxUnitTestConfig",
+        name=name,
         defaults=dict(  # pylint: disable=use-dict-literal
             description="Unit Test Config.",
             proxmox_instance=external_integration,
@@ -131,7 +132,7 @@ def _test_vm_key(name):
 def _get_virtual_machine_dict(attrs):
     """Build the dict used to instantiate a Virtual Machine DiffSync model.
 
-    The VM key defaults to `_test_vm_key(name)`.
+    The VM key defaults to `_test_vm_key(name)`, and the config to the one `create_default_proxmox_config` creates.
 
     Args:
         attrs (dict): Values that override the defaults.
@@ -147,6 +148,7 @@ def _get_virtual_machine_dict(attrs):
         "disk": 32,
         "cluster__name": "TestCluster",
         "host_device": None,
+        "proxmox_config__name": "ProxmoxUnitTestConfig",
         "primary_ip4__host": None,
         "primary_ip6__host": None,
         "tags": [],
@@ -203,6 +205,8 @@ def _get_vm_interface_dict(attrs):
 def _get_node_device_dict(attrs):
     """Build the dict used to instantiate a node Device DiffSync model.
 
+    The config defaults to the one `create_default_proxmox_config` creates.
+
     Args:
         attrs (dict): Values that override the defaults.
 
@@ -215,6 +219,7 @@ def _get_node_device_dict(attrs):
         "location__name": NODE_LOCATION_NAME,
         "status__name": "Active",
         "clusters": [{"name": "TestCluster"}],
+        "proxmox_config__name": "ProxmoxUnitTestConfig",
     }
     device_dict.update(attrs)
     return device_dict
