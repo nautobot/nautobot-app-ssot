@@ -68,7 +68,7 @@ class TestSSOTProxmoxConfigViews(  # pylint: disable=too-many-ancestors
             # The keys are in PostgreSQL `jsonb` order (shorter keys first), which is the order the saved values are
             # read back in.
             "default_vm_status_map": '{"paused": "Suspended", "running": "Active", "stopped": "Offline"}',
-            "default_ip_status_map": '{"REMOVED": "Deprecated", "UNKNOWN": "Reserved", "PREFERRED": "Active"}',
+            "default_ip_status_map": '{"REMOVED": "Deprecated", "PREFERRED": "Active"}',
             "default_node_interface_type_map": '{"eth": "1000base-t", "bond": "lag", "vlan": "virtual", "bridge": "bridge"}',
             "primary_ip_sort_by": config.primary_ip_sort_by,
             "default_ignore_link_local": True,
@@ -90,6 +90,16 @@ class TestSSOTProxmoxConfigViews(  # pylint: disable=too-many-ancestors
     @skip("Nautobot finds the model form by name in `nautobot_ssot.forms`; this integration registers its own.")
     def test_extra_feature_form_fields_present(self):
         """Not run; see the skip reason."""
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+    def test_detail_page_shows_enable_switches(self):
+        """The detail page shows *Sync to Nautobot* and *Enabled for Sync Job*."""
+        response = self.client.get(self.config.get_absolute_url())
+
+        self.assertHttpStatus(response, 200)
+        # The panel title-cases field labels.
+        for label in ("Sync To Nautobot", "Enabled For Sync Job"):
+            self.assertIn(label, response.content.decode())
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
     def test_edit_without_integration_permission_keeps_integration(self):

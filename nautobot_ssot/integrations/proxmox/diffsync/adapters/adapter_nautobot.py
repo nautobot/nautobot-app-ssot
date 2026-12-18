@@ -12,6 +12,7 @@ from nautobot.virtualization.models import VirtualMachine
 from nautobot_ssot.contrib import NautobotAdapter
 from nautobot_ssot.integrations.proxmox.constants import (
     VM_KEY_CF,
+    VMID_CF,
     get_ssot_tag_name,
 )
 from nautobot_ssot.integrations.proxmox.diffsync.models.base import proxmox_tags
@@ -26,9 +27,10 @@ from nautobot_ssot.integrations.proxmox.diffsync.models.proxmox import (
     VirtualMachineModel,
     VMInterfaceModel,
     config_device_filter,
+    config_node_interfaces,
     config_vm_filter,
+    config_vm_interfaces,
     device_interface_sort_key,
-    synced_objects,
     vm_interface_sort_key,
 )
 
@@ -40,7 +42,7 @@ class NBAdapter(NautobotAdapter):
     _device_primary_ips: List[Dict[str, Any]]
     _interface_links: List[Dict[str, Any]]
 
-    top_level = ("tag", "prefix", "clustergroup", "device", "virtual_machine", "ip_address")
+    top_level = ("tag", "prefix", "clustergroup", "cluster", "device", "virtual_machine", "ip_address")
     tag = TagModel
     prefix = PrefixModel
     clustergroup = ClusterGroupModel
@@ -61,6 +63,8 @@ class NBAdapter(NautobotAdapter):
         skipped_vmids=(),
         unread_ip_vmids=(),
         synced_node_names=None,
+        vms_in_scope=True,
+        node_cluster_name=None,
         **kwargs,
     ):
         """Initialize the adapter.
@@ -75,6 +79,11 @@ class NBAdapter(NautobotAdapter):
                 IP addresses are not loaded.
             synced_node_names (Optional[Iterable[str]]): Names of the nodes the source adapter loaded. Only IP addresses
                 on these nodes are loaded. `None` loads IP addresses on every node the config syncs.
+            vms_in_scope (bool): Whether the config's cluster is in the Cluster Filters. When `False`, no VMs are
+                loaded, so the sync does not change the config's VMs.
+            node_cluster_name (Optional[str]): Name of the Cluster that Proxmox VE reports for the nodes. Only a node's
+                membership in this Cluster is loaded, because the sync never removes nodes from other Clusters.
+                `None` loads every Cluster of a node.
         """
         super().__init__(*args, job=job, sync=sync, **kwargs)
         self.config = config
@@ -82,6 +91,8 @@ class NBAdapter(NautobotAdapter):
         self.skipped_vmids = set(skipped_vmids)
         self.unread_ip_vmids = set(unread_ip_vmids)
         self.synced_node_names = None if synced_node_names is None else set(synced_node_names)
+        self.vms_in_scope = vms_in_scope
+        self.node_cluster_name = node_cluster_name
         self._primary_ips = []
         self._device_primary_ips = []
         self._interface_links = []
@@ -117,9 +128,9 @@ class NBAdapter(NautobotAdapter):
     def _handle_single_parameter(self, parameters, parameter_name, database_object, diffsync_model):
         """Load the parameters that are not plain model fields, and pass every other parameter to the parent class.
 
-        These are the tenant of a node or VM, a VM's managed tags, a VM interface's VM key, an IP address's namespace,
-        and an IP address's links to interfaces the sync manages, sorted. Links to other interfaces are not loaded,
-        because the sync does not change them.
+        These are the tenant of a node or VM, the primary IPs of a VM whose IP addresses were not read, a VM's managed
+        tags, a VM interface's VM key, an IP address's namespace, and an IP address's links to interfaces the sync
+        manages, sorted. Links to other interfaces are not loaded, because the sync does not change them.
 
         Args:
             parameters (dict[str, Any]): The parameters being built for the DiffSync model.
@@ -129,6 +140,18 @@ class NBAdapter(NautobotAdapter):
         """
         if diffsync_model in (DeviceModel, VirtualMachineModel) and parameter_name == "tenant__name":
             parameters[parameter_name] = self._load_tenant_name(database_object)
+            return
+        if (
+            diffsync_model is VirtualMachineModel
+            and parameter_name in ("primary_ip4__host", "primary_ip6__host")
+            and database_object._custom_field_data.get(VMID_CF) in self.unread_ip_vmids
+        ):
+            # The sync could not read this VM's IP addresses, so it does not change its primary IPs.
+            parameters[parameter_name] = None
+            return
+        if diffsync_model is DeviceModel and parameter_name == "clusters" and self.node_cluster_name is not None:
+            clusters = database_object.clusters.filter(name=self.node_cluster_name)
+            parameters[parameter_name] = [{"name": cluster.name} for cluster in clusters]
             return
         if diffsync_model is VirtualMachineModel and parameter_name == "tags":
             parameters[parameter_name] = self._load_managed_vm_tags(database_object)
@@ -140,12 +163,18 @@ class NBAdapter(NautobotAdapter):
             parameters[parameter_name] = database_object.parent.namespace.name
             return
         if diffsync_model is IPAddressModel and parameter_name == "vm_interfaces":
-            links = synced_objects(database_object.vm_interfaces.all()).select_related("virtual_machine")
-            items = ({"name": link.name, "virtual_machine__name": link.virtual_machine.name} for link in links)
+            links = database_object.vm_interfaces.filter(
+                pk__in=config_vm_interfaces(self.config).values("pk")
+            ).select_related("virtual_machine")
+            items = (
+                {"name": link.name, "vm_key": link.virtual_machine._custom_field_data.get(VM_KEY_CF)} for link in links
+            )
             parameters[parameter_name] = sorted(items, key=vm_interface_sort_key)
             return
         if diffsync_model is IPAddressModel and parameter_name == "interfaces":
-            links = synced_objects(database_object.interfaces.all()).select_related("device")
+            links = database_object.interfaces.filter(
+                pk__in=config_node_interfaces(self.config).values("pk")
+            ).select_related("device")
             items = ({"name": link.name, "device__name": link.device.name} for link in links)
             parameters[parameter_name] = sorted(items, key=device_interface_sort_key)
             return

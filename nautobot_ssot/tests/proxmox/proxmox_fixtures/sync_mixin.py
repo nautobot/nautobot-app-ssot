@@ -39,13 +39,14 @@ class ProxmoxSyncTestMixin:
 
         Args:
             **kwargs: Extra NBAdapter arguments, such as `config`, `cluster_filters` or `skipped_vmids`. `config`
-                defaults to the test config, and `cluster_filters` to `None`.
+                defaults to the test config, `cluster_filters` to `None`, and `node_cluster_name` to "TestCluster".
 
         Returns:
             NBAdapter: Loaded target adapter.
         """
         kwargs.setdefault("config", self.config)
         kwargs.setdefault("cluster_filters", None)
+        kwargs.setdefault("node_cluster_name", "TestCluster")
         nb_adapter = NBAdapter(**kwargs)
         nb_adapter.job = MagicMock()
         nb_adapter.load()
@@ -53,16 +54,11 @@ class ProxmoxSyncTestMixin:
 
     @staticmethod
     def _seed_cluster(source):
-        """Add the SSoT tag, a ClusterGroup and a Cluster to the source adapter.
+        """Add the SSoT tag, the config's ClusterGroup and a Cluster named "TestCluster" to the source adapter.
 
         Args:
             source (ProxmoxDiffSync): Adapter to populate.
         """
         source.add(source.tag(name=SSOT_TAG_NAME))
-        clustergroup = source.clustergroup(name="TestClusterGroup")
-        cluster = source.cluster(
-            name="TestCluster", cluster_type__name="Proxmox VE", cluster_group__name="TestClusterGroup"
-        )
-        source.add(clustergroup)
-        source.add(cluster)
-        clustergroup.add_child(cluster)
+        source.add(source.clustergroup(name=source.config.default_clustergroup_name))
+        source.add(source.cluster(name="TestCluster"))

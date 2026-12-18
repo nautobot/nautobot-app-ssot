@@ -136,10 +136,11 @@ def nautobot_database_ready_callback(  # pylint: disable=unused-argument,too-man
 
     # Links each VM to its host node Device (Nautobot's VirtualMachine has no host-Device FK).
     Relationship = apps.get_model("extras", "Relationship")
+    # Relationships are looked up by key, because users can rename the label.
     Relationship.objects.get_or_create(
-        label=HOST_RELATIONSHIP_LABEL,
+        key=HOST_RELATIONSHIP_KEY,
         defaults={
-            "key": HOST_RELATIONSHIP_KEY,
+            "label": HOST_RELATIONSHIP_LABEL,
             "type": RelationshipTypeChoices.TYPE_ONE_TO_MANY,
             "source_type": device_ct,
             "destination_type": vm_ct,
@@ -154,9 +155,9 @@ def nautobot_database_ready_callback(  # pylint: disable=unused-argument,too-man
         (CONFIG_NODES_RELATIONSHIP_LABEL, CONFIG_NODES_RELATIONSHIP_KEY, device_ct, "Nodes"),
     ):
         Relationship.objects.get_or_create(
-            label=label,
+            key=key,
             defaults={
-                "key": key,
+                "label": label,
                 "type": RelationshipTypeChoices.TYPE_ONE_TO_MANY,
                 "source_type": config_ct,
                 "destination_type": destination_ct,
@@ -195,7 +196,8 @@ def nautobot_database_ready_callback(  # pylint: disable=unused-argument,too-man
 def create_default_proxmox_config(sender, *, apps, **kwargs):  # pylint: disable=unused-argument,too-many-locals
     """Create the default Proxmox VE config, SecretsGroup, and ExternalIntegration.
 
-    Skipped when `proxmox_create_default_secrets` is disabled, since there would be no secrets to reference.
+    Skipped when `proxmox_create_default_secrets` is disabled, since there would be no secrets to reference, and when
+    a Proxmox VE config already exists.
 
     Args:
         sender (NautobotAppConfig): The app config sending the signal.
@@ -207,6 +209,10 @@ def create_default_proxmox_config(sender, *, apps, **kwargs):  # pylint: disable
         return
 
     SSOTProxmoxConfig = apps.get_model("nautobot_ssot", "SSOTProxmoxConfig")
+    # The default objects are created only on a fresh install, so objects that an admin deleted or renamed later are
+    # not looked up or created again.
+    if SSOTProxmoxConfig.objects.exists():
+        return
     ExternalIntegration = apps.get_model("extras", "ExternalIntegration")
     Secret = apps.get_model("extras", "Secret")
     SecretsGroup = apps.get_model("extras", "SecretsGroup")
@@ -222,7 +228,7 @@ def create_default_proxmox_config(sender, *, apps, **kwargs):  # pylint: disable
     default_ssot_tag = Tag.objects.get(name=SSOT_TAG_NAME)
     default_cluster_type = ClusterType.objects.get(name=CLUSTER_TYPE_NAME)
     default_device_role = Role.objects.get(name=NODE_DEVICE_ROLE_NAME)
-    default_device_type = DeviceType.objects.get(model=NODE_DEVICE_TYPE_NAME)
+    default_device_type = DeviceType.objects.get(manufacturer__name=NODE_MANUFACTURER_NAME, model=NODE_DEVICE_TYPE_NAME)
     # Look up the namespace here rather than relying on the field default: `get_default_namespace_pk()` caches the pk
     # in memory, and the cached pk is invalid after a database flush recreates the Global namespace.
     global_namespace, _ = Namespace.objects.get_or_create(name=GLOBAL_NAMESPACE_NAME)
@@ -260,24 +266,23 @@ def create_default_proxmox_config(sender, *, apps, **kwargs):  # pylint: disable
         defaults={
             "remote_url": "https://replace.me.local:8006",
             "secrets_group": secrets_group,
-            "verify_ssl": False,
+            "verify_ssl": True,
             "timeout": 30,
         },
     )
 
-    if not SSOTProxmoxConfig.objects.exists():
-        SSOTProxmoxConfig.objects.create(
-            name="ProxmoxConfigDefault",
-            description="Auto-generated default configuration.",
-            proxmox_instance=external_integration,
-            enable_sync_to_nautobot=True,
-            job_enabled=True,
-            default_ssot_tag=default_ssot_tag,
-            default_cluster_type=default_cluster_type,
-            default_device_role=default_device_role,
-            default_device_type=default_device_type,
-            # Nautobot has no Location to assign to node Devices yet, so the default config syncs only VMs.
-            sync_nodes_as_devices=False,
-            node_namespace=global_namespace,
-            vm_namespace=global_namespace,
-        )
+    SSOTProxmoxConfig.objects.create(
+        name="ProxmoxConfigDefault",
+        description="Auto-generated default configuration.",
+        proxmox_instance=external_integration,
+        enable_sync_to_nautobot=True,
+        job_enabled=True,
+        default_ssot_tag=default_ssot_tag,
+        default_cluster_type=default_cluster_type,
+        default_device_role=default_device_role,
+        default_device_type=default_device_type,
+        # Nautobot has no Location to assign to node Devices yet, so the default config syncs only VMs.
+        sync_nodes_as_devices=False,
+        node_namespace=global_namespace,
+        vm_namespace=global_namespace,
+    )

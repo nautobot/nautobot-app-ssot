@@ -30,7 +30,7 @@ from nautobot_ssot.integrations.proxmox.models import SSOTProxmoxConfig
 NODE_LOCATION_NAME = "Proxmox VE Default Location"
 
 DEFAULT_VM_STATUS_MAP = {"running": "Active", "stopped": "Offline", "paused": "Suspended"}
-DEFAULT_IP_STATUS_MAP = {"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"}
+DEFAULT_IP_STATUS_MAP = {"PREFERRED": "Active", "REMOVED": "Deprecated"}
 
 
 def create_default_proxmox_config(proxmox_url="https://pve.local:8006", name="ProxmoxUnitTestConfig"):

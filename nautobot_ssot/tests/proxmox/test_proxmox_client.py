@@ -29,7 +29,7 @@ def _config(token_id="svc@pve!nautobot", proxmox_uri="https://pve.local:8006"):
         token_secret="00000000-0000-0000-0000-000000000000",
         verify_ssl=False,
         vm_status_map={"running": "Active", "stopped": "Offline"},
-        ip_status_map={"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"},
+        ip_status_map={"PREFERRED": "Active", "REMOVED": "Deprecated"},
         primary_ip_sort_by="Lowest",
         ignore_link_local=True,
         use_clusters=True,
@@ -82,8 +82,17 @@ class TestProxmoxClient(unittest.TestCase):
         agent_chain.get.return_value = {"result": [{"name": "eth0"}]}
         self.assertEqual(client.get_qemu_agent_interfaces("pve1", 100), [{"name": "eth0"}])
 
+    def test_get_qemu_agent_interfaces_unexpected_reply_is_unread(self, mock_api):
+        """A guest-agent reply without a list of interfaces returns `None`, so the VM's IPs are treated as unread."""
+        client = ProxmoxClient(_config())
+        agent_chain = mock_api.return_value.nodes.return_value.qemu.return_value.agent.return_value
+        for reply in ({"error": "agent error"}, {"result": None}, "unexpected"):
+            with self.subTest(reply=reply):
+                agent_chain.get.return_value = reply
+                self.assertIsNone(client.get_qemu_agent_interfaces("pve1", 100))
+
     def test_get_qemu_agent_interfaces_swallows_errors(self, mock_api):
-        """Guest-agent failures return an empty list instead of raising."""
+        """Guest-agent failures return `None` instead of raising."""
         client = ProxmoxClient(_config())
         agent_chain = mock_api.return_value.nodes.return_value.qemu.return_value.agent.return_value
         agent_chain.get.side_effect = OSError("agent not running")

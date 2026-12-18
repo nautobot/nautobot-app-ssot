@@ -221,11 +221,15 @@ class ProxmoxClient:  # pylint: disable=too-many-instance-attributes
             vmid (int): The VM ID.
 
         Returns:
-            Optional[list]: The agent's interface entries, or `None` if the agent is unavailable.
+            Optional[list]: The agent's interface entries, or `None` if the agent is unavailable or its reply has no
+                list of interfaces.
         """
         try:
             result = self.api.nodes(node).qemu(vmid).agent("network-get-interfaces").get()
         except (ResourceException, OSError) as err:
             LOGGER.debug("Guest agent unavailable for VM %s on node %s: %s", vmid, node, err)
             return None
-        return result.get("result", []) if isinstance(result, dict) else []
+        # Return `None` for an unexpected reply. The caller then records the VM's IP addresses as unread, so the sync
+        # leaves them unchanged.
+        interfaces = result.get("result") if isinstance(result, dict) else None
+        return interfaces if isinstance(interfaces, list) else None

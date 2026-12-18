@@ -61,6 +61,8 @@ class SSOTProxmoxConfigUIViewSet(
                     "name",
                     "description",
                     "proxmox_instance",
+                    "enable_sync_to_nautobot",
+                    "job_enabled",
                     "default_ignore_link_local",
                     "use_clusters",
                     "sync_lxc",
@@ -89,7 +91,7 @@ class SSOTProxmoxConfigUIViewSet(
             ObjectTextPanel(
                 weight=300,
                 section=SectionChoices.RIGHT_HALF,
-                label="Proxmox VE Virtual Machine IP Status Mappings",
+                label="Proxmox VE IP Status Mappings",
                 object_field="default_ip_status_map",
                 render_as=ObjectTextPanel.RenderOptions.JSON,
             ),

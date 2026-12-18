@@ -11,7 +11,7 @@ from nautobot.ipam.models import IPAddress, Namespace
 from nautobot.tenancy.models import Tenant
 from nautobot.virtualization.models import Cluster, ClusterType, VirtualMachine, VMInterface
 
-from nautobot_ssot.integrations.proxmox.diffsync.models.proxmox import has_data_added_in_nautobot
+from nautobot_ssot.integrations.proxmox.diffsync.models.proxmox import config_vm_filter, has_data_added_in_nautobot
 
 from .proxmox_fixtures import (
     ProxmoxSyncTestMixin,
@@ -19,6 +19,7 @@ from .proxmox_fixtures import (
     _get_node_device_dict,
     _get_virtual_machine_dict,
     _get_vm_interface_dict,
+    _test_vm_key,
     create_default_proxmox_config,
 )
 
@@ -42,10 +43,13 @@ class VMSyncMixin(ProxmoxSyncTestMixin):
         config = config or self.config
         source = self._source(config)
         self._seed_cluster(source)
+        tenant_name = config.default_tenant.name if config.default_tenant else None
         vm = source.virtual_machine(
-            **_get_virtual_machine_dict({"name": "web01", "vmid": 100, "proxmox_config__name": config.name})
+            **_get_virtual_machine_dict(
+                {"name": "web01", "vmid": 100, "proxmox_config__name": config.name, "tenant__name": tenant_name}
+            )
         )
-        interface = source.interface(**_get_vm_interface_dict({"name": "net0", "virtual_machine__name": "web01"}))
+        interface = source.interface(**_get_vm_interface_dict({"name": "net0", "vm_key": _test_vm_key("web01")}))
         source.add(vm)
         source.add(interface)
         vm.add_child(interface)
@@ -66,7 +70,7 @@ class VMSyncMixin(ProxmoxSyncTestMixin):
                     mask_length=24,
                     namespace__name="Global",
                     status__name="Active",
-                    vm_interfaces=[{"name": "net0", "virtual_machine__name": "web01"}],
+                    vm_interfaces=[{"name": "net0", "vm_key": _test_vm_key("web01")}],
                     interfaces=[],
                 )
             )
@@ -86,7 +90,7 @@ class VMSyncMixin(ProxmoxSyncTestMixin):
         )
 
 
-class TestProxmoxIPRetirement(VMSyncMixin, TestCase):
+class TestProxmoxIPRetirement(VMSyncMixin, TestCase):  # pylint: disable=too-many-ancestors
     """VM `web01` has `10.0.10.50` on `net0`; later syncs report other addresses."""
 
     def setUp(self):
@@ -130,9 +134,7 @@ class TestProxmoxIPRetirement(VMSyncMixin, TestCase):
     def test_missing_removed_status_fails_only_that_ip(self):
         """Without a `REMOVED` status, the IP address is left unchanged and the sync continues with other objects."""
         IPAddress.objects.filter(host="10.0.10.50").update(dns_name="web01.example.com")
-        type(self.config).objects.filter(pk=self.config.pk).update(
-            default_ip_status_map={"PREFERRED": "Active", "UNKNOWN": "Reserved"}
-        )
+        type(self.config).objects.filter(pk=self.config.pk).update(default_ip_status_map={"PREFERRED": "Active"})
         self.config.refresh_from_db()
 
         self._sync_vm(["10.0.10.60"], flags=DiffSyncFlags.CONTINUE_ON_FAILURE)
@@ -223,12 +225,27 @@ class TestProxmoxIPRetirement(VMSyncMixin, TestCase):
 
         self.assertEqual(self._net0_hosts(), ["10.0.10.50"])
 
+    def test_primary_ip_kept_only_when_ips_unread(self):
+        """A VM whose IP addresses were not read keeps its primary IP; otherwise the primary IP comes from Proxmox."""
+        ip_address = IPAddress.objects.get(host="10.0.10.50")
+        for unread_ip_vmids, expected in (({100}, ip_address), (set(), None)):
+            with self.subTest(unread_ip_vmids=unread_ip_vmids):
+                VirtualMachine.objects.filter(name="web01").update(primary_ip4=ip_address)
+
+                self._sync_vm(["10.0.10.50"], unread_ip_vmids=unread_ip_vmids)
+
+                self.assertEqual(VirtualMachine.objects.get(name="web01").primary_ip4, expected)
+
     def test_cluster_filtered_run_keeps_ips_of_other_clusters(self):
         """A run filtered to another cluster does not touch the IP addresses of VMs outside the filter."""
         other_cluster = Cluster.objects.create(name="OtherCluster", cluster_type=ClusterType.objects.first())
         source = self._source()
         self._seed_cluster(source)
-        source.sync_to(self._nb_adapter(cluster_filters=Cluster.objects.filter(pk=other_cluster.pk)))
+        # The source adapter sets `vms_in_scope=False` when its cluster is not in the filter, and the job passes that
+        # value to the Nautobot adapter.
+        source.sync_to(
+            self._nb_adapter(cluster_filters=Cluster.objects.filter(pk=other_cluster.pk), vms_in_scope=False)
+        )
 
         self.assertEqual(self._net0_hosts(), ["10.0.10.50"])
 
@@ -240,6 +257,50 @@ class TestProxmoxIPRetirement(VMSyncMixin, TestCase):
         source.sync_to(self._nb_adapter(config=other_config))
 
         self.assertEqual(self._net0_hosts(), ["10.0.10.50"])
+
+    @staticmethod
+    def _other_config():
+        """Create a second config whose VMs get their own tenant, so its `web01` can share the test cluster.
+
+        Returns:
+            SSOTProxmoxConfig: The second config.
+        """
+        other_config = create_default_proxmox_config(name="OtherConfig")
+        other_config.default_tenant = Tenant.objects.create(name="Other team")
+        other_config.validated_save()
+        return other_config
+
+    def test_ip_linked_to_own_config_vm_with_same_name(self):
+        """Two configs with a VM `web01` and interface `net0` each link their IP address to their own VM."""
+        other_config = self._other_config()
+        self._sync_vm(["10.0.10.50"])
+        self._sync_vm(["10.0.10.60"], config=other_config)
+
+        for config, host in ((self.config, "10.0.10.50"), (other_config, "10.0.10.60")):
+            with self.subTest(config=config.name):
+                vm = VirtualMachine.objects.get(**config_vm_filter(config))
+                self.assertEqual(
+                    list(IPAddress.objects.filter(vm_interfaces__virtual_machine=vm).values_list("host", flat=True)),
+                    [host],
+                )
+
+    def test_ip_shared_by_two_configs(self):
+        """An IP address that two configs report is linked to both, and kept while one of them still reports it."""
+        other_config = self._other_config()
+        own_vm = VirtualMachine.objects.get(**config_vm_filter(self.config))
+        self._sync_vm(["10.0.10.50"], config=other_config)
+        other_vm = VirtualMachine.objects.get(**config_vm_filter(other_config))
+        self._sync_vm(["10.0.10.50"])
+
+        ip_address = IPAddress.objects.get(host="10.0.10.50")
+        linked_vms = set(ip_address.vm_interfaces.values_list("virtual_machine", flat=True))
+        self.assertEqual(linked_vms, {own_vm.pk, other_vm.pk})
+
+        self._sync_vm([])
+
+        ip_address.refresh_from_db()
+        self.assertEqual(set(ip_address.vm_interfaces.values_list("virtual_machine", flat=True)), {other_vm.pk})
+        self.assertEqual(ip_address.status.name, "Active")
 
     def test_ips_on_node_not_loaded_by_source_kept(self):
         """IP addresses of a node the source adapter did not load, for example an offline node, are kept."""
@@ -270,7 +331,7 @@ class TestProxmoxIPRetirement(VMSyncMixin, TestCase):
         self.assertTrue(IPAddress.objects.filter(host="10.0.10.1", interfaces__device=node).exists())
 
 
-class TestProxmoxIPLinksToOtherInterfaces(VMSyncMixin, TestCase):
+class TestProxmoxIPLinksToOtherInterfaces(VMSyncMixin, TestCase):  # pylint: disable=too-many-ancestors
     """VM `web01` runs a virtual appliance that Device Onboarding also added as Device `fw01`."""
 
     def setUp(self):

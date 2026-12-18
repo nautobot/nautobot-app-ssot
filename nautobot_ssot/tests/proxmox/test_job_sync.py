@@ -51,7 +51,8 @@ class TestProxmoxDataSourceRun(ProxmoxSyncTestMixin, TransactionTestCase):
         self.addCleanup(lambda: (structlog.reset_defaults(), structlog.configure(**structlog_config)))
         super().setUp()
         self.job = get_test_job_model(jobs.ProxmoxDataSource)
-        client_patcher = patch.object(jobs, "ProxmoxClient", return_value=_mock_client())
+        self.client = _mock_client()
+        client_patcher = patch.object(jobs, "ProxmoxClient", return_value=self.client)
         client_patcher.start()
         self.addCleanup(client_patcher.stop)
         env_patcher = patch.dict(
@@ -119,3 +120,65 @@ class TestProxmoxDataSourceRun(ProxmoxSyncTestMixin, TransactionTestCase):
         self._run()
         self._run(cluster_filters=[other_cluster])
         self.assertEqual(VirtualMachine.objects.filter(cluster__name="pve-cluster").count(), 2)
+
+    def test_turning_off_sync_lxc_keeps_containers(self):
+        """Containers that are already synced stay in Nautobot when *Sync LXC* is turned off."""
+        self._run()
+        self.config.sync_lxc = False
+        self.config.validated_save()
+
+        self._run()
+
+        self.assertTrue(VirtualMachine.objects.filter(name="ct-dns").exists())
+
+    def test_empty_vm_list_keeps_vms(self):
+        """When Proxmox VE returns no VMs, for example to a token without VM permissions, the VMs are kept."""
+        self._run()
+        self.client.get_resources.return_value = []
+
+        job_result = self._run()
+
+        self.assertEqual(VirtualMachine.objects.filter(cluster__name="pve-cluster").count(), 2)
+        self.assertTrue(job_result.job_log_entries.filter(message__contains="returned no Virtual Machines").exists())
+
+    def test_vm_renamed_to_existing_name_keeps_both(self):
+        """A VM renamed to the name of a synced VM leaves the synced VM in Nautobot, and the job logs a warning."""
+        self._run()
+        renamed_vm = {**self.client.get_resources.return_value[0], "vmid": 101}
+        self.client.get_resources.return_value = [renamed_vm, *self.client.get_resources.return_value]
+
+        job_result = self._run()
+
+        self.assertEqual(VirtualMachine.objects.filter(name="web01").count(), 1)
+        self.assertTrue(job_result.job_log_entries.filter(message__contains="have the same name 'web01'").exists())
+
+    def _move_vms_to_old_cluster(self):
+        """Sync the VMs, then put them in another Nautobot cluster, as after a cluster rename in Proxmox VE.
+
+        Returns:
+            Cluster: The cluster the VMs are in now.
+        """
+        self._run()
+        old_cluster = Cluster.objects.create(
+            name="Old Cluster", cluster_type=ClusterType.objects.get_or_create(name="Other")[0]
+        )
+        VirtualMachine.objects.filter(cluster__name="pve-cluster").update(cluster=old_cluster)
+        return old_cluster
+
+    def test_cluster_filter_on_old_cluster_keeps_vms(self):
+        """A filter on the VMs' Nautobot cluster, which Proxmox VE no longer reports, leaves the VMs unchanged."""
+        old_cluster = self._move_vms_to_old_cluster()
+
+        self._run(cluster_filters=[old_cluster])
+
+        self.assertEqual(VirtualMachine.objects.filter(cluster=old_cluster).count(), 2)
+        self.assertFalse(VirtualMachine.objects.filter(cluster__name="pve-cluster").exists())
+
+    def test_cluster_filter_on_reported_cluster_moves_vms(self):
+        """A filter on the cluster Proxmox VE reports moves the VMs to it, without creating duplicates."""
+        old_cluster = self._move_vms_to_old_cluster()
+
+        self._run(cluster_filters=[Cluster.objects.get(name="pve-cluster")])
+
+        self.assertEqual(VirtualMachine.objects.filter(cluster__name="pve-cluster").count(), 2)
+        self.assertFalse(VirtualMachine.objects.filter(cluster=old_cluster).exists())

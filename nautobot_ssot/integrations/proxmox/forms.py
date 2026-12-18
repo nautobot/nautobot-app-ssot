@@ -12,6 +12,7 @@ from nautobot_ssot.integrations.proxmox.constants import (
     CLUSTER_TYPE_NAME,
     NODE_DEVICE_ROLE_NAME,
     NODE_DEVICE_TYPE_NAME,
+    NODE_MANUFACTURER_NAME,
     SSOT_TAG_NAME,
 )
 from nautobot_ssot.integrations.proxmox.models import HTTPS_URL_ERROR, SSOTProxmoxConfig, is_https_url
@@ -27,8 +28,8 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
     )
     default_ip_status_map = JSONField(
         required=True,
-        label="Virtual Machine IP Status Map",
-        help_text="Maps Virtual Machine IP statuses to Nautobot statuses.",
+        label="IP Status Map",
+        help_text="Maps IP statuses to Nautobot statuses for the IP addresses of VMs and nodes.",
     )
     default_node_interface_type_map = JSONField(
         required=False,
@@ -74,6 +75,10 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
     # The requesting user; changing the ExternalIntegration needs their `extras.change_externalintegration` permission.
     user = None
 
+    # These fields are saved on the selected ExternalIntegration, not on the config. They're shown only on the Edit
+    # form.
+    integration_fields = ("proxmox_secrets_group", "proxmox_remote_url", "proxmox_verify_ssl", "proxmox_timeout")
+
     def __init__(self, *args, user=None, **kwargs):
         """Populate the Proxmox instance pass-through fields from the related ExternalIntegration.
 
@@ -93,12 +98,19 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
             self.fields["proxmox_timeout"].initial = instance.timeout
 
         if self.instance._state.adding:  # pylint: disable=protected-access
+            # A new config uses the selected ExternalIntegration without changing it. The integration's fields can't be
+            # filled in before an integration is selected, and saving them empty would overwrite its values, so
+            # they're shown only on the Edit form.
+            for field_name in self.integration_fields:
+                del self.fields[field_name]
             # The UUID pk is set at instantiation, so `pk` can't detect a new instance.
             # Pre-fill the defaults that signals.py creates. `.first()` returns `None` for a missing default, so the form
             # still renders.
             self.fields["default_ssot_tag"].initial = Tag.objects.filter(name=SSOT_TAG_NAME).first()
             self.fields["default_cluster_type"].initial = ClusterType.objects.filter(name=CLUSTER_TYPE_NAME).first()
-            self.fields["default_device_type"].initial = DeviceType.objects.filter(model=NODE_DEVICE_TYPE_NAME).first()
+            self.fields["default_device_type"].initial = DeviceType.objects.filter(
+                manufacturer__name=NODE_MANUFACTURER_NAME, model=NODE_DEVICE_TYPE_NAME
+            ).first()
             self.fields["default_device_role"].initial = Role.objects.filter(name=NODE_DEVICE_ROLE_NAME).first()
 
     def clean_proxmox_remote_url(self):
@@ -116,7 +128,7 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
         return url
 
     def clean(self):
-        """Apply the pass-through fields to the selected ExternalIntegration before model validation.
+        """Apply the pass-through fields to the selected ExternalIntegration before model validation (Edit form only).
 
         Done here, not in save(), because full_clean() validates the integration's secrets group next.
         NautobotModelForm's super().clean() returns None, so `self.cleaned_data` is used instead.
@@ -126,7 +138,7 @@ class SSOTProxmoxConfigForm(NautobotModelForm):  # pylint: disable=too-many-ance
         """
         super().clean()
         integration = self.cleaned_data.get("proxmox_instance")
-        if not integration:
+        if not integration or "proxmox_secrets_group" not in self.fields:
             return self.cleaned_data
         values = {
             "secrets_group": self.cleaned_data.get("proxmox_secrets_group"),

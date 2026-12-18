@@ -5,7 +5,7 @@ from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import Device, Interface, Location
 from nautobot.extras.models import RelationshipAssociation, Status, Tag
 from nautobot.ipam.models import IPAddress, Namespace, Prefix
-from nautobot.virtualization.models import Cluster, ClusterGroup, VirtualMachine
+from nautobot.virtualization.models import Cluster, ClusterGroup, ClusterType, VirtualMachine
 
 from nautobot_ssot.integrations.proxmox.constants import HOST_RELATIONSHIP_KEY, SSOT_CUSTOM_FIELD_KEY, SSOT_TAG_NAME
 
@@ -15,6 +15,7 @@ from .proxmox_fixtures import (
     _get_node_device_dict,
     _get_virtual_machine_dict,
     _get_vm_interface_dict,
+    _test_vm_key,
 )
 
 
@@ -27,14 +28,43 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
         self.source = self._source()
 
     def test_cluster_creation(self):
-        """A Cluster and its ClusterGroup are created."""
+        """A new Cluster gets the config's Default Cluster Type and Default Cluster Group Name."""
         self._seed_cluster(self.source)
         self.source.sync_to(self._nb_adapter())
 
         cluster = Cluster.objects.get(name="TestCluster")
-        self.assertEqual(cluster.cluster_type.name, "Proxmox VE")
-        self.assertEqual(cluster.cluster_group.name, "TestClusterGroup")
-        self.assertTrue(ClusterGroup.objects.filter(name="TestClusterGroup").exists())
+        self.assertEqual(cluster.cluster_type, self.config.default_cluster_type)
+        self.assertEqual(cluster.cluster_group.name, self.config.default_clustergroup_name)
+        self.assertTrue(ClusterGroup.objects.filter(name=self.config.default_clustergroup_name).exists())
+
+    def test_existing_cluster_used_as_is(self):
+        """An existing Cluster keeps its type and group, and synced VMs are put into it."""
+        other_type = ClusterType.objects.create(name="Other cluster type")
+        Cluster.objects.create(name="TestCluster", cluster_type=other_type)
+        self._seed_cluster(self.source)
+        self.source.add(self.source.virtual_machine(**_get_virtual_machine_dict({"name": "web01"})))
+
+        self.source.sync_to(self._nb_adapter())
+
+        cluster = Cluster.objects.get(name="TestCluster")
+        self.assertEqual(cluster.cluster_type, other_type)
+        self.assertIsNone(cluster.cluster_group)
+        self.assertEqual(VirtualMachine.objects.get(name="web01").cluster, cluster)
+
+    def test_cluster_group_name_change_keeps_syncing(self):
+        """After *Default Cluster Group Name* changes, the existing Cluster is used and the sync succeeds."""
+        self._seed_cluster(self.source)
+        self.source.sync_to(self._nb_adapter())
+        original_group = self.config.default_clustergroup_name
+        self.config.default_clustergroup_name = "Renamed group"
+        self.config.validated_save()
+
+        source = self._source()
+        self._seed_cluster(source)
+        source.sync_to(self._nb_adapter())
+
+        self.assertEqual(Cluster.objects.get(name="TestCluster").cluster_group.name, original_group)
+        self.assertTrue(ClusterGroup.objects.filter(name="Renamed group").exists())
 
     def test_device_creation_with_cluster_and_hardware(self):
         """A node Device is created with its cluster, hardware custom fields and SSoT tag."""
@@ -115,13 +145,13 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
         vm = self.source.virtual_machine(
             **_get_virtual_machine_dict({"name": "web01", "primary_ip4__host": "10.0.10.50"})
         )
-        interface = self.source.interface(**_get_vm_interface_dict({"name": "net0", "virtual_machine__name": "web01"}))
+        interface = self.source.interface(**_get_vm_interface_dict({"name": "net0", "vm_key": _test_vm_key("web01")}))
         ip_address = self.source.ip_address(
             host="10.0.10.50",
             mask_length=24,
             namespace__name="Global",
             status__name="Active",
-            vm_interfaces=[{"name": "net0", "virtual_machine__name": "web01"}],
+            vm_interfaces=[{"name": "net0", "vm_key": _test_vm_key("web01")}],
             interfaces=[],
         )
         prefix = self.source.prefix(
@@ -153,13 +183,13 @@ class TestProxmoxDiffSyncModelsCreate(ProxmoxSyncTestMixin, TestCase):
 
         self._seed_cluster(self.source)
         vm = self.source.virtual_machine(**_get_virtual_machine_dict({"name": "web01"}))
-        interface = self.source.interface(**_get_vm_interface_dict({"name": "net0", "virtual_machine__name": "web01"}))
+        interface = self.source.interface(**_get_vm_interface_dict({"name": "net0", "vm_key": _test_vm_key("web01")}))
         ip_address = self.source.ip_address(
             host="10.0.10.50",
             mask_length=24,
             namespace__name="Global",
             status__name="Active",
-            vm_interfaces=[{"name": "net0", "virtual_machine__name": "web01"}],
+            vm_interfaces=[{"name": "net0", "vm_key": _test_vm_key("web01")}],
             interfaces=[],
         )
         for item in (vm, interface, ip_address):

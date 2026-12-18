@@ -2,7 +2,7 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from nautobot_ssot.integrations.proxmox.diffsync.adapters.adapter_proxmox import (
     ProxmoxDiffSync,
@@ -33,7 +33,7 @@ def _default_config():
         sync_proxmox_tags=True,
         default_ssot_tag=SimpleNamespace(name="SSoT Synced from Proxmox"),
         default_vm_status_map={"running": "Active", "stopped": "Offline", "paused": "Suspended"},
-        default_ip_status_map={"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"},
+        default_ip_status_map={"PREFERRED": "Active", "REMOVED": "Deprecated"},
         default_node_interface_type_map=None,
         primary_ip_sort_by="Lowest",
         default_ignore_link_local=True,
@@ -86,9 +86,7 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
 
     def test_cluster_and_group_loaded(self):
         """The cluster and its default ClusterGroup are loaded."""
-        cluster = self.adapter.get("cluster", "pve-cluster")
-        self.assertEqual(cluster.cluster_type__name, "Proxmox VE")
-        self.assertEqual(cluster.cluster_group__name, "Proxmox VE Default Cluster Group")
+        self.assertIsNotNone(self.adapter.get("cluster", "pve-cluster"))
         self.assertIsNotNone(self.adapter.get("clustergroup", "Proxmox VE Default Cluster Group"))
 
     def test_nodes_loaded_as_devices(self):
@@ -230,7 +228,7 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         ip = self.adapter.get("ip_address", "10.0.10.50__Global")
         self.assertEqual(ip.host, "10.0.10.50")
         self.assertEqual(ip.mask_length, 24)
-        self.assertEqual(ip.vm_interfaces, [{"name": "net0", "virtual_machine__name": "web01"}])
+        self.assertEqual(ip.vm_interfaces, [{"name": "net0", "vm_key": _vm(self.adapter, "web01").vm_key}])
         with self.assertRaises(Exception):  # diffsync ObjectNotFound
             self.adapter.get("ip_address", "fe80::a8bb:ccff:fedd:ee01__Global")
 
@@ -271,7 +269,7 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         self.assertEqual(adapter.skipped_vmids, {999})
 
     def test_load_virtual_machines_skips_duplicate_name(self):
-        """Only the first of two same-named VMs in a cluster is loaded."""
+        """Two VMs with the same name are both skipped and recorded, and a warning lists their VMIDs."""
         self.client.get_resources.return_value = [
             {
                 "vmid": 101,
@@ -296,17 +294,16 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
                 "template": 0,
             },
         ]
+        job = MagicMock()
         adapter = ProxmoxDiffSync(
-            job=MagicMock(),
-            sync=MagicMock(),
-            client=self.client,
-            config=_default_config(),
-            cluster_filters=None,
+            job=job, sync=MagicMock(), client=self.client, config=_default_config(), cluster_filters=None
         )
         adapter.load()
-        dup_vms = [vm for vm in adapter.get_all("virtual_machine") if vm.name == "dup-vm"]
-        self.assertEqual(len(dup_vms), 1)
-        self.assertEqual(dup_vms[0].vcpus, 1)
+
+        self.assertNotIn("dup-vm", [vm.name for vm in adapter.get_all("virtual_machine")])
+        self.assertEqual(adapter.skipped_vmids, {101, 102})
+        warnings = [call.args for call in job.logger.warning.call_args_list]
+        self.assertIn("101, 102", [args[1] for args in warnings if "same name" in args[0]])
 
     def test_load_clusters_use_clusters_false_uses_default_cluster_name(self):
         """With use_clusters disabled, the default cluster name is used."""
@@ -377,12 +374,14 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
         self.client.get_resources.reset_mock()
         adapter = self._load(cluster_filters=[SimpleNamespace(name="other-cluster")])
         self.assertEqual(list(adapter.get_all("virtual_machine")), [])
+        self.assertFalse(adapter.vms_in_scope)
         self.client.get_resources.assert_not_called()
 
     def test_cluster_filter_including_cluster_loads_vms(self):
         """VMs are loaded when the cluster filters include this cluster."""
         adapter = self._load(cluster_filters=[SimpleNamespace(name="pve-cluster")])
         self.assertIn("web01", [vm.name for vm in adapter.get_all("virtual_machine")])
+        self.assertTrue(adapter.vms_in_scope)
 
     def test_config_tenant_set_on_vms_and_nodes(self):
         """VMs and nodes get the config's Default Tenant, or no tenant when the config has none."""
@@ -397,6 +396,32 @@ class TestProxmoxAdapter(unittest.TestCase):  # pylint: disable=too-many-public-
 
         self.assertEqual({vm.tenant__name for vm in adapter.get_all("virtual_machine")}, {"Team A"})
         self.assertEqual({device.tenant__name for device in adapter.get_all("device")}, {"Team A"})
+
+    def test_empty_vm_list_with_config_vms_skips_vms(self):
+        """An empty VM list while Nautobot has VMs for the config leaves the VMs unchanged, with an error."""
+        self.client.get_resources.return_value = []
+        job = MagicMock()
+        adapter = ProxmoxDiffSync(
+            job=job, sync=MagicMock(), client=self.client, config=_default_config(), cluster_filters=None
+        )
+        with patch.object(ProxmoxDiffSync, "_count_config_vms", return_value=2):
+            adapter.load()
+
+        self.assertFalse(adapter.vms_in_scope)
+        self.assertIn("returned no Virtual Machines", job.logger.error.call_args.args[0])
+
+    def test_empty_vm_list_without_config_vms_loads_normally(self):
+        """An empty VM list on a config with no VMs in Nautobot, such as a new empty cluster, is not an error."""
+        self.client.get_resources.return_value = []
+        job = MagicMock()
+        adapter = ProxmoxDiffSync(
+            job=job, sync=MagicMock(), client=self.client, config=_default_config(), cluster_filters=None
+        )
+        with patch.object(ProxmoxDiffSync, "_count_config_vms", return_value=0):
+            adapter.load()
+
+        self.assertTrue(adapter.vms_in_scope)
+        job.logger.error.assert_not_called()
 
     def test_guest_agent_without_answer_marks_ips_unread(self):
         """A running QEMU VM whose guest agent does not answer is loaded, and its IP addresses are marked unread."""

@@ -46,16 +46,25 @@ def mark_proxmox_tag(tag):
 
     Args:
         tag (Tag): The Tag to mark.
+
+    Raises:
+        ObjectCrudException: If the "Proxmox VE Tag" MetadataType is missing, or the mark cannot be saved.
     """
     if _proxmox_tag_metadata().filter(assigned_object_id=tag.pk).exists():
         return
-    metadata = ObjectMetadata(
-        metadata_type=MetadataType.objects.get(name=PROXMOX_TAG_METADATA_TYPE),
-        assigned_object=tag,
-        scoped_fields=[],
-    )
-    metadata.value = True
-    metadata.validated_save()
+    try:
+        metadata_type = MetadataType.objects.get(name=PROXMOX_TAG_METADATA_TYPE)
+    except MetadataType.DoesNotExist as error:
+        raise ObjectCrudException(
+            f"No MetadataType '{PROXMOX_TAG_METADATA_TYPE}'. Run `nautobot-server post_upgrade` to create it."
+        ) from error
+    try:
+        metadata = ObjectMetadata(metadata_type=metadata_type, assigned_object=tag, scoped_fields=[])
+        # The `value` setter validates the value, so the assignment is inside the `try` too.
+        metadata.value = True
+        metadata.validated_save()
+    except ValidationError as error:
+        raise ObjectCrudException(f"Could not mark Tag {tag} as a Proxmox VE tag: {error}") from error
 
 
 class ProxmoxModelDiffSync(NautobotModel):

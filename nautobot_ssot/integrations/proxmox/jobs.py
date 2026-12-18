@@ -9,6 +9,7 @@ from nautobot.extras.choices import (
     SecretsGroupSecretTypeChoices,
 )
 from nautobot.extras.jobs import BooleanVar
+from nautobot.extras.models import SecretsGroupAssociation
 from nautobot.extras.secrets.exceptions import SecretError
 from nautobot.virtualization.models import Cluster
 
@@ -138,8 +139,21 @@ class ProxmoxDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
                 authenticate.
         """
         self.logger.info("Connecting to Proxmox VE.")
+        integration = self.config.proxmox_instance
+        if integration.secrets_group is None:
+            self.logger.error(
+                "The External Integration %s has no Secrets Group. Select one on the config's Edit page.", integration
+            )
+            raise ValueError("Proxmox VE API token could not be read.")
         try:
             client_config = _get_proxmox_client_config(self.config, self.debug)
+        except SecretsGroupAssociation.DoesNotExist as err:
+            self.logger.error(
+                "Secrets group %s has no REST Username (Token ID) or REST Token (Token Secret) association. Add both, "
+                "as described in the setup guide.",
+                integration.secrets_group,
+            )
+            raise ValueError("Proxmox VE API token could not be read.") from err
         except SecretError as err:
             self.logger.error(
                 "Could not read the Proxmox VE API token from Secrets group %s: %s. Check that the secret is available "
@@ -195,6 +209,8 @@ class ProxmoxDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
             skipped_vmids=self.source_adapter.skipped_vmids,
             unread_ip_vmids=self.source_adapter.unread_ip_vmids,
             synced_node_names=self.source_adapter.node_device_map.keys(),
+            vms_in_scope=self.source_adapter.vms_in_scope,
+            node_cluster_name=self.source_adapter.cluster_name,
         )
         self.logger.info("Loading current data from Nautobot...")
         self.target_adapter.load()
@@ -205,15 +221,22 @@ class ProxmoxDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
         """Run the sync.
 
         Raises:
-            ValueError: If the config does not have sync to Nautobot enabled.
+            ValueError: If the config has *Sync to Nautobot* or *Enabled for Sync Job* turned off. A scheduled or REST
+                API run can use such a config, because only the job form hides it.
         """
         self.dryrun = kwargs.get("dryrun")
         self.debug = kwargs.get("debug")
         self.cluster_filters = kwargs.get("cluster_filters")
         self.config = kwargs.get("config")
         if not self.config.enable_sync_to_nautobot:
-            self.logger.error("Can't run sync to Nautobot, provided config does not have it enabled.")
+            self.logger.error("Config %s has Sync to Nautobot turned off. Turn it on to run the sync.", self.config)
             raise ValueError("Config not enabled for sync to Nautobot.")
+        if not self.config.job_enabled:
+            self.logger.error(
+                "Config %s is not enabled for the sync job. Turn on Enabled for Sync Job on the config to run it.",
+                self.config,
+            )
+            raise ValueError("Config not enabled for the sync job.")
         options = (
             f"`Debug`: {self.debug}, `Dry Run`: {self.dryrun}, `Sync LXC`: {self.config.sync_lxc}, "
             f"`Sync Nodes as Devices`: {self.config.sync_nodes_as_devices}, "

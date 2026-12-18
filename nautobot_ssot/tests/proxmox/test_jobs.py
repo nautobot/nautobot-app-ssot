@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from django.urls import reverse
 from nautobot.apps.testing import TestCase
-from nautobot.extras.models import JobResult
+from nautobot.extras.models import JobResult, SecretsGroupAssociation
 from nautobot.extras.secrets.exceptions import SecretValueNotFoundError
 
 from nautobot_ssot.integrations.proxmox import jobs
@@ -32,6 +32,7 @@ def _mock_app_config(**overrides):
     app_config.sync_nodes_as_devices = True
     app_config.sync_proxmox_tags = True
     app_config.enable_sync_to_nautobot = True
+    app_config.job_enabled = True
     for key, value in overrides.items():
         setattr(app_config, key, value)
     return app_config
@@ -121,6 +122,31 @@ class TestProxmoxDataSourceJob(TestCase):
         self.assertIn('Undefined environment variable "TOKEN_ID"!', job.logger.error.call_args.args)
         mock_client_cls.assert_not_called()
 
+    def test_load_source_adapter_reports_broken_integration(self):
+        """A missing Secrets Group or REST association stops the job with a clear error instead of a traceback."""
+        cases = (
+            ("secrets_group", None, "has no Secrets Group"),
+            ("association", SecretsGroupAssociation.DoesNotExist(), "has no REST Username (Token ID) or REST Token"),
+        )
+        for name, problem, message in cases:
+            with self.subTest(name):
+                job = jobs.ProxmoxDataSource()
+                job.logger = MagicMock()
+                job.config = _mock_app_config()
+                if name == "secrets_group":
+                    job.config.proxmox_instance.secrets_group = problem
+                else:
+                    job.config.proxmox_instance.secrets_group.get_secret_value.side_effect = problem
+                job.debug = False
+                job.cluster_filters = []
+
+                with patch.object(jobs, "ProxmoxClient") as mock_client_cls:
+                    with self.assertRaises(ValueError) as ctx:
+                        job.load_source_adapter()
+                self.assertEqual(str(ctx.exception), "Proxmox VE API token could not be read.")
+                self.assertIn(message, job.logger.error.call_args.args[0])
+                mock_client_cls.assert_not_called()
+
     def test_load_source_adapter_warns_about_certificate(self):
         """The job log warns when certificate verification is off and when the certificate fails verification."""
         job = jobs.ProxmoxDataSource()
@@ -139,12 +165,21 @@ class TestProxmoxDataSourceJob(TestCase):
         self.assertIn("SSL certificate verification is off", warnings[0])
         self.assertIn("could not be verified", warnings[1])
 
-    def test_run_raises_when_sync_to_nautobot_disabled(self):
-        """run() raises ValueError when the selected config has sync-to-Nautobot disabled."""
-        job = jobs.ProxmoxDataSource()
-        job.job_result = JobResult.objects.create(name="fake job", task_name="fake job", worker="default")
-        config = _mock_app_config(enable_sync_to_nautobot=False)
+    def test_run_raises_when_config_switch_is_off(self):
+        """A config with *Sync to Nautobot* or *Enabled for Sync Job* turned off stops the job before it connects."""
+        cases = (
+            ("enable_sync_to_nautobot", "Config not enabled for sync to Nautobot.", "has Sync to Nautobot turned off"),
+            ("job_enabled", "Config not enabled for the sync job.", "is not enabled for the sync job"),
+        )
+        for field_name, error, message in cases:
+            with self.subTest(field_name):
+                job = jobs.ProxmoxDataSource()
+                job.logger = MagicMock()
+                config = _mock_app_config(**{field_name: False})
 
-        with self.assertRaises(ValueError) as ctx:
-            job.run(debug=False, config=config, cluster_filters=[], dryrun=True)
-        self.assertEqual(str(ctx.exception), "Config not enabled for sync to Nautobot.")
+                with patch.object(jobs.ProxmoxDataSource, "load_source_adapter") as load_source_adapter:
+                    with self.assertRaises(ValueError) as ctx:
+                        job.run(debug=False, config=config, cluster_filters=[], dryrun=True)
+                self.assertEqual(str(ctx.exception), error)
+                self.assertIn(message, job.logger.error.call_args.args[0])
+                load_source_adapter.assert_not_called()

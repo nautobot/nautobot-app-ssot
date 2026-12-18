@@ -5,15 +5,16 @@
 #  pylint: disable=too-many-locals
 import ipaddress
 import re
+from collections import defaultdict
 from typing import Callable, Dict, Iterable, List, Optional, Tuple, Union
 
 from diffsync import Adapter
 from nautobot.dcim.choices import InterfaceTypeChoices
+from nautobot.virtualization.models import VirtualMachine
 
 from nautobot_ssot.integrations.proxmox.choices import PrimaryIpSortByChoices
 from nautobot_ssot.integrations.proxmox.constants import (
     ACTIVE_STATUS_NAME,
-    NETWORK_PREFIX_TYPE,
     NODE_INTERFACE_TYPE_MAP,
     get_ssot_tag_name,
 )
@@ -27,6 +28,7 @@ from nautobot_ssot.integrations.proxmox.diffsync.models.proxmox import (
     TagModel,
     VirtualMachineModel,
     VMInterfaceModel,
+    config_vm_filter,
     device_interface_sort_key,
     vm_interface_sort_key,
 )
@@ -146,7 +148,7 @@ class ProxmoxDiffSync(Adapter):
     ip_address = IPAddressModel
     prefix = PrefixModel
 
-    top_level = ["tag", "prefix", "clustergroup", "device", "virtual_machine", "ip_address"]
+    top_level = ["tag", "prefix", "clustergroup", "cluster", "device", "virtual_machine", "ip_address"]
 
     def __init__(self, *args, job=None, sync=None, client, config, cluster_filters, **kwargs):
         """Initialize the ProxmoxDiffSync.
@@ -164,6 +166,9 @@ class ProxmoxDiffSync(Adapter):
         self.client = client
         self.config = config
         self.cluster_filters = cluster_filters
+        # Set to `False` when the config's cluster is not in the Cluster Filters, or when Proxmox VE returns no VMs
+        # while Nautobot has some. The Nautobot adapter then loads no VMs, so the sync doesn't change them.
+        self.vms_in_scope = True
         self.ip_address_map = {}
         # Proxmox node name -> Device name.
         self.node_device_map = {}
@@ -191,17 +196,8 @@ class ProxmoxDiffSync(Adapter):
         else:
             self.cluster_name = self.config.default_cluster_name
 
-        clustergroup_name = self.config.default_clustergroup_name
-        diffsync_clustergroup, _ = self.get_or_instantiate(self.clustergroup, {"name": clustergroup_name})
-        diffsync_cluster, _ = self.get_or_instantiate(
-            self.cluster,
-            {"name": self.cluster_name},
-            {
-                "cluster_type__name": self.config.default_cluster_type.name,
-                "cluster_group__name": clustergroup_name,
-            },
-        )
-        diffsync_clustergroup.add_child(diffsync_cluster)
+        self.get_or_instantiate(self.clustergroup, {"name": self.config.default_clustergroup_name})
+        self.get_or_instantiate(self.cluster, {"name": self.cluster_name})
 
     def load_nodes(self) -> None:
         """Load Proxmox VE nodes as Nautobot Devices."""
@@ -361,28 +357,36 @@ class ProxmoxDiffSync(Adapter):
             for raw_tag in re.split(r"[;,]", resource["tags"]):
                 raw_tag = raw_tag.strip()
                 if raw_tag:
-                    self.get_or_instantiate(self.tag, {"name": raw_tag}, {"proxmox_tag": True})
+                    self.get_or_instantiate(self.tag, {"name": raw_tag})
                     tags.append({"name": raw_tag})
         return sorted(tags, key=lambda item: item["name"].lower())
 
     def load_virtual_machines(self) -> None:
         """Load QEMU VMs (and LXC containers if enabled) from /cluster/resources."""
         if self.cluster_filters and self.cluster_name not in {cluster.name for cluster in self.cluster_filters}:
+            self.vms_in_scope = False
             self.job.logger.info(f"Cluster '{self.cluster_name}' is not in the selected Cluster Filters, skipping VMs.")
             return
-        resources = self.client.get_resources(resource_type="vm")
-        vm_names = set()
+        all_resources = self.client.get_resources(resource_type="vm")
+        if not all_resources:
+            nautobot_vm_count = self._count_config_vms()
+            if nautobot_vm_count:
+                # An API token without VM permissions gets an empty list rather than an error.
+                self.vms_in_scope = False
+                self.job.logger.error(
+                    "Proxmox VE returned no Virtual Machines, but Nautobot has %s for this config. Virtual Machines "
+                    "were not changed. Check that the API token has the VM.Audit permission. If the cluster really "
+                    "has no Virtual Machines, delete them in Nautobot.",
+                    nautobot_vm_count,
+                )
+                return
+        resources = [resource for resource in all_resources if self._is_vm(resource)]
+        duplicate_names = self._duplicate_vm_names(resources)
         for resource in resources:
-            resource_type = resource.get("type")
-            if resource_type == "lxc" and not self.config.sync_lxc:
+            name = self._vm_name(resource)
+            if name in duplicate_names:
+                self.skipped_vmids.add(resource.get("vmid"))
                 continue
-            if resource_type not in ("qemu", "lxc"):
-                continue
-            if resource.get("template"):
-                self.job.log_debug(message=f"Skipping template {resource.get('name')}.")
-                continue
-
-            name = resource.get("name") or f"{resource_type}-{resource.get('vmid')}"
             node = resource.get("node")
             status_key = resource.get("status", "stopped")
             status_name = self.config.default_vm_status_map.get(status_key)
@@ -398,12 +402,6 @@ class ProxmoxDiffSync(Adapter):
                     "Unable to read config for %s on node %s, skipping: %s", name, node, self.client.last_error
                 )
                 self.skipped_vmids.add(resource.get("vmid"))
-                continue
-
-            if name in vm_names:
-                self.job.logger.warning(
-                    f"Duplicate Virtual Machine name '{name}' in cluster '{self.cluster_name}'. Skipping duplicate."
-                )
                 continue
 
             attrs = {
@@ -429,9 +427,78 @@ class ProxmoxDiffSync(Adapter):
                     f"Virtual Machine '{name}' has the same key as another VM ({vm_key}), skipping."
                 )
                 continue
-            vm_names.add(name)
 
             self.load_vm_interfaces(resource, vm_config, diffsync_vm)
+
+    def _count_config_vms(self) -> int:
+        """Return the number of Virtual Machines in Nautobot that this config syncs.
+
+        Returns:
+            int: The number of the config's VMs.
+        """
+        return VirtualMachine.objects.filter(**config_vm_filter(self.config)).count()
+
+    def _is_vm(self, resource: dict) -> bool:
+        """Return whether a `/cluster/resources` entry is a QEMU VM or LXC container that the config syncs.
+
+        Templates, and LXC containers when *Sync LXC* is disabled, are not synced. The VMIDs of skipped containers
+        are added to `skipped_vmids`. The Nautobot adapter doesn't load those VMIDs, so the sync doesn't change the
+        containers that are already in Nautobot.
+
+        Args:
+            resource (dict): An entry from `/cluster/resources`.
+
+        Returns:
+            bool: `True` if the entry is synced.
+        """
+        resource_type = resource.get("type")
+        if resource_type not in ("qemu", "lxc"):
+            return False
+        if resource_type == "lxc" and not self.config.sync_lxc:
+            self.skipped_vmids.add(resource.get("vmid"))
+            return False
+        if resource.get("template"):
+            self.job.log_debug(message=f"Skipping template {resource.get('name')}.")
+            return False
+        return True
+
+    @staticmethod
+    def _vm_name(resource: dict) -> str:
+        """Return the Nautobot name of a VM: its Proxmox VE name, or `<type>-<vmid>` when it has none.
+
+        Args:
+            resource (dict): An entry from `/cluster/resources`.
+
+        Returns:
+            str: The VM name.
+        """
+        return resource.get("name") or f"{resource.get('type')}-{resource.get('vmid')}"
+
+    def _duplicate_vm_names(self, resources: List[dict]) -> set:
+        """Return the names that more than one VM has, and log a warning for each.
+
+        VMs with a duplicated name are not synced, so the sync does not choose between them by the order that
+        Proxmox VE lists them in.
+
+        Args:
+            resources (List[dict]): The synced entries from `/cluster/resources`.
+
+        Returns:
+            set: The duplicated names.
+        """
+        vmids_by_name = defaultdict(list)
+        for resource in resources:
+            vmids_by_name[self._vm_name(resource)].append(resource.get("vmid"))
+        duplicates = {name: vmids for name, vmids in vmids_by_name.items() if len(vmids) > 1}
+        for name, vmids in duplicates.items():
+            self.job.logger.warning(
+                "Virtual Machines %s in cluster '%s' have the same name '%s'. They are not synced, and their "
+                "records in Nautobot are not changed, until each of them has a unique name in Proxmox VE.",
+                ", ".join(str(vmid) for vmid in sorted(vmids)),
+                self.cluster_name,
+                name,
+            )
+        return set(duplicates)
 
     def _get_vm_config(self, resource: dict) -> Optional[dict]:
         """Return a VM's QEMU or LXC config.
@@ -514,7 +581,7 @@ class ProxmoxDiffSync(Adapter):
             parts = parse_net_config(value)
             mac = mac_from_net_parts(parts)
             diffsync_interface = self._instantiate_interface(get_name(key, parts), mac, diffsync_vm)
-            assignment = {"name": diffsync_interface.name, "virtual_machine__name": diffsync_vm.name}
+            assignment = {"name": diffsync_interface.name, "vm_key": diffsync_vm.vm_key}
 
             for host, prefix_length in get_ip_pairs(key, parts, mac):
                 ipv4, ipv6 = self._record_ip(
@@ -616,7 +683,6 @@ class ProxmoxDiffSync(Adapter):
                 "prefix_length": int(prefix_length),
                 "namespace__name": namespace_name,
             },
-            {"type": NETWORK_PREFIX_TYPE, "status__name": ACTIVE_STATUS_NAME},
         )
 
         ip_info = self.ip_address_map.setdefault(

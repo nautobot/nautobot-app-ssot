@@ -2,6 +2,7 @@
 
 import urllib.parse
 
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
@@ -13,6 +14,7 @@ except ImportError:
 
 from nautobot.core.models.generics import PrimaryModel
 from nautobot.dcim.choices import InterfaceTypeChoices
+from nautobot.dcim.models import Device
 from nautobot.extras.choices import (
     SecretsGroupAccessTypeChoices,
     SecretsGroupSecretTypeChoices,
@@ -20,7 +22,8 @@ from nautobot.extras.choices import (
 from nautobot.extras.models import SecretsGroupAssociation
 from nautobot.extras.models.statuses import Status
 from nautobot.extras.secrets.exceptions import SecretError
-from nautobot.ipam.models import get_default_namespace_pk
+from nautobot.ipam.models import IPAddress, get_default_namespace_pk
+from nautobot.virtualization.models import VirtualMachine
 
 from nautobot_ssot.integrations.proxmox.choices import PrimaryIpSortByChoices
 from nautobot_ssot.integrations.proxmox.constants import NODE_INTERFACE_TYPE_MAP
@@ -55,7 +58,7 @@ def _get_default_ip_status_map():
     Returns:
         dict[str, str]: IP status to Nautobot Status name.
     """
-    return {"PREFERRED": "Active", "UNKNOWN": "Reserved", "REMOVED": "Deprecated"}
+    return {"PREFERRED": "Active", "REMOVED": "Deprecated"}
 
 
 def _get_default_node_interface_type_map():
@@ -67,21 +70,30 @@ def _get_default_node_interface_type_map():
     return dict(NODE_INTERFACE_TYPE_MAP)
 
 
-def _validate_status_name(field_name, key, value):
-    """Check that a status map value matches the name of an existing Status.
+def _validate_status_name(field_name, key, value, model):
+    """Check that a status map value names an existing Status that can be used on `model`.
 
     Args:
         field_name (str): Model field being validated, used as the error key.
         key (str): Map key the value belongs to.
         value (str): Status name to look up.
+        model (Type[Model]): The model the status is set on, such as `VirtualMachine` or `IPAddress`.
 
     Raises:
-        ValidationError: If the value is not a string or no Status has that name.
+        ValidationError: If the value is not a string, no Status has that name, or the Status is not enabled for
+            `model`.
     """
     if not isinstance(value, str):
         raise ValidationError({field_name: f"Value of '{key}' must be a string."})
     if not Status.objects.filter(name=value).exists():
         raise ValidationError({field_name: f"No existing status found for '{value}'."})
+    if not Status.objects.get_for_model(model).filter(name=value).exists():
+        raise ValidationError(
+            {
+                field_name: f"Status '{value}' is not enabled for {model._meta.verbose_name_plural}. Add "
+                f"{model._meta.verbose_name} to its Content Types, or choose another status."
+            }
+        )
 
 
 class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
@@ -130,10 +142,10 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         blank=True,
         related_name="+",
         verbose_name="SSoT Tag",
-        help_text="Tag applied to every object synced from Proxmox VE, for visibility in the "
-        "Nautobot UI. Purely cosmetic — this integration identifies which objects it manages via "
-        "the 'last_synced_from_proxmox_on' custom field, not this tag. If another integration "
-        "deletes this tag, the next Proxmox VE sync recreates it automatically.",
+        help_text="Tag applied to every object synced from Proxmox VE, for visibility in the Nautobot UI. It does "
+        "not affect which objects this integration manages; that is decided by the 'last_synced_from_proxmox_on' "
+        "custom field. If the tag is deleted, this field is cleared and the sync applies the built-in "
+        "'SSoT Synced from Proxmox' tag.",
     )
     default_vm_status_map = models.JSONField(default=_get_default_vm_status_map, encoder=DjangoJSONEncoder)
     default_ip_status_map = models.JSONField(default=_get_default_ip_status_map, encoder=DjangoJSONEncoder, blank=True)
@@ -152,7 +164,7 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
     default_ignore_link_local = models.BooleanField(
         default=True,
         verbose_name="Ignore Link Local",
-        help_text="Determine whether link-local (and APIPA) addresses on Virtual Machine interfaces should be ignored.",
+        help_text="Ignore link-local (and APIPA) addresses on Virtual Machine and node interfaces.",
     )
     job_enabled = models.BooleanField(
         default=False,
@@ -246,7 +258,7 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
             raise ValidationError({"default_vm_status_map": "Virtual Machine status map must not be empty."})
 
         for key, value in self.default_vm_status_map.items():
-            _validate_status_name("default_vm_status_map", key, value)
+            _validate_status_name("default_vm_status_map", key, value, VirtualMachine)
 
     def _clean_default_ip_status_map(self):
         """Validate the default_ip_status_map field.
@@ -257,14 +269,14 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         if not isinstance(self.default_ip_status_map, dict):
             raise ValidationError({"default_ip_status_map": "IP status map must be a dict."})
 
-        required_keys = {"PREFERRED", "UNKNOWN", "REMOVED"}
+        required_keys = {"PREFERRED", "REMOVED"}
         if set(self.default_ip_status_map) != required_keys:
             raise ValidationError(
                 {"default_ip_status_map": f"IP status map keys must be exactly: {', '.join(sorted(required_keys))}."}
             )
 
         for key, value in self.default_ip_status_map.items():
-            _validate_status_name("default_ip_status_map", key, value)
+            _validate_status_name("default_ip_status_map", key, value, IPAddress)
 
     def _clean_default_node_interface_type_map(self):
         """Validate the default_node_interface_type_map field.
@@ -289,7 +301,8 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
                         f"Allowed keys: {', '.join(sorted(allowed_keys))}."
                     }
                 )
-            if value not in valid_types:
+            # A list or object value can't be looked up in a set, so the type is checked first.
+            if not isinstance(value, str) or value not in valid_types:
                 raise ValidationError(
                     {"default_node_interface_type_map": f"'{value}' is not a valid Nautobot interface type."}
                 )
@@ -343,6 +356,17 @@ class SSOTProxmoxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         if self.sync_nodes_as_devices and not self.default_location_id:
             raise ValidationError(
                 {"default_location": "A Default Location is required when Sync Nodes as Devices is on."}
+            )
+        device_ct = ContentType.objects.get_for_model(Device)
+        if (
+            self.sync_nodes_as_devices
+            and not self.default_location.location_type.content_types.filter(pk=device_ct.pk).exists()
+        ):
+            raise ValidationError(
+                {
+                    "default_location": f"The Location Type of '{self.default_location}' doesn't allow Devices. "
+                    "Choose a Location whose type allows Devices, or turn off Sync Nodes as Devices."
+                }
             )
         self._clean_default_vm_status_map()
         self._clean_default_ip_status_map()
