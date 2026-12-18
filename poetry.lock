@@ -7207,6 +7207,19 @@ files = [
 ]
 
 [[package]]
+name = "proxmoxer"
+version = "2.3.0"
+description = "Python Wrapper for the Proxmox 2.x API (HTTP and SSH)"
+optional = true
+python-versions = "*"
+groups = ["main"]
+markers = "extra == \"all\" or extra == \"proxmox\""
+files = [
+    {file = "proxmoxer-2.3.0-py3-none-any.whl", hash = "sha256:1c03445e95cf9c53b6e50614dbaf561e0e1eb3ec878cf45ddde4bc4421c56743"},
+    {file = "proxmoxer-2.3.0.tar.gz", hash = "sha256:0b0b2067187af1fc6d4257a46ac68c8fd79cc25d2813637cdae7a9a98fbfd11f"},
+]
+
+[[package]]
 name = "psycopg2-binary"
 version = "2.9.13"
 description = "psycopg2 - Python-PostgreSQL Database Adapter"
@@ -10481,7 +10494,7 @@ propcache = ">=0.2.1"
 
 [extras]
 aci = ["PyYAML"]
-all = ["Jinja2", "PyYAML", "cisco-sdwan", "cloudvision", "cvprac", "dnacentersdk", "dnspython", "ijson", "ipfabric", "meraki", "meraki", "nautobot-device-lifecycle-mgmt", "netutils", "oauthlib", "python-magic", "pytz", "requests", "requests-oauthlib", "six", "slurpit-sdk", "urllib3"]
+all = ["Jinja2", "PyYAML", "cisco-sdwan", "cloudvision", "cvprac", "dnacentersdk", "dnspython", "ijson", "ipfabric", "meraki", "meraki", "nautobot-device-lifecycle-mgmt", "netutils", "oauthlib", "proxmoxer", "python-magic", "pytz", "requests", "requests-oauthlib", "six", "slurpit-sdk", "urllib3"]
 aristacv = ["cloudvision", "cvprac"]
 bootstrap = []
 cisco-sdwan = ["cisco-sdwan"]
@@ -10492,6 +10505,7 @@ infoblox = ["dnspython"]
 ipfabric = ["httpx", "ipfabric", "netutils"]
 meraki = ["meraki", "meraki"]
 nautobot-device-lifecycle-mgmt = ["nautobot-device-lifecycle-mgmt"]
+proxmox = ["proxmoxer"]
 pysnow = ["ijson", "oauthlib", "python-magic", "pytz", "requests", "requests-oauthlib", "six"]
 servicenow = ["Jinja2", "PyYAML", "ijson", "oauthlib", "python-magic", "pytz", "requests", "requests-oauthlib", "six"]
 slurpit = ["slurpit-sdk"]
@@ -10499,4 +10513,4 @@ slurpit = ["slurpit-sdk"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.15"
-content-hash = "36e0ee924661fe35ed3ef62770ab4f2d99cdf244d690e1fcdb76cd5e70e57a72"
+content-hash = "846cce676d09fc11aa3f09a3e54e99125eb5b3024595a7426aa2784b02ee5ada"
