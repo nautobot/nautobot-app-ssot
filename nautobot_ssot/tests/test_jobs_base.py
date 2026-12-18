@@ -134,20 +134,28 @@ class TestDataSyncBaseJobStubs(TestCase):
         self.job.source_adapter.diff_to.return_value.summary.assert_called_once_with()
 
     def test_run_restores_the_structlog_configuration(self):
-        """structlog is process-wide, so once `run()` ends DiffSync logs are no longer recorded against its Sync."""
-        before = structlog.get_config()
+        """structlog is process-wide, so once `run()` ends DiffSync logs are no longer recorded against that job's Sync."""
         self.job.job_result = JobResult.objects.create(name="structlog", task_name="structlog", worker="default")
         first_processor_during_sync = []
+        for sync_fails in (False, True):
+            with self.subTest(sync_fails=sync_fails):
+                before = structlog.get_config()
+                first_processor_during_sync.clear()
 
-        def failing_sync_data(_memory_profiling):
-            first_processor_during_sync.append(structlog.get_config()["processors"][0])
-            raise RuntimeError("sync failed")
+                def sync_data(_memory_profiling, sync_fails=sync_fails):
+                    first_processor_during_sync.append(structlog.get_config()["processors"][0])
+                    if sync_fails:
+                        raise RuntimeError("sync failed")
 
-        with patch.object(self.job, "sync_data", side_effect=failing_sync_data), self.assertRaises(RuntimeError):
-            self.job.run(dryrun=True, memory_profiling=False)
-        # While syncing, DiffSync's log lines go to this job.
-        self.assertIs(first_processor_during_sync[0].__self__, self.job)
-        self.assertEqual(structlog.get_config(), before)
+                with patch.object(self.job, "sync_data", side_effect=sync_data):
+                    if sync_fails:
+                        with self.assertRaises(RuntimeError):
+                            self.job.run(dryrun=True, memory_profiling=False)
+                    else:
+                        self.job.run(dryrun=True, memory_profiling=False)
+                # While syncing, DiffSync's log lines go to this job.
+                self.assertIs(first_processor_during_sync[0].__self__, self.job)
+                self.assertEqual(structlog.get_config(), before)
 
     def test_lookup_object_returns_none(self):
         """The base lookup_object helper returns None."""

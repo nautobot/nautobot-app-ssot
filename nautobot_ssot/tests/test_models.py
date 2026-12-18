@@ -2,6 +2,7 @@
 
 import datetime
 import uuid
+from unittest.mock import patch
 
 from django.utils.timezone import now
 from nautobot.apps.testing import TestCase
@@ -39,16 +40,22 @@ class SyncTestCase(TestCase):
         """Test the duration property."""
         # Hasn't started yet, so no applicable duration
         self.assertEqual(self.source_sync.duration, datetime.timedelta())
-        self.source_sync.start_time = now() - datetime.timedelta(minutes=5)
+        self.source_sync.start_time = now() - datetime.timedelta(minutes=10)
         # Started, with no JobResult yet, so the duration runs up to now
-        self.assertGreaterEqual(self.source_sync.duration, datetime.timedelta(minutes=5))
+        with patch(
+            "nautobot_ssot.models.now", return_value=self.source_sync.start_time + datetime.timedelta(minutes=5)
+        ):
+            self.assertEqual(self.source_sync.duration, datetime.timedelta(minutes=5))
         self.source_sync.job_result = JobResult(
             name="ExampleDataSource",
             task_name="nautobot_ssot.jobs.examples.ExampleDataSource",
             worker="default",
         )
-        # Still running, so the duration runs up to now
-        self.assertGreaterEqual(self.source_sync.duration, datetime.timedelta(minutes=5))
+        # Still running, so the duration keeps growing up to now
+        with patch(
+            "nautobot_ssot.models.now", return_value=self.source_sync.start_time + datetime.timedelta(minutes=7)
+        ):
+            self.assertEqual(self.source_sync.duration, datetime.timedelta(minutes=7))
         # Completed, so the duration ends when the JobResult finished
         self.source_sync.job_result.set_status(JobResultStatusChoices.STATUS_SUCCESS)
         self.assertEqual(self.source_sync.duration, self.source_sync.job_result.date_done - self.source_sync.start_time)
