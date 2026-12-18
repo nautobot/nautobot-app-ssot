@@ -1,0 +1,5 @@
+Fixed the example Data Source Job failing with a TypeError, instead of reporting the problem, when the chosen External Integration has no Secrets Group.
+Fixed the example Data Target Job writing to the local Nautobot database when it creates, updates or deletes a Location, Tenant or Prefix on the remote Nautobot.
+Fixed the example Data Target Job sending Prefix updates and deletions to the remote Nautobot's Locations endpoint.
+Fixed the example Jobs never finding the local Prefix a sync log entry refers to.
+Fixed the Namespace data mapping of the example Data Target Job linking to the Prefix list.
