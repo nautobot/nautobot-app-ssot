@@ -31,7 +31,6 @@ class BootstrapDataSource(DataSource):
 
         name = "Bootstrap to Nautobot"
         data_source = "Bootstrap"
-        data_target = "Nautobot"
         description = "Sync information from Bootstrap to Nautobot"
 
     @classmethod
@@ -134,7 +133,6 @@ class BootstrapDataTarget(DataTarget):
         """Meta data for Bootstrap."""
 
         name = "Nautobot to Bootstrap"
-        data_source = "Nautobot"
         data_target = "Bootstrap"
         description = "Sync information from Nautobot to bootstrap"
 

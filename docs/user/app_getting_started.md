@@ -47,6 +47,12 @@ PLUGINS_CONFIG = {
 }
 ```
 
+### Custom branding
+
+If your Nautobot uses [custom branding](https://docs.nautobot.com/projects/core/en/stable/user-guide/administration/configuration/settings/#branding_title), the App shows Nautobot under the name `BRANDING_TITLE` sets, and with the logo `BRANDING_FILEPATHS` sets for `logo`. This covers the source or target of every Data Source and Data Target Job, on the job's page and in the Sync history.
+
+Syncs run before the branding was set still show the name `Nautobot`. Job names, such as `IPFabric ⟹ Nautobot`, are not changed.
+
 ## What are the next steps?
 
 You can check out the [Use Cases](app_use_cases.md) section for more examples.

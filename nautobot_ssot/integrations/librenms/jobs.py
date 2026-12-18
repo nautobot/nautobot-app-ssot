@@ -41,6 +41,7 @@ from nautobot_ssot.integrations.librenms.platform_consolidation import (
 from nautobot_ssot.integrations.librenms.utils.librenms import LibreNMSApi
 from nautobot_ssot.jobs.base import DataMapping, DataSource, DataTarget
 from nautobot_ssot.models import Sync
+from nautobot_ssot.utils.branding import nautobot_name
 
 name = "LibreNMS SSoT"  # pylint: disable=invalid-name
 
@@ -134,7 +135,6 @@ class LibrenmsDataSource(DataSource):  # pylint: disable=too-many-instance-attri
 
         name = "LibreNMS to Nautobot"
         data_source = "LibreNMS"
-        data_target = "Nautobot"
         description = "Sync information from LibreNMS to Nautobot"
         data_source_icon = static("nautobot_ssot_librenms/librenms.svg")
         has_sensitive_variables = False
@@ -277,7 +277,6 @@ class LibrenmsDataTarget(DataTarget):  # pylint: disable=too-many-instance-attri
         """Meta data for LibreNMS."""
 
         name = "Nautobot to LibreNMS"
-        data_source = "Nautobot"
         data_target = "LibreNMS"
         description = "Sync information from Nautobot to LibreNMS"
         data_target_icon = static("nautobot_ssot_librenms/librenms.svg")
@@ -492,8 +491,8 @@ class LibrenmsPlatformConsolidation(Job):  # pylint: disable=too-many-instance-a
     def _record_sync(self, consolidator, dry_run: bool, started):
         """Store the plan as a Sync record so it appears in SSoT Sync History with a diff view."""
         sync = Sync.objects.create(
-            source="Nautobot",
-            target="Nautobot",
+            source=nautobot_name(),
+            target=nautobot_name(),
             start_time=started,
             dry_run=dry_run,
             diff=consolidator.as_diff(),

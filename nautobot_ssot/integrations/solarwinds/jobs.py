@@ -108,7 +108,6 @@ class SolarWindsDataSource(DataSource):  # pylint: disable=too-many-instance-att
 
         name = "SolarWinds to Nautobot"
         data_source = "SolarWinds"
-        data_target = "Nautobot"
         description = "Sync information from SolarWinds to Nautobot"
         has_sensitive_variables = False
         field_order = [

@@ -66,7 +66,6 @@ class CitrixAdmDataSource(DataSource, Job):  # pylint: disable=too-many-instance
 
         name = "Citrix ADM to Nautobot"
         data_source = "Citrix ADM"
-        data_target = "Nautobot"
         data_source_icon = static("nautobot_ssot_citrix_adm/citrix_logo.png")
         description = "Sync information from Citrix ADM to Nautobot"
         field_order = [
@@ -159,7 +158,6 @@ class CitrixAdmDataTarget(DataTarget, Job):
         """Meta data for Citrix ADM."""
 
         name = "Nautobot to Citrix ADM"
-        data_source = "Nautobot"
         data_target = "Citrix ADM"
         description = "Sync information from Nautobot to Citrix ADM"
 
