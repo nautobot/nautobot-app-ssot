@@ -15,6 +15,9 @@ from nautobot_ssot.models import Sync
 from nautobot_ssot.tests.utils.job_helpers import get_test_job_model
 from nautobot_ssot.utils.branding import is_nautobot, nautobot_logo, nautobot_name
 
+# The stock logo's file type depends on the Nautobot release, `.png` before 3.3 and `.svg` from 3.3 on.
+STOCK_LOGO = "img/nautobot_logo."
+
 BRANDED = override_settings(BRANDING_TITLE="Acme NSoT", BRANDING_FILEPATHS={"logo": "branding/acme_logo.png"})
 
 
@@ -23,7 +26,7 @@ class TestWithoutBranding(TestCase):
 
     def test_nautobot_keeps_its_name_and_logo(self):
         self.assertEqual(nautobot_name(), "Nautobot")
-        self.assertIn("img/nautobot_logo.png", nautobot_logo())
+        self.assertIn(STOCK_LOGO, nautobot_logo())
 
     def test_jobs_name_nautobot(self):
         for name, icon in (
@@ -32,7 +35,7 @@ class TestWithoutBranding(TestCase):
         ):
             with self.subTest(name=name):
                 self.assertEqual(name, "Nautobot")
-                self.assertIn("img/nautobot_logo.png", icon)
+                self.assertIn(STOCK_LOGO, icon)
 
 
 @BRANDED
