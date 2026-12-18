@@ -974,13 +974,21 @@ class TestInfobloxAdapterIPAddressLoadErrors(unittest.TestCase):
 
     def test_infoblox_error_stops_the_load(self):
         errors = [HTTPError("500 Server Error"), JSONDecodeError("Expecting value", "<html>", 0)]
-        for method in ("get_all_ipv4address_networks", "get_all_records_by_type"):
+        failing_fetches = ("ipv4address", "record:a", "record:host", "record:ptr", "fixedaddress")
+        for failing in failing_fetches:
             for error in errors:
-                with self.subTest(method=method, error=type(error).__name__):
+                with self.subTest(fetch=failing, error=type(error).__name__):
+
+                    def get_records(record_type, *_args, failing=failing, error=error, **_kwargs):
+                        if record_type == failing:
+                            raise error
+                        return {}
+
                     conn = unittest.mock.Mock()
                     conn.get_all_ipv4address_networks.return_value = []
-                    conn.get_all_records_by_type.return_value = {}
-                    getattr(conn, method).side_effect = error
+                    if failing == "ipv4address":
+                        conn.get_all_ipv4address_networks.side_effect = error
+                    conn.get_all_records_by_type.side_effect = get_records
                     adapter = InfobloxAdapter(
                         job=unittest.mock.Mock(),
                         sync=unittest.mock.Mock(),
@@ -989,3 +997,4 @@ class TestInfobloxAdapterIPAddressLoadErrors(unittest.TestCase):
                     )
                     with self.assertRaises(AdapterLoadException):
                         adapter.load_ipaddresses(network_view_to_namespace_map={"default": "Global"})
+                    adapter.job.logger.error.assert_called_once()

@@ -155,8 +155,8 @@ class TestInfobloxTest(unittest.TestCase):
 
         self.assertEqual(resp, mock_response[0])
 
-    def test_get_all_ipv4_address_networks_failed(self):
-        """Test get_all_ipv4_address_networks raises on an HTTP error or a non-JSON body, batched and paged."""
+    def test_get_all_ipv4_address_networks_failure_raises(self):
+        """Test get_all_ipv4_address_networks raises on an HTTP error or a non-JSON body, for batched and paged requests."""
         # A /31 is fetched in a batched POST; a prefix over 1000 hosts is fetched with a paged GET.
         for mock_prefix, method, mock_uri in (
             ("10.220.0.100/31", "POST", "request"),
@@ -170,6 +170,21 @@ class TestInfobloxTest(unittest.TestCase):
                     req.register_uri(method, f"{LOCALHOST}/{mock_uri}", **response)
                     with self.assertRaises(error):
                         self.infoblox_client.get_all_ipv4address_networks([(mock_prefix, "default")])
+
+    def test_get_all_ipv4_address_networks_later_failure_raises(self):
+        """Test get_all_ipv4_address_networks raises when a later page or a later batch fails."""
+        first_page = {"json": {"result": [], "next_page_id": "page2"}}
+        with self.subTest("later page"), requests_mock.Mocker() as req:
+            req.get(f"{LOCALHOST}/ipv4address", [first_page, {"json": "", "status_code": 500}])
+            with self.assertRaises(HTTPError):
+                self.infoblox_client.get_all_ipv4address_networks([("10.0.0.0/16", "default")])
+        # Two /23s (512 hosts each) don't fit in one 1000-host batch, so they are sent in two POSTs.
+        with self.subTest("later batch"), requests_mock.Mocker() as req:
+            req.post(f"{LOCALHOST}/request", [{"json": [[]]}, {"json": "", "status_code": 500}])
+            with self.assertRaises(HTTPError):
+                self.infoblox_client.get_all_ipv4address_networks(
+                    [("10.1.0.0/23", "default"), ("10.2.0.0/23", "default")]
+                )
 
     def test_get_all_ipv4_address_networks_medium_data_success(self):
         """Test get_all_ipv4_address_networks success with medium data set."""

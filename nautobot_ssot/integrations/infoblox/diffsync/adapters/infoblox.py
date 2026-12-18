@@ -292,7 +292,7 @@ class InfobloxAdapter(Adapter):
         """Load InfobloxIPAddress DiffSync model."""
         if self.job.debug:
             self.job.logger.debug("Loading IP addresses from Infoblox.")
-        # An error must stop the load: a partial result would delete the missing objects from Nautobot.
+        # Raise on any Infoblox error. A partial load would make the diff delete the objects that were never loaded.
         try:
             ipaddrs = self.conn.get_all_ipv4address_networks(prefixes=self.subnets)
             # Bulk-fetch all DNS and fixed-address records once before loading.
