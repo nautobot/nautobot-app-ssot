@@ -128,3 +128,8 @@ class TestExtAttrsUpdate(unittest.TestCase):
         definitions = {"region_site": _definition("STRING", name="Region Site")}
         payload = ext_attrs.ext_attrs_update({"region_site": "x"}, {}, definitions, "Region Site", [], Mock(), "pfx")
         self.assertEqual(payload, {})
+
+    def test_location_ext_attr_without_letters_or_digits_skips_the_default_location_ext_attrs(self):
+        definitions = {"site": _definition("STRING", name="Site")}
+        payload = ext_attrs.ext_attrs_update({"site": "x"}, {}, definitions, "!!!", [], Mock(), "pfx")
+        self.assertEqual(payload, {})

@@ -103,7 +103,8 @@ def is_relationship_ext_attr(key: str, location_ext_attr: str) -> bool:
     Uses the same comparison as `process_ext_attrs`, so the two always agree.
     """
     key = key.lower()
-    location_keys = (custom_field_key(location_ext_attr),) if location_ext_attr else DEFAULT_LOCATION_EXT_ATTRS
+    location_key = custom_field_key(location_ext_attr)
+    location_keys = (location_key,) if location_key else DEFAULT_LOCATION_EXT_ATTRS
     return key in location_keys or key in TENANT_EXT_ATTRS or key == "vrf" or "role" in key
 
 
