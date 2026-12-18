@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("nautobot_ssot", "0019_backfill_infoblox_cf_grouping"),
+        ("nautobot_ssot", "0020_ssotvsphereconfig_sync_guest_os"),
     ]
 
     operations = [

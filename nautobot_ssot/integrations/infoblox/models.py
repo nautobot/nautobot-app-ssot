@@ -21,7 +21,7 @@ from nautobot_ssot.integrations.infoblox.choices import (
     InfobloxDeletableModelChoices,
     NautobotDeletableModelChoices,
 )
-from nautobot_ssot.integrations.infoblox.utils.ext_attrs import custom_field_key
+from nautobot_ssot.integrations.infoblox.utils.ext_attrs import TENANT_EXT_ATTRS, custom_field_key
 
 
 def _get_default_sync_filters():
@@ -316,7 +316,7 @@ class SSOTInfobloxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
                     "already used to map to a Nautobot Role.",
                 },
             )
-        reserved = {"vrf": "VRF", "tenant": "Tenant", "dept": "Tenant", "department": "Tenant"}
+        reserved = {"vrf": "VRF", **dict.fromkeys(TENANT_EXT_ATTRS, "Tenant")}
         if location_ext_attr in reserved:
             raise ValidationError(
                 {

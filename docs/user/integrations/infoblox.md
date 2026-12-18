@@ -87,6 +87,7 @@ The sync reads each Extensibility Attribute definition from Infoblox. When it cr
 When **Sync Extensibility Attributes to Infoblox** (`sync_ext_attrs_to_infoblox`) is enabled, the Nautobot ⟹ Infoblox Job writes the Custom Field values of Prefixes to their Infoblox network or network container:
 
 - Only single-value Extensibility Attributes defined in Infoblox are written. The sync doesn't create Extensibility Attribute definitions.
+- Extensibility Attributes whose names give the same Custom Field key, such as `Site Code` and `site-code`, aren't written.
 - An Extensibility Attribute is matched to the Prefix Custom Field whose key is the Extensibility Attribute name in lower case, with spaces and dashes replaced by underscores and other punctuation removed. For example, `Cost Center` matches `cost_center`.
 - Nautobot's value replaces the value in Infoblox, including a value the network inherits from a parent network container. An Extensibility Attribute changed in Infoblox is set back to the Nautobot value, so run the Infoblox ⟹ Nautobot Job first to bring Nautobot up to date.
 - A value is set or changed, never removed. Clearing a Custom Field in Nautobot leaves the Extensibility Attribute in Infoblox.
