@@ -308,6 +308,11 @@ class InterfaceModel(NautobotModel):
     tags: List[TagDict] = []
 
 
+# The remote models below change the remote Nautobot through its REST API. Each one finishes by calling
+# DiffSyncModel's create, update or delete, skipping NautobotModel's, which would write the change to the
+# local Nautobot database.
+
+
 class LocationRemoteModel(LocationModel):
     """Implementation of Location create/update/delete methods for updating remote Nautobot data."""
 
@@ -331,7 +336,7 @@ class LocationRemoteModel(LocationModel):
                 "tags": attrs["tags"] if attrs.get("tags") else [],
             },
         )
-        return super().create(adapter, ids=ids, attrs=attrs)
+        return super(NautobotModel, cls).create(adapter, ids=ids, attrs=attrs)
 
     def update(self, attrs):
         """Update an existing Site record in remote Nautobot.
@@ -352,12 +357,12 @@ class LocationRemoteModel(LocationModel):
         if "tags" in attrs:
             data["tags"] = attrs["tags"] if attrs.get("tags") else []
         self.adapter.patch(f"/api/dcim/locations/{self.pk}/", data)
-        return super().update(attrs)
+        return super(NautobotModel, self).update(attrs)
 
     def delete(self):
         """Delete an existing Site record from remote Nautobot."""
         self.adapter.delete(f"/api/dcim/locations/{self.pk}/")
-        return super().delete()
+        return super(NautobotModel, self).delete()
 
 
 class TenantRemoteModel(TenantModel):
@@ -373,7 +378,7 @@ class TenantRemoteModel(TenantModel):
                 "tags": attrs["tags"] if attrs.get("tags") else [],
             },
         )
-        return super().create(adapter, ids=ids, attrs=attrs)
+        return super(NautobotModel, cls).create(adapter, ids=ids, attrs=attrs)
 
     def update(self, attrs):
         """Updating tenants is not supported because we don't have any attributes."""
@@ -381,12 +386,12 @@ class TenantRemoteModel(TenantModel):
         if "tags" in attrs:
             data["tags"] = attrs["tags"] if attrs.get("tags") else []
         self.adapter.patch(f"/api/tenancy/tenants/{self.pk}/", data)
-        return super().update(attrs)
+        return super(NautobotModel, self).update(attrs)
 
     def delete(self):
         """Delete a Tenant in remote Nautobot."""
         self.adapter.delete(f"/api/tenancy/tenants/{self.pk}/")
-        return super().delete()
+        return super(NautobotModel, self).delete()
 
 
 class PrefixRemoteModel(PrefixModel):
@@ -413,10 +418,10 @@ class PrefixRemoteModel(PrefixModel):
                 "tags": attrs["tags"] if attrs.get("tags") else [],
             },
         )
-        return super().create(adapter, ids=ids, attrs=attrs)
+        return super(NautobotModel, cls).create(adapter, ids=ids, attrs=attrs)
 
     def update(self, attrs):
-        """Update an existing Site record in remote Nautobot.
+        """Update an existing Prefix record in remote Nautobot.
 
         Args:
             attrs (dict): Updated values for this record's _attributes
@@ -428,13 +433,13 @@ class PrefixRemoteModel(PrefixModel):
             data["status"] = attrs["status__name"]
         if "tags" in attrs:
             data["tags"] = attrs["tags"] if attrs.get("tags") else []
-        self.adapter.patch(f"/api/dcim/locations/{self.pk}/", data)
-        return super().update(attrs)
+        self.adapter.patch(f"/api/ipam/prefixes/{self.pk}/", data)
+        return super(NautobotModel, self).update(attrs)
 
     def delete(self):
-        """Delete an existing Site record from remote Nautobot."""
-        self.adapter.delete(f"/api/dcim/locations/{self.pk}/")
-        return super().delete()
+        """Delete an existing Prefix record from remote Nautobot."""
+        self.adapter.delete(f"/api/ipam/prefixes/{self.pk}/")
+        return super(NautobotModel, self).delete()
 
 
 # In a more complex Job, you would probably want to move each DiffSync subclass into a separate Python module.
@@ -942,6 +947,22 @@ class NautobotLocal(NautobotAdapter):
     ]
 
 
+def lookup_example_object(model_name, unique_id):
+    """Return the local Nautobot Prefix or Tenant a DiffSync log entry names, or None.
+
+    DiffSync joins a model's identifiers with `__` to build its unique ID, so a Prefix's is
+    `<network>__<prefix length>__<namespace name>` and a Tenant's is its name.
+    """
+    if model_name == "prefix":
+        network, prefix_length, namespace_name = unique_id.split("__", 2)
+        return Prefix.objects.filter(
+            network=network, prefix_length=prefix_length, namespace__name=namespace_name
+        ).first()
+    if model_name == "tenant":
+        return Tenant.objects.filter(name=unique_id).first()
+    return None
+
+
 # The actual Data Source and Data Target Jobs are relatively simple to implement
 # once you have the above DiffSync scaffolding in place.
 
@@ -1014,7 +1035,7 @@ class ExampleDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
                         "%s is missing a SecretsGroup. You must specify a SecretsGroup to synchronize with this Nautobot instance.",
                         self.source,
                     )
-                    raise MissingSecretsGroupException(message="Missing SecretsGroup on specified ExternalIntegration.")
+                    raise MissingSecretsGroupException("Missing SecretsGroup on specified ExternalIntegration.")
                 secrets_group = self.source.secrets_group
                 self.source_token = secrets_group.get_secret_value(
                     access_type=SecretsGroupAccessTypeChoices.TYPE_HTTP,
@@ -1041,21 +1062,9 @@ class ExampleDataSource(DataSource):  # pylint: disable=too-many-instance-attrib
         self.target_adapter = NautobotLocal(job=self, sync=self.sync)
         self.target_adapter.load()
 
-    def lookup_object(self, model_name, unique_id):  # pylint: disable=too-many-return-statements, too-many-branches, too-many-locals
+    def lookup_object(self, model_name, unique_id):
         """Look up a Nautobot object based on the DiffSync model name and unique ID."""
-        if model_name == "prefix":
-            try:
-                return Prefix.objects.get(
-                    prefix=unique_id.split("__")[0], tenant__name=unique_id.split("__")[1] or None
-                )
-            except Prefix.DoesNotExist:
-                pass
-        elif model_name == "tenant":
-            try:
-                return Tenant.objects.get(name=unique_id)
-            except Tenant.DoesNotExist:
-                pass
-        return None
+        return lookup_example_object(model_name, unique_id)
 
 
 class ExampleDataTarget(DataTarget):
@@ -1093,7 +1102,7 @@ class ExampleDataTarget(DataTarget):
             DataMapping("LocationType (local)", reverse("dcim:locationtype_list"), "LocationType (remote)", None),
             DataMapping("Location (local)", reverse("dcim:location_list"), "Location (remote)", None),
             DataMapping("Role (local)", reverse("extras:role_list"), "Role (remote)", None),
-            DataMapping("Namespace (local)", reverse("ipam:prefix_list"), "Namespace (remote)", None),
+            DataMapping("Namespace (local)", reverse("ipam:namespace_list"), "Namespace (remote)", None),
             DataMapping("Prefix (local)", reverse("ipam:prefix_list"), "Prefix (remote)", None),
             DataMapping("IPAddress (local)", reverse("ipam:ipaddress_list"), "IPAddress (remote)", None),
             DataMapping("Tenant (local)", reverse("tenancy:tenant_list"), "Tenant (remote)", None),
@@ -1149,16 +1158,4 @@ class ExampleDataTarget(DataTarget):
 
     def lookup_object(self, model_name, unique_id):
         """Look up a Nautobot object based on the DiffSync model name and unique ID."""
-        if model_name == "prefix":
-            try:
-                return Prefix.objects.get(
-                    prefix=unique_id.split("__")[0], tenant__name=unique_id.split("__")[1] or None
-                )
-            except Prefix.DoesNotExist:
-                pass
-        elif model_name == "tenant":
-            try:
-                return Tenant.objects.get(name=unique_id)
-            except Tenant.DoesNotExist:
-                pass
-        return None
+        return lookup_example_object(model_name, unique_id)

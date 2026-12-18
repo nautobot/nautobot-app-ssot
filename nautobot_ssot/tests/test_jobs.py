@@ -7,7 +7,6 @@ import threading
 import time
 from unittest.mock import MagicMock, Mock, call, patch
 
-import structlog
 from django.conf import settings
 from django.db.utils import IntegrityError, OperationalError
 from django.test import override_settings
@@ -31,11 +30,6 @@ class _JobTestSetupMixin:
 
     def setUp(self):  # pylint: disable=invalid-name
         """Per-test setup."""
-        # run() reconfigures structlog process-wide with a processor bound to the job instance.
-        # Capture the current configuration so tearDown can restore it; otherwise that processor
-        # leaks into later tests and writes SyncLogEntry rows referencing this test's rolled-back
-        # Sync, tripping a foreign-key constraint check on teardown of a subsequent TestCase.
-        self._structlog_config = structlog.get_config()
         super().setUp()
         self.job = self.job_class()
 
@@ -47,12 +41,6 @@ class _JobTestSetupMixin:
 
         self.job.load_source_adapter = lambda *x, **y: None
         self.job.load_target_adapter = lambda *x, **y: None
-
-    def tearDown(self):  # pylint: disable=invalid-name
-        """Undo the global structlog reconfiguration performed by run()."""
-        structlog.reset_defaults()
-        structlog.configure(**self._structlog_config)
-        super().tearDown()
 
     def _create_mock_diff(self):
         """Helper method to create a properly configured mock Diff object."""

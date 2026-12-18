@@ -1,0 +1,1 @@
+Removed the sleeps from the `Sync.duration` test.

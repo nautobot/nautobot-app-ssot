@@ -968,11 +968,33 @@ class TestInfobloxAdapterPrefixLoadErrors(unittest.TestCase):
         self._load_prefixes()
         self.assertEqual(self.infoblox_adapter.empty_prefix_filters, [])
 
-    def test_loaded_prefix_keeps_its_infoblox_ref(self):
-        """EA write-back on a Prefix update targets the `_ref` read at load."""
-        self.conn.get_tree_from_container.return_value = []
-        self.conn.get_all_subnets.return_value = [
-            {"network": "10.1.0.0/16", "network_view": "default", "extattrs": {}, "vlans": [], "_ref": "network/abc"}
-        ]
-        self._load_prefixes()
-        self.assertEqual(self.infoblox_adapter.get("prefix", "10.1.0.0/16__Global").ref, "network/abc")
+
+class TestInfobloxAdapterIPAddressLoadErrors(unittest.TestCase):
+    """An Infoblox error while loading IP Addresses stops the load instead of loading a partial set."""
+
+    def test_infoblox_error_stops_the_load(self):
+        errors = [HTTPError("500 Server Error"), JSONDecodeError("Expecting value", "<html>", 0)]
+        failing_fetches = ("ipv4address", "record:a", "record:host", "record:ptr", "fixedaddress")
+        for failing in failing_fetches:
+            for error in errors:
+                with self.subTest(fetch=failing, error=type(error).__name__):
+
+                    def get_records(record_type, *_args, failing=failing, error=error, **_kwargs):
+                        if record_type == failing:
+                            raise error
+                        return {}
+
+                    conn = unittest.mock.Mock()
+                    conn.get_all_ipv4address_networks.return_value = []
+                    if failing == "ipv4address":
+                        conn.get_all_ipv4address_networks.side_effect = error
+                    conn.get_all_records_by_type.side_effect = get_records
+                    adapter = InfobloxAdapter(
+                        job=unittest.mock.Mock(),
+                        sync=unittest.mock.Mock(),
+                        conn=conn,
+                        config=create_default_infoblox_config(),
+                    )
+                    with self.assertRaises(AdapterLoadException):
+                        adapter.load_ipaddresses(network_view_to_namespace_map={"default": "Global"})
+                    adapter.job.logger.error.assert_called_once()

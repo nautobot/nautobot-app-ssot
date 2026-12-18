@@ -78,7 +78,7 @@ The sync reads each Extensibility Attribute definition from Infoblox. When it cr
 
 - The Infoblox API user needs read access to `extensibleattributedef`. If the sync can't read the definitions, it logs a warning and creates new Custom Fields as Text.
 - A Custom Field is typed only when the sync creates it. Nautobot doesn't allow changing the type of an existing Custom Field, so fields created by earlier versions stay Text. To get the typed field, delete the Custom Field in Nautobot and run the sync again; the values are read again from Infoblox.
-- Choices are added only to Selection fields the sync created (Custom Field grouping `Infoblox`). A Selection field you manage yourself keeps its choices.
+- Choices are added only to Selection fields in the Custom Field grouping `Infoblox`, which the sync gives the fields it creates. A Selection field in any other grouping keeps its choices.
 - The Custom Fields for the Extensibility Attributes used for Location, VRF, Role and Tenant matching are created as Text.
 - If two Extensibility Attribute names give the same Custom Field key, for example `Site Code` and `site-code`, both stay Text and the Job logs a warning.
 
@@ -86,7 +86,7 @@ The sync reads each Extensibility Attribute definition from Infoblox. When it cr
 
 When **Sync Extensibility Attributes to Infoblox** (`sync_ext_attrs_to_infoblox`) is enabled, the Nautobot ⟹ Infoblox Job writes the Custom Field values of Prefixes to their Infoblox network or network container:
 
-- Only single-value Extensibility Attributes defined in Infoblox are written. The sync doesn't create Extensibility Attribute definitions.
+- Only single-value Extensibility Attributes defined in Infoblox are written. The sync doesn't create Extensibility Attribute definitions. If the Job can't read the definitions, nothing is written.
 - Extensibility Attributes whose names give the same Custom Field key, such as `Site Code` and `site-code`, aren't written.
 - An Extensibility Attribute is matched to the Prefix Custom Field whose key is the Extensibility Attribute name in lower case, with spaces and dashes replaced by underscores and other punctuation removed. For example, `Cost Center` matches `cost_center`.
 - Nautobot's value replaces the value in Infoblox, including a value the network inherits from a parent network container. An Extensibility Attribute changed in Infoblox is set back to the Nautobot value, so run the Infoblox ⟹ Nautobot Job first to bring Nautobot up to date.
@@ -110,10 +110,9 @@ If **IP Address** is also selected, a top-level Prefix whose IP Addresses were r
 
 The sync doesn't delete Prefixes, IP Addresses or their DNS records when it can't be sure they were removed from Infoblox:
 
-- If Infoblox returns an error while the Prefixes are loading, the Job fails before anything is synced.
+- If Infoblox returns an error, a response that isn't JSON, or an empty response body while the Prefixes, IP Addresses or DNS and fixed address records are loading, the Job fails before anything is synced. When IP Addresses are imported, the Infoblox API user needs read access to `ipv4address`, `record:a`, `record:host`, `record:ptr` and `fixedaddress`.
 - If Infoblox returns no Prefixes for an entry in `prefixes_ipv4` or `prefixes_ipv6`, Prefixes, IP Addresses and DNS records under that entry aren't deleted and the Job logs a warning. This happens when the entry doesn't exist in Infoblox as a network container or network.
 - If a sync filter has no prefix lists and Infoblox returns no IPv4 or no IPv6 Prefixes for its network view, Prefixes, IP Addresses and DNS records of that IP version in the matching Nautobot namespace aren't deleted and the Job logs a warning.
-- If Infoblox returns a response that isn't JSON, or an empty response, while the Prefixes are loading, the Job fails before anything is synced.
 - In the Job's sync log, a Prefix, IP Address or DNS record kept for one of these reasons is reported as kept, not deleted.
 
 ## Screenshots

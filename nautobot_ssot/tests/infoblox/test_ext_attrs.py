@@ -151,7 +151,7 @@ class TestExtAttrsUpdate(unittest.TestCase):
 
 
 class TestInfobloxAdapterTypedExtAttrs(TestCase):
-    """Network view and VLAN view EAs are converted to the type of their Custom Field."""
+    """The Infoblox adapter loads what EA typing and write-back need."""
 
     DEFINITIONS = {"cost": {"name": "Cost", "type": "INTEGER", "multi": False}}
 
@@ -176,3 +176,17 @@ class TestInfobloxAdapterTypedExtAttrs(TestCase):
         self.conn.get_vlanviews.return_value = [{"name": "Campus", "extattrs": {"Cost": {"value": "42"}}}]
         self.adapter.load_vlanviews()
         self.assertEqual(self.adapter.get_all("vlangroup")[0].ext_attrs["cost"], 42)
+
+    def test_loaded_prefix_keeps_its_infoblox_ref(self):
+        """EA write-back on a Prefix update targets the `_ref` read at load."""
+        self.conn.get_tree_from_container.return_value = []
+        self.conn.get_all_subnets.return_value = [
+            {"network": "10.1.0.0/16", "network_view": "default", "extattrs": {}, "vlans": [], "_ref": "network/abc"}
+        ]
+        self.adapter.load_prefixes(
+            include_ipv4=True,
+            include_ipv6=False,
+            sync_filters=[{"network_view": "default", "prefixes_ipv4": ["10.0.0.0/8"]}],
+            network_view_to_namespace_map={"default": "Global"},
+        )
+        self.assertEqual(self.adapter.get("prefix", "10.1.0.0/16__Global").ref, "network/abc")
