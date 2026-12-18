@@ -21,6 +21,7 @@ from nautobot_ssot.integrations.infoblox.choices import (
     InfobloxDeletableModelChoices,
     NautobotDeletableModelChoices,
 )
+from nautobot_ssot.integrations.infoblox.utils.ext_attrs import TENANT_EXT_ATTRS, custom_field_key
 
 
 def _get_default_sync_filters():
@@ -69,6 +70,12 @@ class SSOTInfobloxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         default=False,
         verbose_name="Enable Sync from Nautobot to Infoblox",
         help_text="Enable syncing of data from Nautobot to Infoblox.",
+    )
+    sync_ext_attrs_to_infoblox = models.BooleanField(
+        default=False,
+        verbose_name="Sync Extensibility Attributes to Infoblox",
+        help_text="When syncing from Nautobot to Infoblox, write the custom field values of Prefixes to their "
+        "Infoblox network or network container Extensibility Attributes.",
     )
     enable_sync_to_nautobot = models.BooleanField(
         default=True,
@@ -294,9 +301,14 @@ class SSOTInfobloxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
         'process_ext_attrs' already routes to a different Nautobot field, otherwise the same
         attribute would be applied as both a Location and (e.g.) a Tenant during sync.
         """
-        location_ext_attr = (self.infoblox_location_ext_attr or "").lower()
-        if not location_ext_attr:
+        if not self.infoblox_location_ext_attr:
             return
+        # The sync compares EAs by custom field key, so `Dept.` would match the `dept` Tenant EA.
+        location_ext_attr = custom_field_key(self.infoblox_location_ext_attr)
+        if not location_ext_attr:
+            raise ValidationError(
+                {"infoblox_location_ext_attr": "`infoblox_location_ext_attr` must contain a letter or a digit."},
+            )
         if "role" in location_ext_attr:
             raise ValidationError(
                 {
@@ -304,7 +316,7 @@ class SSOTInfobloxConfig(PrimaryModel):  # pylint: disable=too-many-ancestors
                     "already used to map to a Nautobot Role.",
                 },
             )
-        reserved = {"vrf": "VRF", "tenant": "Tenant", "dept": "Tenant", "department": "Tenant"}
+        reserved = {"vrf": "VRF", **dict.fromkeys(TENANT_EXT_ATTRS, "Tenant")}
         if location_ext_attr in reserved:
             raise ValidationError(
                 {

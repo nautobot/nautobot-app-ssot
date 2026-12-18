@@ -1186,6 +1186,25 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
             logger.debug("DHCP Ranges are not supported for IPv6 Networks; skipping Range lookup.")
         return results
 
+    def get_ext_attr_definitions(self) -> list:
+        """Return every Extensibility Attribute definition.
+
+        Returns:
+            list: Dicts with the definition's `name`, `type` and `flags` (`V` marks an EA that allows multiple values).
+        """
+        # One unpaged request: a grid holds far fewer than 10000 EA definitions.
+        params = {"_return_fields": "name,type,flags", "_max_results": 10000}
+        return self._request("GET", "extensibleattributedef", params=params).json()
+
+    def update_ext_attrs(self, ref: str, data: dict):
+        """Set Extensibility Attributes on any object by its `_ref`.
+
+        Args:
+            ref (str): The object's `_ref`.
+            data (dict): An `extattrs+` mapping, which leaves the object's other EAs as they are.
+        """
+        self._request("PUT", path=ref, json=data)
+
     def get_all_records_by_type(
         self, record_type: str, return_fields: Optional[str] = None, max_results: int = 10000
     ) -> dict:

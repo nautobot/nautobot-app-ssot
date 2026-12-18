@@ -1,0 +1,1 @@
+Fixed Infoblox Extensibility Attributes holding an integer or a list reporting a change on every sync, and an Integer value of 0 not being stored.

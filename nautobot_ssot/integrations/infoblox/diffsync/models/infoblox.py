@@ -1,6 +1,8 @@
 """Infoblox Models for Infoblox integration with SSoT app."""
 
-from requests.exceptions import HTTPError
+import json
+
+from requests.exceptions import HTTPError, RequestException
 
 from nautobot_ssot.integrations.infoblox.choices import (
     DNSRecordTypeChoices,
@@ -18,6 +20,31 @@ from nautobot_ssot.integrations.infoblox.diffsync.models.base import (
     VlanView,
 )
 from nautobot_ssot.integrations.infoblox.utils.diffsync import map_network_view_to_namespace, validate_dns_name
+from nautobot_ssot.integrations.infoblox.utils.ext_attrs import ext_attrs_update
+
+
+def _write_ext_attrs(adapter, ref: str, desired: dict, current: dict, name: str):
+    """Set the EAs that differ on the Infoblox object `ref`, when the config enables it.
+
+    A failure is logged and the sync continues.
+    """
+    if not adapter.config.sync_ext_attrs_to_infoblox or not ref:
+        return
+    data = ext_attrs_update(
+        desired=desired or {},
+        current=current or {},
+        definitions=adapter.ext_attr_defs,
+        location_ext_attr=adapter.config.infoblox_location_ext_attr or "",
+        excluded=adapter.excluded_attrs,
+        logger=adapter.job.logger,
+        name=name,
+    )
+    if not data:
+        return
+    try:
+        adapter.conn.update_ext_attrs(ref=ref, data=data)
+    except RequestException as err:
+        adapter.job.logger.warning("Failed to update Extensibility Attributes for %s due to %s", name, err)
 
 
 class InfobloxNetwork(Network):
@@ -35,13 +62,25 @@ class InfobloxNetwork(Network):
         )
         try:
             if network_type != "container":
-                adapter.conn.create_network(
+                ref = adapter.conn.create_network(
                     prefix=network, comment=attrs.get("description", ""), network_view=network_view
                 )
             else:
-                adapter.conn.create_network_container(
+                ref = adapter.conn.create_network_container(
                     prefix=network, comment=attrs.get("description", ""), network_view=network_view
                 )
+            if adapter.config.sync_ext_attrs_to_infoblox:
+                # WAPI returns the new object's ref as a JSON string, e.g. "network/...:10.0.0.0/24/default".
+                try:
+                    new_ref = json.loads(ref)
+                except (TypeError, ValueError):
+                    adapter.job.logger.warning(
+                        "Infoblox didn't return a ref for %s-%s, so its Extensibility Attributes weren't written.",
+                        network,
+                        network_view,
+                    )
+                    new_ref = None
+                _write_ext_attrs(adapter, new_ref, attrs.get("ext_attrs"), {}, f"{network}-{network_view}")
         except HTTPError as err:
             adapter.job.logger.warning(f"Failed to create {network}-{network_view} due to {err.response.text}")
         dhcp_ranges = attrs.get("ranges")
@@ -86,6 +125,10 @@ class InfobloxNetwork(Network):
             self.adapter.job.logger.warning(
                 f"Prefix, {self.network}-{self.namespace}, has a change of Ranges in Nautobot, but"
                 " updating Ranges in InfoBlox is currently not supported."
+            )
+        if "ext_attrs" in attrs:
+            _write_ext_attrs(
+                self.adapter, self.ref, attrs["ext_attrs"], self.ext_attrs, f"{self.network}-{network_view}"
             )
         return super().update(attrs)
 

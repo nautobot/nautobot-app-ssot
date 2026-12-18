@@ -1,0 +1,2 @@
+Fixed an Infoblox Location Extensibility Attribute name containing a space or dash, such as `Region Site`, not being matched.
+Fixed the Infoblox sync failing on an IP Address whose `role` Extensibility Attribute holds a built-in IP Address role name, such as `vip`.

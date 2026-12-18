@@ -1,11 +1,14 @@
 """Infoblox Adapter for Infoblox integration with SSoT app."""
 
 import ipaddress
+from functools import cached_property
 
 import requests
 from diffsync import Adapter
 from diffsync.enum import DiffSyncFlags
 from diffsync.exceptions import ObjectAlreadyExists
+from nautobot.extras.choices import CustomFieldTypeChoices
+from nautobot.extras.models import CustomField
 from nautobot.extras.plugins.exceptions import PluginImproperlyConfigured
 
 from nautobot_ssot.exceptions import AdapterLoadException
@@ -27,9 +30,14 @@ from nautobot_ssot.integrations.infoblox.utils.diffsync import (
     get_vlan_view_name,
     map_network_view_to_namespace,
 )
+from nautobot_ssot.integrations.infoblox.utils.ext_attrs import (
+    custom_field_type,
+    is_relationship_ext_attr,
+    to_custom_field_value,
+)
 
 
-class InfobloxAdapter(Adapter):
+class InfobloxAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
     """DiffSync adapter using requests to communicate to Infoblox server."""
 
     namespace = InfobloxNamespace
@@ -52,7 +60,7 @@ class InfobloxAdapter(Adapter):
         "dnsptrrecord",
     ]
 
-    def __init__(self, *args, job=None, sync=None, conn, config, **kwargs):
+    def __init__(self, *args, job=None, sync=None, conn, config, ext_attr_defs=None, **kwargs):
         """Initialize Infoblox.
 
         Args:
@@ -60,12 +68,14 @@ class InfobloxAdapter(Adapter):
             sync (object, optional): Infoblox DiffSync. Defaults to None.
             conn (object): InfobloxAPI connection.
             config (object): Infoblox config object.
+            ext_attr_defs (dict, optional): Infoblox EA definitions keyed by custom field key.
         """
         super().__init__(*args, **kwargs)
         self.job = job
         self.sync = sync
         self.conn = conn
         self.config = config
+        self.ext_attr_defs = ext_attr_defs or {}
         self.excluded_attrs = config.cf_fields_ignore.get("extensible_attributes", [])
         self.subnets = []
         # (namespace, network) for each prefix filter entry that Infoblox returned no prefixes for. Nautobot Prefixes
@@ -77,6 +87,30 @@ class InfobloxAdapter(Adapter):
                 "Improperly configured settings for communicating to Infoblox. Please validate accuracy."
             )
             raise PluginImproperlyConfigured
+
+    @cached_property
+    def _cf_types(self) -> dict:
+        return dict(CustomField.objects.values_list("key", "type"))
+
+    def _get_ext_attr_dict(self, extattrs: dict, excluded_attrs: list) -> dict:
+        """Return EAs keyed by custom field key, each value in the form its Nautobot custom field stores.
+
+        A key with no custom field yet uses the type the sync will create, so both sides of the diff match.
+        Relationship EAs (Location, VRF, Role, Tenant) always have a Text custom field. A list stays raw, because
+        `process_ext_attrs` matches each item.
+        """
+        location_ext_attr = self.config.infoblox_location_ext_attr or ""
+        result = {}
+        for key, value in get_ext_attr_dict(extattrs=extattrs, excluded_attrs=excluded_attrs).items():
+            if not is_relationship_ext_attr(key, location_ext_attr):
+                value = to_custom_field_value(
+                    value, self._cf_types.get(key) or custom_field_type(self.ext_attr_defs.get(key))
+                )
+            elif not isinstance(value, list):
+                # The sync creates these as Text; one an admin made keeps its own type, as in `process_ext_attrs`.
+                value = to_custom_field_value(value, self._cf_types.get(key) or CustomFieldTypeChoices.TYPE_TEXT)
+            result[key] = value
+        return result
 
     def load_network_views(self, sync_filters: list, network_view_to_namespace_map: dict):
         """Load Namespace DiffSync model.
@@ -101,7 +135,7 @@ class InfobloxAdapter(Adapter):
             namespace_name = map_network_view_to_namespace(
                 value=_nv["name"], network_view_to_namespace_map=network_view_to_namespace_map, direction="nv_to_ns"
             )
-            networkview_ext_attrs = get_ext_attr_dict(
+            networkview_ext_attrs = self._get_ext_attr_dict(
                 extattrs=_nv.get("extattrs", {}), excluded_attrs=self.excluded_attrs
             )
             new_namespace = self.namespace(
@@ -267,7 +301,7 @@ class InfobloxAdapter(Adapter):
         self.subnets = [(x["network"], x["network_view"]) for x in subnets]
         default_ext_attrs = get_default_ext_attrs(review_list=all_networks, excluded_attrs=self.excluded_attrs)
         for _pf in all_networks:
-            pf_ext_attrs = get_ext_attr_dict(extattrs=_pf.get("extattrs", {}), excluded_attrs=self.excluded_attrs)
+            pf_ext_attrs = self._get_ext_attr_dict(extattrs=_pf.get("extattrs", {}), excluded_attrs=self.excluded_attrs)
             new_pf = self.prefix(
                 network=_pf["network"],
                 namespace=map_network_view_to_namespace(
@@ -279,6 +313,7 @@ class InfobloxAdapter(Adapter):
                 network_type="network" if _pf in subnets else "container",
                 ext_attrs={**default_ext_attrs, **pf_ext_attrs},
                 vlans=build_vlan_map(vlans=_pf["vlans"]) if _pf.get("vlans") else {},
+                ref=_pf.get("_ref"),
             )
             prefix_ranges = _pf.get("ranges")
             if prefix_ranges:
@@ -312,7 +347,7 @@ class InfobloxAdapter(Adapter):
                 value=network_view, network_view_to_namespace_map=network_view_to_namespace_map, direction="nv_to_ns"
             )
 
-            ip_ext_attrs = get_ext_attr_dict(extattrs=_ip.get("extattrs", {}), excluded_attrs=self.excluded_attrs)
+            ip_ext_attrs = self._get_ext_attr_dict(extattrs=_ip.get("extattrs", {}), excluded_attrs=self.excluded_attrs)
             new_ip = self.ipaddress(
                 address=_ip["ip_address"],
                 prefix=_ip["network"],
@@ -400,7 +435,7 @@ class InfobloxAdapter(Adapter):
         if not host_record:
             self.job.logger.warning(f"Host record {ref} not found, likely dynamic and expired.")
             return
-        record_ext_attrs = get_ext_attr_dict(
+        record_ext_attrs = self._get_ext_attr_dict(
             extattrs=host_record.get("extattrs", {}), excluded_attrs=self.excluded_attrs
         )
 
@@ -431,7 +466,9 @@ class InfobloxAdapter(Adapter):
         if not a_record:
             self.job.logger.warning(f"A record {ref} not found, likely dynamic and expired.")
             return
-        record_ext_attrs = get_ext_attr_dict(extattrs=a_record.get("extattrs", {}), excluded_attrs=self.excluded_attrs)
+        record_ext_attrs = self._get_ext_attr_dict(
+            extattrs=a_record.get("extattrs", {}), excluded_attrs=self.excluded_attrs
+        )
 
         new_a_record = self.dnsarecord(
             address=a_record["ipv4addr"],
@@ -460,7 +497,7 @@ class InfobloxAdapter(Adapter):
         if not ptr_record:
             self.job.logger.warning(f"PTR record {ref} not found, likely dynamic and expired.")
             return
-        record_ext_attrs = get_ext_attr_dict(
+        record_ext_attrs = self._get_ext_attr_dict(
             extattrs=ptr_record.get("extattrs", {}), excluded_attrs=self.excluded_attrs
         )
 
@@ -491,7 +528,7 @@ class InfobloxAdapter(Adapter):
 
         default_ext_attrs = get_default_ext_attrs(review_list=vlanviews, excluded_attrs=self.excluded_attrs)
         for _vv in vlanviews:
-            vv_ext_attrs = get_ext_attr_dict(extattrs=_vv.get("extattrs", {}), excluded_attrs=self.excluded_attrs)
+            vv_ext_attrs = self._get_ext_attr_dict(extattrs=_vv.get("extattrs", {}), excluded_attrs=self.excluded_attrs)
             new_vv = self.vlangroup(
                 name=_vv["name"],
                 description=_vv["comment"] if _vv.get("comment") else "",
@@ -511,7 +548,9 @@ class InfobloxAdapter(Adapter):
 
         default_ext_attrs = get_default_ext_attrs(review_list=vlans, excluded_attrs=self.excluded_attrs)
         for _vlan in vlans:
-            vlan_ext_attrs = get_ext_attr_dict(extattrs=_vlan.get("extattrs", {}), excluded_attrs=self.excluded_attrs)
+            vlan_ext_attrs = self._get_ext_attr_dict(
+                extattrs=_vlan.get("extattrs", {}), excluded_attrs=self.excluded_attrs
+            )
             new_vlan = self.vlan(
                 name=_vlan["name"],
                 vid=_vlan["id"],

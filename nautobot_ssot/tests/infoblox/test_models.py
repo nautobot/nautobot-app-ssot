@@ -164,6 +164,7 @@ class SSOTInfobloxConfigTestCase(TestCase):  # pylint: disable=too-many-public-m
         self.assertEqual(inf_cfg_db.fixed_address_type, FixedAddressTypeChoices.MAC_ADDRESS)
         self.assertEqual(inf_cfg_db.dns_record_type, DNSRecordTypeChoices.A_RECORD)
         self.assertEqual(inf_cfg_db.infoblox_location_ext_attr, "region_site")
+        self.assertFalse(inf_cfg_db.sync_ext_attrs_to_infoblox)
         self.assertEqual(inf_cfg_db.job_enabled, True)
 
     def test_infoblox_sync_filters_must_be_a_list(self):
@@ -389,7 +390,14 @@ class SSOTInfobloxConfigTestCase(TestCase):  # pylint: disable=too-many-public-m
 
     def test_infoblox_location_ext_attr_rejects_reserved_name(self):
         """infoblox_location_ext_attr cannot be a name already mapped to another Nautobot field."""
-        for reserved, target in (("vrf", "VRF"), ("tenant", "Tenant"), ("dept", "Tenant"), ("DEPARTMENT", "Tenant")):
+        for reserved, target in (
+            ("vrf", "VRF"),
+            ("tenant", "Tenant"),
+            ("dept", "Tenant"),
+            ("DEPARTMENT", "Tenant"),
+            ("Dept.", "Tenant"),
+            ("vrf!", "VRF"),
+        ):
             inf_dict = deepcopy(self.infoblox_config_dict)
             inf_dict["infoblox_location_ext_attr"] = reserved
             infoblox_config = SSOTInfobloxConfig(**inf_dict)
@@ -397,6 +405,14 @@ class SSOTInfobloxConfigTestCase(TestCase):  # pylint: disable=too-many-public-m
                 infoblox_config.full_clean()
             self.assertIn("infoblox_location_ext_attr", failure_exception.exception.error_dict)
             self.assertIn(target, failure_exception.exception.messages[0])
+
+    def test_infoblox_location_ext_attr_rejects_a_name_without_letters_or_digits(self):
+        inf_dict = deepcopy(self.infoblox_config_dict)
+        inf_dict["infoblox_location_ext_attr"] = "!!!"
+        infoblox_config = SSOTInfobloxConfig(**inf_dict)
+        with self.assertRaises(ValidationError) as failure_exception:
+            infoblox_config.full_clean()
+        self.assertIn("infoblox_location_ext_attr", failure_exception.exception.error_dict)
 
     def test_infoblox_location_ext_attr_rejects_names_containing_role(self):
         """infoblox_location_ext_attr cannot contain `role`, which is matched as a substring."""

@@ -71,6 +71,7 @@ class SSOTInfobloxConfigUIViewSet(
                     "infoblox_wapi_version",
                     "job_enabled",
                     "enable_sync_to_infoblox",
+                    "sync_ext_attrs_to_infoblox",
                     "import_subnets",
                     "import_ip_addresses",
                     "import_vlans",

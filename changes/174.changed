@@ -1,0 +1,1 @@
+Changed the Infoblox integration to create the Custom Field for a new single-value Integer, Date, URL or List Extensibility Attribute with the matching type instead of Text.
