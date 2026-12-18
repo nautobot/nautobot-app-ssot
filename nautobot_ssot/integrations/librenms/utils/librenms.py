@@ -124,10 +124,27 @@ class LibreNMSApi(ApiEndpoint):  # pylint: disable=too-few-public-methods
                 LOGGER.debug("First device type: %s", type(devices["devices"][0]))
         return devices
 
-    def get_librenms_ports(self):
-        """Get Ports from LibreNMS API endpoint."""
+    def get_librenms_ports(self, columns: str = None):
+        """Get Ports from LibreNMS API endpoint.
+
+        Args:
+            columns (str, optional): Comma separated port fields to return. Without it LibreNMS only returns
+                `port_id` and `ifName`.
+        """
         url = "/api/v0/ports"
-        ports = self.api_call(path=url)
+        ports = self.api_call(path=url, params={"columns": columns} if columns else {})
+        return ports
+
+    def get_librenms_device_ports(self, device_id: int, columns: str = None):
+        """Get the Ports of a single Device from LibreNMS API endpoint.
+
+        Args:
+            device_id (int): LibreNMS device ID or hostname.
+            columns (str, optional): Comma separated port fields to return. Without it LibreNMS only returns
+                `ifName`.
+        """
+        url = f"/api/v0/devices/{device_id}/ports"
+        ports = self.api_call(path=url, params={"columns": columns} if columns else {})
         return ports
 
     def get_librenms_port_detail(self, port_id: int):

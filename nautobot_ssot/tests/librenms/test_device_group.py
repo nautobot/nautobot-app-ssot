@@ -154,11 +154,18 @@ class TestLibrenmsDataSourceDeviceGroup(TestCase):
         job = LibrenmsDataSource()
         job.librenms_server = MagicMock(extra_config=None)
         job.device_group = "City Hall Gear"
+        job.sync_interfaces = False
+        job.interface_name_field = "ifName"
 
         job.load_source_adapter()
 
         mock_adapter.assert_called_once_with(
-            job=job, sync=job.sync, librenms_api=mock_api.return_value, device_group="City Hall Gear"
+            job=job,
+            sync=job.sync,
+            librenms_api=mock_api.return_value,
+            device_group="City Hall Gear",
+            interface_mode="port_id",
+            interface_name_field="ifName",
         )
         mock_adapter.return_value.load.assert_called_once()
 

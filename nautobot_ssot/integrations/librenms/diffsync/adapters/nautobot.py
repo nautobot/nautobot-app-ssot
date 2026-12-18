@@ -6,6 +6,7 @@ from diffsync import Adapter
 from diffsync.enum import DiffSyncModelFlags
 from diffsync.exceptions import ObjectNotFound
 from nautobot.dcim.models import Device as OrmDevice
+from nautobot.dcim.models import Interface as OrmInterface
 from nautobot.dcim.models import Location as OrmLocation
 from nautobot.tenancy.models import Tenant
 
@@ -13,6 +14,7 @@ from nautobot_ssot.integrations.librenms.constants import PLUGIN_CFG
 from nautobot_ssot.integrations.librenms.diffsync.models.nautobot import (
     NautobotDevice,
     NautobotLocation,
+    NautobotPort,
 )
 from nautobot_ssot.integrations.librenms.utils import (
     check_sor_field,
@@ -22,6 +24,10 @@ from nautobot_ssot.integrations.librenms.utils.nautobot import (
     clear_network_driver_caches,
     platform_to_network_driver,
 )
+from nautobot_ssot.integrations.librenms.utils.ports import (
+    INTERFACE_MODE_PORT_ID,
+    nautobot_interface_attributes,
+)
 
 
 class NautobotAdapter(Adapter):
@@ -29,18 +35,30 @@ class NautobotAdapter(Adapter):
 
     location = NautobotLocation
     device = NautobotDevice
+    port = NautobotPort
 
     top_level = ["location", "device"]
 
-    def __init__(self, *args, job=None, sync=None, tenant: Optional[Tenant] = None, **kwargs):
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        *args,
+        job=None,
+        sync=None,
+        tenant: Optional[Tenant] = None,
+        interface_mode: Optional[str] = None,
+        **kwargs,
+    ):
         """Initialize Nautobot.
 
         Args:
             job (object, optional): Nautobot job. Defaults to None.
             sync (object, optional): Nautobot DiffSync. Defaults to None.
+            tenant (Tenant, optional): Only load Locations and Devices of this Tenant. Defaults to None.
+            interface_mode (str, optional): `port_id` or `full` to load Interfaces, None to skip them. Defaults to None.
         """
         super().__init__(*args, **kwargs)
         self.tenant = tenant
+        self.interface_mode = interface_mode
         self.job = job
         self.sync = sync
         # Read once per sync so both adapters and ensure_platform agree within a run.
@@ -144,6 +162,28 @@ class NautobotAdapter(Adapter):
 
                 self.add(new_device)
 
+    def load_ports(self):
+        """Load the Interfaces of the loaded Devices from Nautobot into DiffSync models."""
+        devices = {device.uuid: device for device in self.get_all(self.device)}
+        interfaces = OrmInterface.objects.filter(device_id__in=list(devices))
+        for nb_interface in interfaces.iterator():
+            device = devices[nb_interface.device_id]
+            attrs = {}
+            if self.interface_mode != INTERFACE_MODE_PORT_ID:
+                attrs = nautobot_interface_attributes(nb_interface)
+            new_port = self.port(
+                device=device.name,
+                name=nb_interface.name,
+                port_id=nb_interface.custom_field_data.get("librenms_port_id"),
+                uuid=nb_interface.id,
+                **attrs,
+            )
+            # Only Interfaces this job created are deleted when their port leaves LibreNMS.
+            if self.interface_mode == INTERFACE_MODE_PORT_ID or not check_sor_field(nb_interface):
+                new_port.model_flags |= DiffSyncModelFlags.SKIP_UNMATCHED_DST
+            self.add(new_port)
+            device.add_child(new_port)
+
     def load(self):
         """Load data from Nautobot into DiffSync models."""
         # Keep driver resolution consistent with the LibreNMS side.
@@ -156,3 +196,8 @@ class NautobotAdapter(Adapter):
         if self.job.debug:
             self.job.logger.debug("Loading Nautobot Devices")
         self.load_device()
+
+        if self.interface_mode:
+            if self.job.debug:
+                self.job.logger.debug("Loading Nautobot Interfaces")
+            self.load_ports()
