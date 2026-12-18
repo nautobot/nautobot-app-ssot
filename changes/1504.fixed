@@ -1,0 +1,1 @@
+Fixed the Infoblox sync deleting Nautobot IP Addresses and DNS records when Infoblox returned an error while they were loading. The Job now stops with an error instead.

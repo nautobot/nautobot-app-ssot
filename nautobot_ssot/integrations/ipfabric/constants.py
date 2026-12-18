@@ -32,6 +32,33 @@ INTERFACE_STATE_FIELDS = {
     "state_l2": INTERFACE_L2_CF_NAME,
     "state_reason": INTERFACE_REASON_CF_NAME,
 }
+# How IP Fabric reports a console server port is configured on the device. Custom fields rather than
+# Nautobot fields: the port's own `label` is often written by hand in a CMDB, and keeping the label the
+# device is configured with beside it lets the two be compared rather than one overwriting the other.
+CONSOLE_SERVER_PORT_LABEL_CF_NAME = "ipfabric_port_label"
+CONSOLE_SERVER_PORT_PINOUT_CF_NAME = "ipfabric_port_pinout"
+CONSOLE_SERVER_PORT_FLOW_CONTROL_CF_NAME = "ipfabric_port_flow_control"
+CONSOLE_SERVER_PORT_LOGGING_LEVEL_CF_NAME = "ipfabric_port_logging_level"
+
+# Each console server port attribute, the custom field it is written to, and the column of IP
+# Fabric's `tables/serial-ports` it is read from.
+CONSOLE_SERVER_PORT_FIELDS = {
+    "label": (CONSOLE_SERVER_PORT_LABEL_CF_NAME, "label"),
+    "pinout": (CONSOLE_SERVER_PORT_PINOUT_CF_NAME, "pinout"),
+    "flow_control": (CONSOLE_SERVER_PORT_FLOW_CONTROL_CF_NAME, "flowControl"),
+    "logging_level": (CONSOLE_SERVER_PORT_LOGGING_LEVEL_CF_NAME, "loggingLevel"),
+}
+
+# What IP Fabric's part inventory reports about an Inventory Item beyond the fields Nautobot has for it.
+INVENTORY_ITEM_DESCRIPTION_CF_NAME = "ipfabric_part_description"
+INVENTORY_ITEM_VERSION_ID_CF_NAME = "ipfabric_part_version_id"
+
+# Each Inventory Item attribute kept in a custom field, and the custom field it is written to.
+INVENTORY_ITEM_CUSTOM_FIELDS = {
+    "part_description": INVENTORY_ITEM_DESCRIPTION_CF_NAME,
+    "part_version_id": INVENTORY_ITEM_VERSION_ID_CF_NAME,
+}
+
 SAFE_DELETE_DEVICE_STATUS = CONFIG.get("ipfabric_safe_delete_device_status", "Offline")
 SAFE_DELETE_LOCATION_STATUS = CONFIG.get("ipfabric_safe_delete_location_status", "Decommissioning")
 SAFE_DELETE_VLAN_STATUS = CONFIG.get("ipfabric_safe_delete_vlan_status", "Deprecated")

@@ -4,7 +4,7 @@ from typing import Any, Dict, List
 
 from diffsync.enum import DiffSyncFlags
 from django.core.exceptions import ValidationError
-from nautobot.ipam.models import IPAddress
+from nautobot.ipam.models import IPAddress, get_default_namespace
 from nautobot.virtualization.models import VirtualMachine
 
 from nautobot_ssot.contrib import NautobotAdapter
@@ -36,9 +36,27 @@ class NBAdapter(NautobotAdapter):
     interface = VMInterfaceModel
     ip_address = IPAddressModel
 
-    def __init__(self, *args, job=None, sync=None, config, cluster_filters, vm_name_filter=None, **kwargs):
-        """Initialize the adapter."""
+    def __init__(
+        self,
+        *args,
+        job=None,
+        sync=None,
+        config,
+        cluster_filters,
+        vm_name_filter=None,
+        namespace=None,
+        tenant=None,
+        **kwargs,
+    ):
+        """Initialize the adapter.
+
+        `namespace` is the Namespace Prefixes and IP Addresses are synced into, Global when none is given. Only the
+        Prefixes and IP Addresses in it are loaded. `tenant` is the Tenant assigned to them, or None to leave their
+        Tenant as Nautobot has it.
+        """
         super().__init__(*args, job=job, sync=sync, **kwargs)
+        self.namespace = namespace or get_default_namespace()
+        self.tenant = tenant
         self.config = config
         self.cluster_filters = cluster_filters
         self.vm_name_filter = vm_name_filter or NameFilter()
@@ -57,6 +75,23 @@ class NBAdapter(NautobotAdapter):
             self._managed_tag_names = set(get_managed_tags(MANAGED_TAG_INTEGRATION).values_list("name", flat=True))
         return [tag for tag in related_objects if tag["name"] in self._managed_tag_names]
 
+    def _handle_single_parameter(self, parameters, parameter_name, database_object, diffsync_model):
+        """Load a field as none when the job doesn't manage it, as the vSphere side reports it.
+
+        A Virtual Machine's Platform is only loaded when the guest OS is synced, and the Tenant of a Prefix
+        or IP Address only when the job assigns one. Otherwise the value set in Nautobot is kept.
+        """
+        skip_platform = (
+            diffsync_model is VirtualMachineModel
+            and parameter_name == "platform__name"
+            and not self.config.sync_guest_os
+        )
+        skip_tenant = parameter_name == "tenant__name" and self.tenant is None
+        if skip_platform or skip_tenant:
+            parameters[parameter_name] = None
+            return
+        super()._handle_single_parameter(parameters, parameter_name, database_object, diffsync_model)
+
     def load_param_mac_address(self, parameter_name, database_object):
         """Force mac address to string when loading it into the diffsync store."""
         return str(getattr(database_object, parameter_name))
@@ -74,7 +109,7 @@ class NBAdapter(NautobotAdapter):
             for ip in ["primary_ip4", "primary_ip6"]:
                 if info[ip]:
                     try:
-                        setattr(vm, ip, IPAddress.objects.get(host=info[ip]))
+                        setattr(vm, ip, IPAddress.objects.get(host=info[ip], parent__namespace=self.namespace))
                     except IPAddress.DoesNotExist:
                         self.job.logger.warning(f"IPAddress {info[ip]} not found for {vm}, skipping {ip} assignment.")
                     except IPAddress.MultipleObjectsReturned:
@@ -89,7 +124,12 @@ class NBAdapter(NautobotAdapter):
     def _load_objects(self, diffsync_model):
         """Overriding _load_objects so we can pass in the config object to the models."""
         parameter_names = self._get_parameter_names(diffsync_model)
-        for database_object in diffsync_model._get_queryset(self.config, self.cluster_filters):
+        queryset = diffsync_model._get_queryset(self.config, self.cluster_filters)
+        if diffsync_model is PrefixModel:
+            queryset = queryset.filter(namespace=self.namespace)
+        elif diffsync_model is IPAddressModel:
+            queryset = queryset.filter(parent__namespace=self.namespace)
+        for database_object in queryset:
             if diffsync_model is VirtualMachineModel and not self.vm_name_filter.matches(database_object.name):
                 continue
             self._load_single_object(database_object, diffsync_model, parameter_names)

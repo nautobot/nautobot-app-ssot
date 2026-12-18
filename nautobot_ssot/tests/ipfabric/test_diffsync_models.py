@@ -1640,14 +1640,16 @@ class TestDeferredChangeLoggingCoverage(SimpleTestCase):
         adapter.pending = None
         self.assertEqual(Gadget.create(adapter, {"name": "b"}, {}), 2)
 
-    def test_cables_prefix_vlans_and_host_addresses_are_written_object_by_object(self):
+    def test_cables_console_server_ports_inventory_items_prefix_vlans_and_host_addresses_are_written_object_by_object(
+        self,
+    ):
         self.assertEqual(
             sorted(
                 model.__name__
                 for model in DiffSyncExtras.__subclasses__()
                 if not model.batched and model.__module__ == diffsync_models.__name__
             ),
-            ["Cable", "HostAddress", "PrefixVlan"],
+            ["Cable", "ConsoleServerPort", "HostAddress", "InventoryItem", "PrefixVlan"],
         )
 
 

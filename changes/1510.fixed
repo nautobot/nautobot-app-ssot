@@ -1,0 +1,1 @@
+Fixed DiffSync log lines being recorded against an earlier SSoT job's sync after that job finished.

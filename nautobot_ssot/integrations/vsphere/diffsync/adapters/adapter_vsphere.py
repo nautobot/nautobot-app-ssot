@@ -3,7 +3,7 @@
 #  pylint: disable=too-many-arguments
 # Load method is packed with conditionals  #  pylint: disable=too-many-branches
 import ipaddress
-from typing import List
+from typing import List, Optional
 
 from diffsync import Adapter
 
@@ -94,9 +94,27 @@ class VsphereDiffSync(Adapter):
 
     top_level = ["tag", "prefix", "clustergroup", "virtual_machine", "ip_address"]
 
-    def __init__(self, *args, job=None, sync=None, client, config, cluster_filters, vm_name_filter=None, **kwargs):
-        """Initialize the vSphereDiffSync."""
+    def __init__(
+        self,
+        *args,
+        job=None,
+        sync=None,
+        client,
+        config,
+        cluster_filters,
+        vm_name_filter=None,
+        namespace=None,
+        tenant=None,
+        **kwargs,
+    ):
+        """Initialize the vSphereDiffSync.
+
+        `namespace` is the Namespace Prefixes and IP Addresses are synced into, Global when none is given. `tenant`
+        is the Tenant assigned to them, or None to leave their Tenant as Nautobot has it.
+        """
         super().__init__(*args, **kwargs)
+        self.namespace_name = namespace.name if namespace else "Global"
+        self.tenant_name = tenant.name if tenant else None
         self.job = job
         self.sync = sync
         self.client = client
@@ -135,6 +153,11 @@ class VsphereDiffSync(Adapter):
                 ),
                 "status__name": self.config.default_vm_status_map[virtual_machine["power_state"]],
                 "tags": tags,
+                "platform__name": (
+                    self.get_guest_os(virtual_machine["vm"], virtual_machine_details)
+                    if self.config.sync_guest_os
+                    else None
+                ),
             },
         )
         # vSphere allows duplicate VM names within a cluster, but Nautobot has a uniqueness constraint on cluster,
@@ -149,6 +172,25 @@ class VsphereDiffSync(Adapter):
             vm_id=virtual_machine["vm"],
             diffsync_virtualmachine=diffsync_virtualmachine,
         )
+
+    def get_guest_os(self, vm_id, virtual_machine_details) -> Optional[str]:
+        """Return the guest OS of a VM, to name its Platform after.
+
+        The name VMware Tools reports, such as "Ubuntu Linux (64-bit)", when Tools is running. Otherwise the guest
+        OS the VM is configured with, such as "UBUNTU_64", which vSphere reports whether or not the VM is on.
+        """
+        if virtual_machine_details.get("power_state") == "POWERED_ON":
+            response = self.client.get_vm_guest_identity(vm_id)
+            if response.ok:
+                full_name = (response.json().get("value") or {}).get("full_name") or {}
+                if full_name.get("default_message"):
+                    return full_name["default_message"]
+            else:
+                self.job.log_debug(
+                    message=f"VMware Tools reported no guest OS for {vm_id} ({response.status_code}), "
+                    "using the configured guest OS."
+                )
+        return virtual_machine_details.get("guest_OS") or None
 
     def _create_vm_tag_list(self, vm_id):
         """Create a list of tags associated to a Virtual Machine."""
@@ -235,10 +277,10 @@ class VsphereDiffSync(Adapter):
                     {
                         "network": prefix,
                         "prefix_length": int(ip_address["prefix_length"]),
-                        "namespace__name": "Global",
+                        "namespace__name": self.namespace_name,
                         "status__name": "Active",
                     },
-                    {"type": "network"},
+                    {"type": "network", "tenant__name": self.tenant_name},
                 )
 
                 # Add info to IP Mapper to load later.
@@ -407,7 +449,10 @@ class VsphereDiffSync(Adapter):
                     "mask_length": info["mask_length"],
                     "status__name": info["status__name"],
                 },
-                {"vm_interfaces": sorted(info["vm_interfaces"], key=lambda x: x["virtual_machine__name"].lower())},
+                {
+                    "vm_interfaces": sorted(info["vm_interfaces"], key=lambda x: x["virtual_machine__name"].lower()),
+                    "tenant__name": self.tenant_name,
+                },
             )
 
     def load_tags(self):

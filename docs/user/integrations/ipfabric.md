@@ -59,7 +59,9 @@ There are several options available.
 - **Sync Software Images**: Record the image file each Device booted from. Disabled by default; requires **Sync Software Versions**. See [Software images](#software-images).
 - **Sync Interfaces**: Sync each Device's Interfaces. Enabled by default.
 - **Sync IP Addresses**: Sync the IP Address on each Interface. Enabled by default; requires **Sync Interfaces**.
+- **Sync Inventory Items**: Sync the parts IP Fabric reports for each Device, such as line cards, power supplies and optics, to Nautobot Inventory Items. Disabled by default. See [Inventory Items](#inventory-items).
 - **Sync Primary IP**: Assign a Device's primary IP from IP Fabric. Enabled by default; requires **Sync IP Addresses**. IP Fabric reports the address it logged in with, which is not necessarily the address a CMDB considers the management one.
+- **Sync Console Server Ports**: Sync the serial ports IP Fabric reports on console servers, such as Opengear devices, to Nautobot Console Server Ports. Disabled by default. See [Console Server Ports](#console-server-ports).
 - **Sync Prefixes**: Create Nautobot Prefixes in the job's [Namespace](#namespace) from the networks IP Fabric reports, and record the Locations each is seen at. Disabled by default. See [Prefixes](#prefixes).
 - **Sync Host Addresses**: Create an IP Address for each host IP Fabric discovers, with its DNS name and MAC address. Disabled by default, and needs **Sync Prefixes** and **Sync IP Addresses**. See [Host Addresses](#host-addresses).
 - **Sync VLANs**: Sync each Location's VLANs. Enabled by default.
@@ -145,6 +147,29 @@ Currently, this integration will provide the ability to sync the following IP Fa
 | N/A                | Interface.ip_is_primary | Device.primary_ip         |
 
 > Note: Interfaces only support synchronizing 1 IP Address at the moment.
+
+### IPFabric Console Server Port
+
+| IP Fabric (Source) | DiffSync Model                    | Nautobot (Destination)                          |
+| ------------------ | --------------------------------- | ----------------------------------------------- |
+| name               | ConsoleServerPort.name            | ConsoleServerPort.name                          |
+| hostname           | ConsoleServerPort.device_name     | ConsoleServerPort.device                        |
+| label              | ConsoleServerPort.label           | Custom field `ipfabric_port_label`              |
+| pinout             | ConsoleServerPort.pinout          | Custom field `ipfabric_port_pinout`             |
+| flowControl        | ConsoleServerPort.flow_control    | Custom field `ipfabric_port_flow_control`       |
+| loggingLevel       | ConsoleServerPort.logging_level   | Custom field `ipfabric_port_logging_level`      |
+
+### IPFabric Inventory Item
+
+| IP Fabric (Source) | DiffSync Model                  | Nautobot (Destination)                   |
+| ------------------ | ------------------------------- | ---------------------------------------- |
+| name, or pid       | InventoryItem.name              | InventoryItem.name                       |
+| hostname           | InventoryItem.device_name       | InventoryItem.device                     |
+| pid                | InventoryItem.part_id           | InventoryItem.part_id                    |
+| sn                 | InventoryItem.serial            | InventoryItem.serial                     |
+| vendor             | InventoryItem.manufacturer_name | InventoryItem.manufacturer               |
+| dscr               | InventoryItem.part_description  | Custom field `ipfabric_part_description` |
+| vid                | InventoryItem.part_version_id   | Custom field `ipfabric_part_version_id`  |
 
 ### IPFabric VLAN
 
@@ -294,6 +319,42 @@ With **Sync Software Images** selected as well, each Device also gets the image 
 The image is looked up, or created, under the Device's Software Version, and set on the Device. Nautobot only allows an image on a Device when the image is mapped to the Device's Device Type, so the sync adds that mapping for each Device Type it finds running the image. An image the sync creates is marked `Active` and tagged `SSoT Synced from IPFabric`. Images are never deleted by the sync.
 
 The image set on a Device replaces any others it names, so a Device carries the one image IP Fabric reports. A Device with no image reported, or no Software Version, is left as Nautobot holds it, except that when its version changes, any image belonging to another version is removed. Many platforms report no image at all.
+
+## Console Server Ports
+
+With **Sync Console Server Ports** selected, the serial ports IP Fabric reports in its `tables/serial-ports` table are synced to Nautobot Console Server Ports on the Device they belong to. IP Fabric reports these for console servers such as Opengear devices.
+
+Each port is matched to a Console Server Port on its Device by name. A port Nautobot already holds under that name, such as one created from the Device Type, is updated rather than duplicated. A port the sync creates is tagged `SSoT Synced from IPFabric`.
+
+The sync records four values IP Fabric reports about each port in custom fields:
+
+- `ipfabric_port_label`: the label the port is configured with on the device.
+- `ipfabric_port_pinout`: the pinout.
+- `ipfabric_port_flow_control`: the flow control.
+- `ipfabric_port_logging_level`: the logging level.
+
+The configured label goes in a custom field rather than in the port's own **Label**, so a label typed into Nautobot by hand is never overwritten. Comparing the two shows where they differ.
+
+Only Devices IP Fabric reports at least one serial port on are covered. On those Devices, a Console Server Port IP Fabric does not report is deleted, or tagged under [Safe Delete Mode](#safe-delete-mode). Every other Device keeps the Console Server Ports Nautobot holds for it, because IP Fabric reporting no serial ports for a Device does not mean it has none. The same applies to a console server whose ports all stop being reported: its ports are left as they are.
+
+The option is off by default.
+
+## Inventory Items
+
+With **Sync Inventory Items** selected, the parts IP Fabric reports in its `tables/inventory/pn` table (**Inventory > Part numbers** in the UI) are synced to Nautobot Inventory Items on the Device they belong to. Only parts whose model IP Fabric knows are read.
+
+Each part is named by its part name, or by its part number when it has no name. Two parts of the same model in one Device, such as a pair of optics with no part name, would then share a name, so each of those gets its serial number added in brackets, for example `SFP-10G-SR (FNS12345678)`. A part that still shares its name with another, because neither reports a serial number, is skipped with a warning.
+
+Each part is matched to an Inventory Item on its Device by name. A top-level item Nautobot already holds under that name is updated rather than duplicated, and fields the sync does not write, such as the asset tag, are kept. An item the sync creates is marked as discovered and tagged `SSoT Synced from IPFabric`.
+
+The part number and serial number go in the item's own **Part ID** and **Serial number**, and the vendor sets its **Manufacturer**, named as a Device's is. When **Sync Manufacturers** is off, or Manufacturers are among the [Strict Objects](#strict-objects), a Manufacturer Nautobot does not already hold is not created, and the item is written without one. Two more values go in custom fields:
+
+- `ipfabric_part_description`: the part's description.
+- `ipfabric_part_version_id`: the part's hardware version ID.
+
+Only Devices IP Fabric reports at least one part for are covered, and only their top-level Inventory Items. On those Devices, a top-level item IP Fabric does not report is deleted, or tagged under [Safe Delete Mode](#safe-delete-mode). Items nested under another item are left alone, as IP Fabric reports parts as a flat list. Every other Device keeps the Inventory Items Nautobot holds for it, because IP Fabric reporting no parts for a Device does not mean it has none.
+
+The option is off by default.
 
 ## Interface state
 
@@ -868,6 +929,8 @@ The default status change of an object were to be `deleted` by SSoT DiffSync ope
 - VLAN -> Deprecated (Auto deletes tag upon recovery)
 - Site -> Decommissioning (Auto deletes tag upon recovery)
 - Interfaces -> Tagged with `SSoT Safe Delete` (Does not auto-delete Tag upon recovery)
+- Console Server Ports -> Tagged with `SSoT Safe Delete` (Does not auto-delete Tag upon recovery)
+- Inventory Items -> Tagged with `SSoT Safe Delete` (Does not auto-delete Tag upon recovery)
 - Cable -> Decommissioning (Auto deletes tag upon recovery)
 - Prefix -> Deprecated (Auto deletes tag upon recovery)
 

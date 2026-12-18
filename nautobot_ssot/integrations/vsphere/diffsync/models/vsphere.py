@@ -11,6 +11,7 @@ from diffsync.exceptions import ObjectCrudException
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from nautobot.core.choices import ColorChoices
+from nautobot.dcim.models import Platform
 from nautobot.extras.models.customfields import CustomField, CustomFieldTypeChoices
 from nautobot.extras.models.tags import Tag
 from nautobot.ipam.models import IPAddress, Prefix
@@ -124,13 +125,14 @@ class PrefixModel(vSphereModelDiffSync):
     _model = Prefix
     _modelname = "prefix"
     _identifiers = ("network", "prefix_length", "namespace__name", "status__name")
-    _attributes = ("type",)
+    _attributes = ("type", "tenant__name")
 
     network: str
     prefix_length: int
     namespace__name: str
     status__name: str
     type: str
+    tenant__name: Optional[str] = None
 
     # TODO(2.4): Overwriting this method so that the prefix ges called with `save()` before `validated_save()` due to bug https://github.com/nautobot/nautobot/issues/6738 in py3.8-stable CI test.
     @classmethod
@@ -180,12 +182,21 @@ class IPAddressModel(vSphereModelDiffSync):
     _model = IPAddress
     _modelname = "ip_address"
     _identifiers = ("host", "mask_length", "status__name")
-    _attributes = ("vm_interfaces",)
+    _attributes = ("vm_interfaces", "tenant__name")
 
     host: str
     mask_length: int
     status__name: str
     vm_interfaces: List[InterfacesDict] = []
+    tenant__name: Optional[str] = None
+
+    @classmethod
+    def _update_obj_with_parameters(cls, obj, parameters, adapter):
+        """Update the IP Address, creating a new one under its Prefix in the Namespace the sync covers."""
+        if not obj.present_in_database:
+            # Nautobot finds a new IP Address's parent Prefix in the Namespace it is given, Global otherwise.
+            obj._namespace = adapter.namespace  # pylint: disable=protected-access
+        super()._update_obj_with_parameters(obj, parameters, adapter)
 
     @classmethod
     def get_queryset(cls, config, cluster_filters):
@@ -221,7 +232,16 @@ class VirtualMachineModel(vSphereModelDiffSync):
     _model = VirtualMachine
     _modelname = "virtual_machine"
     _identifiers = ("name", "cluster__name")
-    _attributes = ("status__name", "vcpus", "memory", "disk", "primary_ip4__host", "primary_ip6__host", "tags")
+    _attributes = (
+        "status__name",
+        "vcpus",
+        "memory",
+        "disk",
+        "primary_ip4__host",
+        "primary_ip6__host",
+        "tags",
+        "platform__name",
+    )
     _children = {"interface": "interfaces"}
 
     name: str
@@ -233,6 +253,7 @@ class VirtualMachineModel(vSphereModelDiffSync):
     primary_ip4__host: Optional[str] = None
     primary_ip6__host: Optional[str] = None
     tags: List[TagDict] = []
+    platform__name: Optional[str] = None
 
     interfaces: List[VMInterface] = []
 
@@ -246,6 +267,11 @@ class VirtualMachineModel(vSphereModelDiffSync):
         """
         parameters = dict(parameters)
         tags = parameters.pop("tags", None)
+        if parameters.get("platform__name"):
+            # Created here, as contrib only looks up the Platform a Virtual Machine names.
+            platform, created = Platform.objects.get_or_create(name=parameters["platform__name"])
+            if created:
+                adapter.job.logger.info(f"Created Platform {platform.name} for the guest OS of {obj}.")
         super()._update_obj_with_parameters(obj, parameters, adapter)
         if tags is None:
             return
