@@ -57,6 +57,20 @@ class NBAdapter(NautobotAdapter):
             self._managed_tag_names = set(get_managed_tags(MANAGED_TAG_INTEGRATION).values_list("name", flat=True))
         return [tag for tag in related_objects if tag["name"] in self._managed_tag_names]
 
+    def _handle_single_parameter(self, parameters, parameter_name, database_object, diffsync_model):
+        """Load a Virtual Machine's Platform only when the guest OS is synced.
+
+        Otherwise it is read as none, as the vSphere side reports it, so a Platform set in Nautobot is kept.
+        """
+        if (
+            diffsync_model is VirtualMachineModel
+            and parameter_name == "platform__name"
+            and not self.config.sync_guest_os
+        ):
+            parameters[parameter_name] = None
+            return
+        super()._handle_single_parameter(parameters, parameter_name, database_object, diffsync_model)
+
     def load_param_mac_address(self, parameter_name, database_object):
         """Force mac address to string when loading it into the diffsync store."""
         return str(getattr(database_object, parameter_name))

@@ -34,6 +34,7 @@ from nautobot.ipam.models import RouteTarget as NautobotRouteTarget
 import nautobot_ssot.integrations.ipfabric.utilities.cables as tonb_cables
 import nautobot_ssot.integrations.ipfabric.utilities.nbutils as tonb_nbutils
 from nautobot_ssot.integrations.ipfabric.constants import (
+    CONSOLE_SERVER_PORT_FIELDS,
     DEFAULT_CABLE_STATUS,
     DEFAULT_DEVICE_ROLE,
     DEFAULT_DEVICE_ROLE_COLOR,
@@ -403,7 +404,11 @@ class Device(DiffSyncExtras):
         "vc_position",
         "vc_master",
     )
-    _children = {"interface": "interfaces"}
+    _children = {
+        "interface": "interfaces",
+        "console_server_port": "console_server_ports",
+        "inventory_item": "inventory_items",
+    }
 
     name: str
     location_name: Optional[str] = None
@@ -426,6 +431,8 @@ class Device(DiffSyncExtras):
     mgmt_address: Optional[str] = None
 
     interfaces: List["Interface"] = []
+    console_server_ports: List["ConsoleServerPort"] = []
+    inventory_items: List["InventoryItem"] = []
 
     @classmethod
     def create(cls, adapter, ids, attrs):
@@ -1520,6 +1527,168 @@ class VrfDeviceAssignment(DiffSyncExtras):
             return None
         # Neither a Status nor a Tag to mark, so Safe Delete Mode leaves the assignment in place.
         self.safe_delete(assignment, None, None)
+        return super().delete()
+
+
+class ConsoleServerPort(DiffSyncExtras):
+    """A serial port on a console server, such as an Opengear device.
+
+    A child of its Device, as an Interface is, so it is written after the Device and removed with it.
+
+    Each port is written on its own rather than through Bulk Write Mode's queue. A port Nautobot
+    already holds is updated under its name rather than duplicated, and the ports Nautobot creates
+    from a Device Type exist only once the Device has been saved.
+
+    What IP Fabric reports about the port's configuration is kept in custom fields. Nautobot's own
+    `label` is left alone, because a CMDB often has a label typed in by hand.
+    """
+
+    batched: ClassVar[bool] = False
+
+    _modelname = "console_server_port"
+    _identifiers = ("name", "device_name")
+    _shortname = ("name",)
+    _attributes = tuple(CONSOLE_SERVER_PORT_FIELDS)
+
+    name: str
+    device_name: str
+    label: Optional[str] = None
+    pinout: Optional[str] = None
+    flow_control: Optional[str] = None
+    logging_level: Optional[str] = None
+
+    @staticmethod
+    def find_device(adapter, device_name: str):
+        """Return the Nautobot Device a port is on, or None after logging why none was found."""
+        device = adapter.writer.find(NautobotDevice, device_name) or tonb_nbutils.get_syncable_device(
+            device_name, scope=adapter.device_scope
+        )
+        if device is None:
+            adapter.job.logger.warning(
+                "Unable to find a Device named %s, so its Console Server Ports are not synced.", device_name
+            )
+        return device
+
+    @classmethod
+    def create(cls, adapter, ids, attrs):
+        """Create a Console Server Port in Nautobot, or update the one of that name the Device has."""
+        device = cls.find_device(adapter, ids["device_name"])
+        if device is None:
+            return None
+        if not tonb_nbutils.write_console_server_port(device, ids["name"], attrs, logger=adapter.job.logger):
+            return None
+        return super().create(ids=ids, adapter=adapter, attrs=attrs)
+
+    def update(self, attrs):
+        """Update what IP Fabric reports about a Console Server Port in Nautobot."""
+        device = self.find_device(self.adapter, self.device_name)
+        if device is None:
+            return None
+        if not tonb_nbutils.write_console_server_port(device, self.name, attrs, logger=self.adapter.job.logger):
+            return None
+        return super().update(attrs)
+
+    def delete(self) -> Optional["DiffSyncModel"]:
+        """Delete a Console Server Port from Nautobot, or mark it under Safe Delete Mode."""
+        device = self.find_device(self.adapter, self.device_name)
+        if device is None:
+            return None
+        port = device.console_server_ports.filter(name=self.name).first()
+        if port is None:
+            self.adapter.job.logger.error(
+                "Unable to find a Console Server Port named %s on Device %s to delete.", self.name, self.device_name
+            )
+            return None
+        # Console Server Ports have no Status, so Safe Delete Mode tags one rather than marking it.
+        self.safe_delete(port, None, self.adapter.safe_delete_tag)
+        return super().delete()
+
+
+class InventoryItem(DiffSyncExtras):
+    """A part IP Fabric reports in a Device, such as a line card, power supply or optic.
+
+    A child of its Device, as an Interface is, so it is written after the Device and removed with it.
+    Only top-level Inventory Items are covered: IP Fabric reports parts as a flat list, so an item
+    nested under another one was put there by hand.
+
+    Each item is written on its own rather than through Bulk Write Mode's queue, so that an item
+    Nautobot already holds is updated under its name rather than duplicated.
+    """
+
+    batched: ClassVar[bool] = False
+
+    _modelname = "inventory_item"
+    _identifiers = ("name", "device_name")
+    _shortname = ("name",)
+    _attributes = ("part_id", "serial", "manufacturer_name", "part_description", "part_version_id")
+
+    name: str
+    device_name: str
+    part_id: Optional[str] = None
+    serial: Optional[str] = None
+    manufacturer_name: Optional[str] = None
+    part_description: Optional[str] = None
+    part_version_id: Optional[str] = None
+
+    @staticmethod
+    def find_device(adapter, device_name: str):
+        """Return the Nautobot Device an item is in, or None after logging why none was found."""
+        device = adapter.writer.find(NautobotDevice, device_name) or tonb_nbutils.get_syncable_device(
+            device_name, scope=adapter.device_scope
+        )
+        if device is None:
+            adapter.job.logger.warning(
+                "Unable to find a Device named %s, so its Inventory Items are not synced.", device_name
+            )
+        return device
+
+    @staticmethod
+    def to_nautobot(adapter, attrs: dict) -> dict:
+        """Return the attributes being written, with the Manufacturer named by `manufacturer_name` in its place.
+
+        A Manufacturer that cannot be found or created, such as one outside the sync's scope that
+        Nautobot does not hold, is written as none rather than holding back the rest of the item.
+        """
+        values = {key: value for key, value in attrs.items() if key != "manufacturer_name"}
+        if "manufacturer_name" in attrs:
+            name = attrs["manufacturer_name"]
+            values["manufacturer"] = resolve_manufacturer(adapter, name) if name else None
+        return values
+
+    @classmethod
+    def create(cls, adapter, ids, attrs):
+        """Create an Inventory Item in Nautobot, or update the one of that name the Device has."""
+        device = cls.find_device(adapter, ids["device_name"])
+        if device is None:
+            return None
+        values = cls.to_nautobot(adapter, attrs)
+        if not tonb_nbutils.write_inventory_item(device, ids["name"], values, logger=adapter.job.logger):
+            return None
+        return super().create(ids=ids, adapter=adapter, attrs=attrs)
+
+    def update(self, attrs):
+        """Update what IP Fabric reports about an Inventory Item in Nautobot."""
+        device = self.find_device(self.adapter, self.device_name)
+        if device is None:
+            return None
+        values = self.to_nautobot(self.adapter, attrs)
+        if not tonb_nbutils.write_inventory_item(device, self.name, values, logger=self.adapter.job.logger):
+            return None
+        return super().update(attrs)
+
+    def delete(self) -> Optional["DiffSyncModel"]:
+        """Delete an Inventory Item from Nautobot, or mark it under Safe Delete Mode."""
+        device = self.find_device(self.adapter, self.device_name)
+        if device is None:
+            return None
+        item = device.inventory_items.filter(name=self.name, parent__isnull=True).first()
+        if item is None:
+            self.adapter.job.logger.error(
+                "Unable to find an Inventory Item named %s on Device %s to delete.", self.name, self.device_name
+            )
+            return None
+        # Inventory Items have no Status, so Safe Delete Mode tags one rather than marking it.
+        self.safe_delete(item, None, self.adapter.safe_delete_tag)
         return super().delete()
 
 

@@ -1,0 +1,1 @@
+Added the Sync Inventory Items option to the IP Fabric job, which syncs the parts IP Fabric reports for each Device to Nautobot Inventory Items, with each part's description and version ID recorded in custom fields.

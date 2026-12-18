@@ -122,6 +122,30 @@ SYNCABLE_OBJECTS: Tuple[SyncableObject, ...] = (
         requires=("ip_addresses",),
     ),
     SyncableObject(
+        key="console_server_ports",
+        label="Sync Console Server Ports",
+        description=(
+            "Sync the serial ports IP Fabric reports on console servers, such as Opengear devices, to "
+            "Nautobot Console Server Ports, with the label, pinout, flow control and logging level "
+            "each is configured with recorded in custom fields. Off by default. Only Devices IP "
+            "Fabric reports serial ports for are covered, so the Console Server Ports of every other "
+            "Device are left alone."
+        ),
+        default=False,
+    ),
+    SyncableObject(
+        key="inventory_items",
+        label="Sync Inventory Items",
+        description=(
+            "Sync the parts IP Fabric's part number inventory reports, such as line cards, power "
+            "supplies and optics, to Nautobot Inventory Items, with each part's description and "
+            "version ID recorded in custom fields. Off by default. Only Devices IP Fabric reports "
+            "parts for are covered, and only their top-level Inventory Items, so items nested under "
+            "another item are left alone."
+        ),
+        default=False,
+    ),
+    SyncableObject(
         key="prefixes",
         label="Sync Prefixes",
         description=(

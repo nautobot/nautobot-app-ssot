@@ -1,0 +1,1 @@
+Added the Sync Console Server Ports option to the IP Fabric job, which syncs the serial ports IP Fabric reports on console servers to Nautobot Console Server Ports, with each port's configured label, pinout, flow control and logging level recorded in custom fields.
