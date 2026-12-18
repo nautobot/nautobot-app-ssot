@@ -3,9 +3,13 @@
 import unittest
 from unittest.mock import Mock
 
+from nautobot.apps.testing import TestCase
 from nautobot.extras.choices import CustomFieldTypeChoices
 
+from nautobot_ssot.integrations.infoblox.diffsync.adapters.infoblox import InfobloxAdapter
 from nautobot_ssot.integrations.infoblox.utils import ext_attrs
+
+from .fixtures_infoblox import create_default_infoblox_config
 
 
 def _definition(ea_type, multi=False, name="Test EA"):
@@ -101,6 +105,12 @@ class TestExtAttrsUpdate(unittest.TestCase):
             ("legacy Text 07 matches 7 in Infoblox", {"cost": "07"}, {"cost": "7"}, {}),
             ("edited legacy Text date matches the epoch", {"renewal": "2026-01-01"}, {"renewal": "1767225600"}, {}),
             ("integer is sent as int", {"cost": 5}, {}, {"extattrs+": {"Cost": {"value": 5}}}),
+            (
+                "unconvertible Infoblox value is replaced",
+                {"cost": 5},
+                {"cost": "n/a"},
+                {"extattrs+": {"Cost": {"value": 5}}},
+            ),
             ("cleared value never removes", {"owner": None}, {"owner": "a"}, {}),
             ("empty string never removes", {"owner": ""}, {"owner": "a"}, {}),
             ("multi-value EA is skipped", {"tags": "['a']"}, {}, {}),
@@ -138,3 +148,31 @@ class TestExtAttrsUpdate(unittest.TestCase):
         definitions = {"site": _definition("STRING", name="Site")}
         payload = ext_attrs.ext_attrs_update({"site": "x"}, {}, definitions, "!!!", [], Mock(), "pfx")
         self.assertEqual(payload, {})
+
+
+class TestInfobloxAdapterTypedExtAttrs(TestCase):
+    """Network view and VLAN view EAs are converted to the type of their Custom Field."""
+
+    DEFINITIONS = {"cost": {"name": "Cost", "type": "INTEGER", "multi": False}}
+
+    def setUp(self):
+        self.conn = Mock()
+        self.adapter = InfobloxAdapter(
+            job=Mock(debug=False),
+            sync=Mock(),
+            conn=self.conn,
+            config=create_default_infoblox_config(),
+            ext_attr_defs=self.DEFINITIONS,
+        )
+
+    def test_network_view_ext_attrs_are_typed(self):
+        self.conn.get_network_views.return_value = [{"name": "default", "extattrs": {"Cost": {"value": "42"}}}]
+        self.adapter.load_network_views(
+            sync_filters=[{"network_view": "default"}], network_view_to_namespace_map={"default": "Global"}
+        )
+        self.assertEqual(self.adapter.get_all("namespace")[0].ext_attrs["cost"], 42)
+
+    def test_vlan_view_ext_attrs_are_typed(self):
+        self.conn.get_vlanviews.return_value = [{"name": "Campus", "extattrs": {"Cost": {"value": "42"}}}]
+        self.adapter.load_vlanviews()
+        self.assertEqual(self.adapter.get_all("vlangroup")[0].ext_attrs["cost"], 42)

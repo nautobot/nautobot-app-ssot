@@ -1740,6 +1740,19 @@ class TestInfobloxExtAttrsWriteBack(TestCase):
                     ref=ref, data={"extattrs+": {"Owner": {"value": "b"}}}
                 )
 
+    def test_unchanged_ext_attrs_are_not_written(self):
+        adapter = self._adapter()
+        self._network(adapter).update({"ext_attrs": {"owner": "a"}})
+        adapter.conn.update_ext_attrs.assert_not_called()
+
+    def test_container_description_is_updated_on_the_container(self):
+        adapter = self._adapter()
+        self._network(adapter, "container", "networkcontainer/abc").update({"description": "core"})
+        adapter.conn.update_network_container.assert_called_once_with(
+            prefix="10.0.0.0/24", network_view="default", comment="core"
+        )
+        adapter.conn.update_network.assert_not_called()
+
     def test_nothing_is_written_when_disabled(self):
         self.config.sync_ext_attrs_to_infoblox = False
         adapter = self._adapter()
@@ -1773,5 +1786,17 @@ class TestInfobloxExtAttrsWriteBack(TestCase):
     def test_rejected_ext_attrs_are_logged_and_the_sync_continues(self):
         adapter = self._adapter()
         adapter.conn.update_ext_attrs.side_effect = HTTPError("400", response=Mock(text="Invalid value"))
-        self._network(adapter).update({"ext_attrs": {"owner": "b"}})
+        network = self._network(adapter)
+        self.assertIs(network.update({"ext_attrs": {"owner": "b"}}), network)
+        adapter.job.logger.warning.assert_called_once()
+
+    def test_create_response_without_a_ref_is_not_written(self):
+        adapter = self._adapter()
+        adapter.conn.create_network.return_value = "not json"
+        adapter.prefix.create(
+            adapter=adapter,
+            ids={"network": "10.0.0.0/24", "namespace": "Global"},
+            attrs={"network_type": "network", "ext_attrs": {"owner": "a"}},
+        )
+        adapter.conn.update_ext_attrs.assert_not_called()
         adapter.job.logger.warning.assert_called_once()

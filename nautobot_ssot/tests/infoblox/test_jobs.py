@@ -40,6 +40,23 @@ class TestConnectToInfoblox(unittest.TestCase):
         job.logger.warning.assert_called_once()
 
 
+@patch.object(jobs.nautobot, "NautobotAdapter")
+@patch.object(jobs.infoblox, "InfobloxAdapter")
+class TestJobsLoadAdapters(unittest.TestCase):
+    """Both jobs hand the client and the EA definitions read in `sync_data` to their adapters."""
+
+    def test_adapters_get_the_client_and_definitions(self, mock_infoblox_adapter, mock_nautobot_adapter):
+        for job_class in (jobs.InfobloxDataSource, jobs.InfobloxDataTarget):
+            with self.subTest(job=job_class.__name__):
+                job = job_class()
+                job.client, job.ext_attr_defs, job.config, job.sync = "client", {"owner": {}}, "config", "sync"
+                job.load_source_adapter()
+                job.load_target_adapter()
+                infoblox_kwargs = mock_infoblox_adapter.call_args.kwargs
+                self.assertEqual((infoblox_kwargs["conn"], infoblox_kwargs["ext_attr_defs"]), ("client", {"owner": {}}))
+        self.assertEqual(mock_nautobot_adapter.call_args_list[0].kwargs["ext_attr_defs"], {"owner": {}})
+
+
 class TestJobsConnectInSyncData(unittest.TestCase):
     """Both jobs connect in `sync_data`, after the Sync record exists and before either adapter loads."""
 

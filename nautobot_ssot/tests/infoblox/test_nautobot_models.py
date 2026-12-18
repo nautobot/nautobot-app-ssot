@@ -1557,6 +1557,40 @@ class TestModelNautobotBranchMatrix(TestCase):
         with self.assertRaises(ValidationError):
             prefix.validated_save()
 
+    def test_process_ext_attrs_skips_empty_values(self):
+        prefix = self._base_prefix()
+        adapter = Mock(spec=NautobotAdapter)
+        adapter.job = Mock(logger=Mock())
+        adapter.config = Mock(infoblox_location_ext_attr="")
+        adapter.ext_attr_defs = {}
+        process_ext_attrs(adapter, prefix, {"owner": None, "note": "", "tags": []})
+        self.assertFalse(CustomField.objects.filter(key__in=["owner", "note", "tags"]).exists())
+
+    def test_process_ext_attrs_adds_each_select_choice_once(self):
+        prefix = self._base_prefix()
+        adapter = Mock(spec=NautobotAdapter)
+        adapter.job = Mock(logger=Mock())
+        adapter.config = Mock(infoblox_location_ext_attr="")
+        adapter.ext_attr_defs = {"tier": {"name": "Tier", "type": "ENUM", "multi": False}}
+        process_ext_attrs(adapter, prefix, {"tier": "gold"})
+        process_ext_attrs(adapter, prefix, {"tier": "gold"})
+        self.assertEqual(
+            list(CustomField.objects.get(key="tier").custom_field_choices.values_list("value", flat=True)), ["gold"]
+        )
+
+    def test_process_ext_attrs_ip_role_without_a_matching_role_warns(self):
+        """A built-in IP Address role name such as `vip` is looked up as a Role like any other value."""
+        ip = IPAddress(address="10.99.0.2/24", status=self.status_active, type="host", parent=self._base_prefix())
+        ip.validated_save()
+        adapter = Mock()
+        adapter.ext_attr_defs = {}
+        adapter.job = Mock(logger=Mock())
+        adapter.config = Mock(infoblox_location_ext_attr="")
+        adapter.role_map = {}
+        process_ext_attrs(adapter=adapter, obj=ip, extattrs={"role": "vip"})
+        self.assertIsNone(ip.role_id)
+        adapter.job.logger.warning.assert_called_once()
+
     def test_process_ext_attrs_success_matrix_for_ip(self):
         """Validate process_ext_attrs success branches for role/tenant/custom-field mapping."""
         prefix = self._base_prefix()

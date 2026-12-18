@@ -12,7 +12,7 @@ from nautobot.extras.choices import CustomFieldTypeChoices
 from nautobot.extras.models import CustomField as OrmCF
 from nautobot.extras.models import CustomFieldChoice as OrmCFChoice
 from nautobot.extras.models import RelationshipAssociation as OrmRelationshipAssociation
-from nautobot.ipam.choices import IPAddressRoleChoices, IPAddressTypeChoices
+from nautobot.ipam.choices import IPAddressTypeChoices
 from nautobot.ipam.models import VLAN as OrmVlan
 from nautobot.ipam.models import IPAddress as OrmIPAddress
 from nautobot.ipam.models import Namespace as OrmNamespace
@@ -145,25 +145,18 @@ def process_ext_attrs(adapter, obj: object, extattrs: dict):  # pylint: disable=
                             continue
                         _assign_vrf(adapter=adapter, obj=obj, vrf_name=str(vrf_name), attr=attr)
             if "role" in attr.lower():
-                if (
-                    isinstance(obj, OrmIPAddress)
-                    and isinstance(attr_value, str)
-                    and attr_value.lower() in IPAddressRoleChoices.as_dict()
-                ):
-                    obj.role = attr_value.lower()
-                else:
-                    try:
-                        obj.role_id = adapter.role_map[attr_value]
-                    except KeyError as err:
-                        adapter.job.logger.warning(
-                            f"Unable to find Role {attr_value} for {obj} found in Extensibility Attributes '{attr}'. {err}"
-                        )
-                    except TypeError as err:
-                        adapter.job.logger.warning(
-                            f"Cannot set role values {attr_value} for {obj}. Multiple roles are assigned "
-                            f"in Extensibility Attributes '{attr}', but multiple role assignments are not "
-                            f"supported by Nautobot. {err}"
-                        )
+                try:
+                    obj.role_id = adapter.role_map[attr_value]
+                except KeyError as err:
+                    adapter.job.logger.warning(
+                        f"Unable to find Role {attr_value} for {obj} found in Extensibility Attributes '{attr}'. {err}"
+                    )
+                except TypeError as err:
+                    adapter.job.logger.warning(
+                        f"Cannot set role values {attr_value} for {obj}. Multiple roles are assigned "
+                        f"in Extensibility Attributes '{attr}', but multiple role assignments are not "
+                        f"supported by Nautobot. {err}"
+                    )
             if attr.lower() in TENANT_EXT_ATTRS:
                 try:
                     obj.tenant_id = adapter.tenant_map[attr_value]

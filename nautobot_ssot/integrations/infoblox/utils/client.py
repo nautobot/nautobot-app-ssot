@@ -1193,7 +1193,11 @@ class InfobloxApi:  # pylint: disable=too-many-public-methods,  too-many-instanc
         return results
 
     def get_ext_attr_definitions(self) -> list:
-        """Return every Extensibility Attribute definition: its name, type and flags (`V` = multiple values)."""
+        """Return every Extensibility Attribute definition.
+
+        Returns:
+            list: Dicts with the definition's `name`, `type` and `flags` (`V` marks an EA that allows multiple values).
+        """
         # One unpaged request: a grid holds far fewer than 10000 EA definitions.
         params = {"_return_fields": "name,type,flags", "_max_results": 10000}
         return self._request("GET", "extensibleattributedef", params=params).json()

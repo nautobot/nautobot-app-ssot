@@ -1,5 +1,7 @@
 """Infoblox Models for Infoblox integration with SSoT app."""
 
+import json
+
 from requests.exceptions import HTTPError, RequestException
 
 from nautobot_ssot.integrations.infoblox.choices import (
@@ -67,8 +69,18 @@ class InfobloxNetwork(Network):
                 ref = adapter.conn.create_network_container(
                     prefix=network, comment=attrs.get("description", ""), network_view=network_view
                 )
-            # WAPI returns the new object's ref as a JSON string, e.g. "network/...:10.0.0.0/24/default".
-            _write_ext_attrs(adapter, ref.strip().strip('"'), attrs.get("ext_attrs"), {}, f"{network}-{network_view}")
+            if adapter.config.sync_ext_attrs_to_infoblox:
+                # WAPI returns the new object's ref as a JSON string, e.g. "network/...:10.0.0.0/24/default".
+                try:
+                    new_ref = json.loads(ref)
+                except (TypeError, ValueError):
+                    adapter.job.logger.warning(
+                        "Infoblox didn't return a ref for %s-%s, so its Extensibility Attributes weren't written.",
+                        network,
+                        network_view,
+                    )
+                    new_ref = None
+                _write_ext_attrs(adapter, new_ref, attrs.get("ext_attrs"), {}, f"{network}-{network_view}")
         except HTTPError as err:
             adapter.job.logger.warning(f"Failed to create {network}-{network_view} due to {err.response.text}")
         dhcp_ranges = attrs.get("ranges")
