@@ -3,9 +3,10 @@
 import os
 from datetime import datetime
 
-from diffsync.exceptions import ObjectNotCreated
+from diffsync.exceptions import ObjectNotCreated, ObjectNotFound
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
+from nautobot.dcim.choices import InterfaceTypeChoices
 from nautobot.dcim.models import Device as ORMDevice
 from nautobot.dcim.models import DeviceType, LocationType
 from nautobot.dcim.models import Interface as ORMInterface
@@ -501,7 +502,10 @@ class NautobotDevice(Device):
         # Remove tenant from attrs since we've already handled it
         attrs_copy = attrs.copy()
         attrs_copy.pop("tenant", None)
-        return super().create(adapter=adapter, ids=ids, attrs=attrs_copy)
+        model = super().create(adapter=adapter, ids=ids, attrs=attrs_copy)
+        # Interfaces synced from LibreNMS look their Device up by this ID.
+        model.uuid = new_device.id
+        return model
 
     def update(self, attrs):
         """Update Device in Nautobot from NautobotDevice object."""
@@ -609,25 +613,89 @@ class NautobotPort(Port):
 
     @classmethod
     def create(cls, adapter, ids, attrs):
-        """Create Port in Nautobot from NautobotPort object."""
-        raise NotImplementedError("NautobotPort create not yet implemented")
-        adapter.job.logger.debug(f'Creating Nautobot Interface {ids["name"]}')
-
-        return super().create(adapter=adapter, ids=ids, attrs=attrs)
+        """Create Interface in Nautobot from NautobotPort object."""
+        device = _interface_device(adapter, ids["device"])
+        if device is None:
+            adapter.job.logger.warning(
+                f'Skipping Interface {ids["name"]}: Device {ids["device"]} was not found in Nautobot.'
+            )
+            return None
+        if adapter.job.debug:
+            adapter.job.logger.debug(f'Creating Nautobot Interface {ids["name"]} on {ids["device"]}')
+        interface = ORMInterface(
+            device=device,
+            name=ids["name"],
+            type=_source_interface_type(adapter, ids),
+            status=Status.objects.get(name="Active"),
+            enabled=attrs.get("enabled") is not False,
+            mtu=attrs.get("mtu"),
+            description=attrs.get("description") or "",
+            mac_address=attrs.get("mac_address") or "",
+        )
+        interface.custom_field_data.update(
+            {
+                "librenms_port_id": attrs.get("port_id"),
+                "system_of_record": os.getenv("NAUTOBOT_SSOT_LIBRENMS_SYSTEM_OF_RECORD", "LibreNMS"),
+                "last_synced_from_sor": datetime.today().date().isoformat(),
+            }
+        )
+        try:
+            interface.validated_save()
+        except ValidationError as err:
+            adapter.job.logger.error(f'Failed to create Interface {ids["name"]} on {ids["device"]}: {err}')
+            return None
+        model = super().create(adapter=adapter, ids=ids, attrs=attrs)
+        model.uuid = interface.id
+        return model
 
     def update(self, attrs):
-        """Update Port in Nautobot from NautobotPort object."""
-        raise NotImplementedError("NautobotPort update not yet implemented")
-        self.adapter.job.logger.debug(f"Updating Nautobot Interface {self.name}")
-
+        """Update Interface in Nautobot from NautobotPort object."""
+        if self.adapter.job.debug:
+            self.adapter.job.logger.debug(f"Updating Nautobot Interface {self.name} on {self.device} with {attrs}")
+        interface = ORMInterface.objects.get(id=self.uuid)
+        if "port_id" in attrs:
+            interface.custom_field_data["librenms_port_id"] = attrs["port_id"]
+        if attrs.get("enabled") is not None:
+            interface.enabled = attrs["enabled"]
+        if "mtu" in attrs:
+            interface.mtu = attrs["mtu"]
+        if "description" in attrs:
+            interface.description = attrs["description"] or ""
+        if "mac_address" in attrs:
+            interface.mac_address = attrs["mac_address"] or ""
+        if check_sor_field(interface):
+            interface.custom_field_data["last_synced_from_sor"] = datetime.today().date().isoformat()
+        try:
+            interface.validated_save()
+        except ValidationError as err:
+            self.adapter.job.logger.error(f"Failed to update Interface {self.name} on {self.device}: {err}")
+            return None
         return super().update(attrs)
 
     def delete(self):
-        """Delete Port in Nautobot from NautobotPort object."""
-        raise NotImplementedError("NautobotPort delete not yet implemented")
-        self.adapter.job.logger.debug(f"Deleting Nautobot Interface {self.name}")
+        """Delete Interface in Nautobot from NautobotPort object."""
+        if self.adapter.job.debug:
+            self.adapter.job.logger.debug(f"Deleting Nautobot Interface {self.name} on {self.device}")
+        # Already gone when its Device was deleted earlier in the same sync.
+        ORMInterface.objects.filter(id=self.uuid).delete()
+        return super().delete()
 
-        port = ORMInterface.objects.get(id=self.uuid)
-        super().delete()
-        port.delete()
-        return self
+
+def _interface_device(adapter, device_name):
+    """Return the Nautobot Device that the adapter loaded or created under this name, if any."""
+    try:
+        device = adapter.get(adapter.device, device_name)
+    except ObjectNotFound:
+        return None
+    if device.uuid is None:
+        return None
+    return ORMDevice.objects.filter(id=device.uuid).first()
+
+
+def _source_interface_type(adapter, ids):
+    """Return the Interface type of the LibreNMS port being created, or "other" if it is unknown."""
+    try:
+        port = adapter.job.source_adapter.get("port", ids)
+    except (AttributeError, ObjectNotFound):
+        return InterfaceTypeChoices.TYPE_OTHER
+    return port.interface_type or InterfaceTypeChoices.TYPE_OTHER

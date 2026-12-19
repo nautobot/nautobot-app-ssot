@@ -238,10 +238,12 @@ class TestNautobotDeviceSecretsGroup(TestCase):
         """Leaving the Secrets Group field blank must still create the Device."""
         self.adapter.job.device_secrets_group = None
 
-        NautobotDevice.create(self.adapter, DEVICE_CREATE_IDS.copy(), DEVICE_CREATE_ATTRS.copy())
+        model = NautobotDevice.create(self.adapter, DEVICE_CREATE_IDS.copy(), DEVICE_CREATE_ATTRS.copy())
 
         new_orm_device = ORMDevice.objects.get(name="new-device")
         self.assertIsNone(new_orm_device.secrets_group)
+        # Interfaces created later in the same sync find their Device by this ID.
+        self.assertEqual(model.uuid, new_orm_device.id)
 
     def test_update_backfills_secrets_group_when_unset(self):
         """A Device with no Secrets Group picks one up on update."""

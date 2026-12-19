@@ -203,13 +203,40 @@ The LibreNMS SSoT integration is built as part of the [Nautobot Single Source of
 
     A run limited to a device group never deletes Devices or Locations from Nautobot, because anything outside the group is missing from the LibreNMS data on purpose. Updates and creates still happen as usual. To remove Devices that were deleted from LibreNMS, run the job without a device group.
 
-From LibreNMS into Nautobot, the app synchronizes devices, and Locations. Here is a table showing the data mappings when syncing from LibreNMS to Nautobot.
+- sync_interfaces: Whether to create, update and delete Interfaces from LibreNMS ports. Off by default, which only sets the LibreNMS Port ID on Interfaces that already exist. See [Interfaces and LibreNMS Port IDs](#interfaces-and-librenms-port-ids).
+- interface_name_field: Which LibreNMS port field matches the Interface name in Nautobot, `ifName` (the default) or `ifDescr`.
+
+#### Interfaces and LibreNMS Port IDs
+
+Each run sets the `LibreNMS Port ID` custom field on the Interfaces of the synced Devices. An Interface matches a LibreNMS port when it is on the same Device and its name equals the port's `ifName`, or `ifDescr` if you pick that as the interface_name_field. Cisco devices report a short `ifName` such as `Gi0/1`, so pick `ifDescr` if your Interfaces use the full `GigabitEthernet0/1` name.
+
+With sync_interfaces off, the Port ID is the only thing the job changes. Interfaces that LibreNMS doesn't know about are left alone, and no Interfaces are created.
+
+With sync_interfaces on, the job also does the following:
+
+- Creates an Interface for each LibreNMS port that Nautobot doesn't have. Its type is `LAG`, `Bridge` or `Virtual` when the port's `ifType` says so, and `Other` for everything else. The type is only set on create, so you can correct it in Nautobot and later syncs keep your value.
+- Keeps the enabled state (`ifAdminStatus`), MTU (`ifMtu`), description (`ifAlias`) and MAC address (`ifPhysAddress`) of matching Interfaces in step with LibreNMS.
+- Deletes an Interface whose port is gone from LibreNMS, but only if the job created it. Interfaces that you or another job created are never deleted.
+
+The Port ID lets you link an Interface to its page in LibreNMS. Create a [custom link](https://docs.nautobot.com/projects/core/en/stable/user-guide/platform-functionality/customlink/) for `dcim | interface` with this link text, which hides the link on Interfaces without a Port ID:
+
+```jinja
+{% if obj.cf.librenms_port_id %}LibreNMS{% endif %}
+```
+
+And this URL, with your LibreNMS address in place of `librenms.example.com`:
+
+```jinja
+https://librenms.example.com/device/device={{ obj.device.cf.librenms_device_id }}/tab=port/port={{ obj.cf.librenms_port_id }}/
+```
+
+From LibreNMS into Nautobot, the app synchronizes Devices, Locations and Interfaces. Here is a table showing the data mappings when syncing from LibreNMS to Nautobot.
 
 | LibreNMS objects        | Nautobot objects             |
 | ----------------------- | ---------------------------- |
 | geo location            | Location                     |
 | device                  | Device                       |
-| interface               | Interface `**`               |
+| port                    | Interface                    |
 | device os               | Platform/Manufacturer `*`    |
 | os version              | Software/SoftwareImage       |
 | ip address              | IPAddress `**`               |

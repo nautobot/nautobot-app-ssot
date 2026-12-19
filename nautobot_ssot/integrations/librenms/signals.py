@@ -125,6 +125,17 @@ def nautobot_database_ready_callback(sender, *, apps, **kwargs):  # pylint: disa
     )
     poller_group_custom_field.content_types.add(ContentType.objects.get_for_model(signal_to_model_mapping["device"]))
 
+    port_id_cf_dict = {
+        "type": CustomFieldTypeChoices.TYPE_INTEGER,
+        "key": "librenms_port_id",
+        "label": "LibreNMS Port ID",
+        "description": "ID of the matching LibreNMS port, set by the LibreNMS to Nautobot job.",
+        "default": None,
+        "filter_logic": "exact",
+    }
+    port_id_custom_field, _ = CustomField.objects.update_or_create(key=port_id_cf_dict["key"], defaults=port_id_cf_dict)
+    port_id_custom_field.content_types.add(ContentType.objects.get_for_model(signal_to_model_mapping["interface"]))
+
     models_to_sync = [
         "device",
         "interface",
