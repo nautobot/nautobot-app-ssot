@@ -33,6 +33,7 @@ class Network(DiffSyncModel):
     vlans: Optional[dict] = None
     ranges: Optional[list] = []
     pk: Optional[uuid.UUID] = None
+    ref: Optional[str] = None
 
 
 class VlanView(DiffSyncModel):

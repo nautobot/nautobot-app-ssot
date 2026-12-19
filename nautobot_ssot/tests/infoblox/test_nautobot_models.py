@@ -5,6 +5,7 @@ import uuid
 from unittest.mock import Mock
 
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from nautobot.apps.testing import TestCase, TransactionTestCase
 from nautobot.dcim.models import Location, LocationType
 from nautobot.extras.choices import CustomFieldTypeChoices
@@ -1452,6 +1453,144 @@ class TestModelNautobotBranchMatrix(TestCase):
         pfx.validated_save()
         return pfx
 
+    def _sync_typed_ext_attrs(self):
+        """Read raw EAs through the Infoblox adapter and store them with `process_ext_attrs`, as a sync does."""
+        prefix = self._base_prefix()
+        CustomField.objects.create(key="legacy_cost", label="Legacy Cost", type=CustomFieldTypeChoices.TYPE_TEXT)
+        definitions = {
+            "cost_center": {"name": "Cost Center", "type": "INTEGER", "multi": False},
+            "spare_ports": {"name": "Spare Ports", "type": "INTEGER", "multi": False},
+            "legacy_cost": {"name": "Legacy Cost", "type": "INTEGER", "multi": False},
+            "renewal": {"name": "Renewal", "type": "DATE", "multi": False},
+            "docs": {"name": "Docs", "type": "URL", "multi": False},
+            "tier": {"name": "Tier", "type": "ENUM", "multi": False},
+            "owners": {"name": "Owners", "type": "ENUM", "multi": True},
+            "contact": {"name": "Contact", "type": "EMAIL", "multi": False},
+            "role_review": {"name": "Role Review", "type": "DATE", "multi": False},
+        }
+        raw = {
+            "Cost Center": {"value": 42},
+            "Spare Ports": {"value": 0},
+            "Legacy Cost": {"value": 7},
+            "Renewal": {"value": 1767225600},
+            "Docs": {"value": "https://wiki.example.com/net"},
+            "Tier": {"value": "gold"},
+            "Owners": {"value": ["neteng", "secops"]},
+            "Contact": {"value": "noc@example.com"},
+            "Role Review": {"value": 1767225600},
+            "Note": {"value": 5},
+        }
+        infoblox_adapter = InfobloxAdapter(conn=Mock(), config=self.config, ext_attr_defs=definitions)
+        infoblox_side = infoblox_adapter._get_ext_attr_dict(raw, excluded_attrs=[])  # pylint: disable=protected-access
+        adapter = Mock(spec=NautobotAdapter)
+        adapter.job = Mock(logger=Mock())
+        adapter.config = Mock(infoblox_location_ext_attr="")
+        adapter.ext_attr_defs = definitions
+        process_ext_attrs(adapter, prefix, infoblox_side)
+        prefix.validated_save()
+        prefix.refresh_from_db()
+
+        return prefix, infoblox_side
+
+    def test_new_ext_attr_custom_fields_get_the_infoblox_type(self):
+        _, infoblox_side = self._sync_typed_ext_attrs()
+        self.assertEqual(
+            dict(CustomField.objects.filter(key__in=infoblox_side).values_list("key", "type")),
+            {
+                "cost_center": CustomFieldTypeChoices.TYPE_INTEGER,
+                "spare_ports": CustomFieldTypeChoices.TYPE_INTEGER,
+                "legacy_cost": CustomFieldTypeChoices.TYPE_TEXT,
+                "renewal": CustomFieldTypeChoices.TYPE_DATE,
+                "docs": CustomFieldTypeChoices.TYPE_URL,
+                "tier": CustomFieldTypeChoices.TYPE_SELECT,
+                "owners": CustomFieldTypeChoices.TYPE_TEXT,
+                "contact": CustomFieldTypeChoices.TYPE_TEXT,
+                "note": CustomFieldTypeChoices.TYPE_TEXT,
+                "role_review": CustomFieldTypeChoices.TYPE_TEXT,
+            },
+        )
+
+    def test_ext_attr_values_round_trip_without_a_repeat_diff(self):
+        prefix, infoblox_side = self._sync_typed_ext_attrs()
+        self.assertEqual({key: prefix.custom_field_data[key] for key in infoblox_side}, infoblox_side)
+        self.assertEqual(
+            {key: infoblox_side[key] for key in ("cost_center", "spare_ports", "legacy_cost", "renewal", "owners")},
+            {
+                "cost_center": 42,
+                "spare_ports": 0,
+                "legacy_cost": "7",
+                "renewal": "2026-01-01",
+                "owners": "['neteng', 'secops']",
+            },
+        )
+
+    def test_select_choice_is_added_for_a_synced_value(self):
+        self._sync_typed_ext_attrs()
+        self.assertEqual(
+            list(CustomField.objects.get(key="tier").custom_field_choices.values_list("value", flat=True)), ["gold"]
+        )
+
+    def test_relationship_ext_attrs_keep_their_raw_value(self):
+        """A `vrf` EA list reaches `process_ext_attrs` as a list, even when an older Text custom field exists."""
+        CustomField.objects.create(key="vrf", label="vrf", type=CustomFieldTypeChoices.TYPE_TEXT)
+        adapter = InfobloxAdapter(conn=Mock(), config=self.config)
+        CustomField.objects.create(key="department", label="department", type=CustomFieldTypeChoices.TYPE_INTEGER)
+        extattrs = {"VRF": {"value": ["red", "blue"]}, "Tenant": {"value": 100}, "Department": {"value": 42}}
+        self.assertEqual(
+            adapter._get_ext_attr_dict(extattrs, excluded_attrs=[]),  # pylint: disable=protected-access
+            {"vrf": ["red", "blue"], "tenant": "100", "department": 42},
+        )
+
+    def test_process_ext_attrs_leaves_a_curated_select_field_alone(self):
+        prefix = self._base_prefix()
+        environment = CustomField.objects.create(
+            key="environment", label="Environment", type=CustomFieldTypeChoices.TYPE_SELECT
+        )
+        environment.content_types.add(ContentType.objects.get_for_model(Prefix))
+        environment.custom_field_choices.create(value="prod")
+        adapter = Mock(spec=NautobotAdapter)
+        adapter.job = Mock(logger=Mock())
+        adapter.config = Mock(infoblox_location_ext_attr="")
+        adapter.ext_attr_defs = {"environment": {"name": "Environment", "type": "ENUM", "multi": False}}
+        process_ext_attrs(adapter, prefix, {"environment": "staging"})
+        self.assertEqual(list(environment.custom_field_choices.values_list("value", flat=True)), ["prod"])
+        with self.assertRaises(ValidationError):
+            prefix.validated_save()
+
+    def test_process_ext_attrs_skips_empty_values(self):
+        prefix = self._base_prefix()
+        adapter = Mock(spec=NautobotAdapter)
+        adapter.job = Mock(logger=Mock())
+        adapter.config = Mock(infoblox_location_ext_attr="")
+        adapter.ext_attr_defs = {}
+        process_ext_attrs(adapter, prefix, {"owner": None, "note": "", "tags": []})
+        self.assertFalse(CustomField.objects.filter(key__in=["owner", "note", "tags"]).exists())
+
+    def test_process_ext_attrs_adds_each_select_choice_once(self):
+        prefix = self._base_prefix()
+        adapter = Mock(spec=NautobotAdapter)
+        adapter.job = Mock(logger=Mock())
+        adapter.config = Mock(infoblox_location_ext_attr="")
+        adapter.ext_attr_defs = {"tier": {"name": "Tier", "type": "ENUM", "multi": False}}
+        process_ext_attrs(adapter, prefix, {"tier": "gold"})
+        process_ext_attrs(adapter, prefix, {"tier": "gold"})
+        self.assertEqual(
+            list(CustomField.objects.get(key="tier").custom_field_choices.values_list("value", flat=True)), ["gold"]
+        )
+
+    def test_process_ext_attrs_ip_role_without_a_matching_role_warns(self):
+        """A built-in IP Address role name such as `vip` is looked up as a Role like any other value."""
+        ip = IPAddress(address="10.99.0.2/24", status=self.status_active, type="host", parent=self._base_prefix())
+        ip.validated_save()
+        adapter = Mock()
+        adapter.ext_attr_defs = {}
+        adapter.job = Mock(logger=Mock())
+        adapter.config = Mock(infoblox_location_ext_attr="")
+        adapter.role_map = {}
+        process_ext_attrs(adapter=adapter, obj=ip, extattrs={"role": "vip"})
+        self.assertIsNone(ip.role_id)
+        adapter.job.logger.warning.assert_called_once()
+
     def test_process_ext_attrs_success_matrix_for_ip(self):
         """Validate process_ext_attrs success branches for role/tenant/custom-field mapping."""
         prefix = self._base_prefix()
@@ -1464,6 +1603,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         ip.validated_save()
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         # Blank -> backwards-compatible site/facility/location matching. A bare Mock would otherwise
         # return a truthy Mock here and disable the built-in location names.
@@ -1492,6 +1632,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         prefix = self._base_prefix(prefix="10.99.1.0/24")
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         # Blank -> backwards-compatible site/facility/location matching. A bare Mock would otherwise
         # return a truthy Mock here and disable the built-in location names.
@@ -1523,6 +1664,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         prefix = self._base_prefix(prefix="10.99.5.0/24")
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         # Mirrors a Region: found by name, but its LocationType does not permit Prefixes.
@@ -1557,6 +1699,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         )
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.location_map = {
@@ -1584,6 +1727,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         )
 
         adapter = Mock(spec=NautobotAdapter)
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.vlangroup_map = {}
@@ -1612,6 +1756,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         """
         ip_address = IPAddress(address="10.99.7.1/24")
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.location_map = {
@@ -1634,6 +1779,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         ):
             with self.subTest(model=obj._meta.model_name):
                 adapter = Mock()
+                adapter.ext_attr_defs = {}
                 adapter.job = Mock(logger=Mock())
                 adapter.config = Mock(infoblox_location_ext_attr="")
                 adapter.vrf_map = {"red": uuid.uuid4()}
@@ -1653,6 +1799,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         green_other = VRF.objects.create(name="green", namespace=other_namespace)
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.vrf_map = {
@@ -1673,6 +1820,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         prefix = self._base_prefix(prefix="10.99.12.0/24")
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.vrf_map = {(self.namespace_dev.id, "red"): None}
@@ -1691,6 +1839,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         prefix = self._base_prefix(prefix="10.99.13.0/24")
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.vrf_map = {(self.namespace_dev.id, "100"): vrf.id}
@@ -1710,6 +1859,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         prefix = self._base_prefix(prefix="10.99.6.0/24")
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.location_map = {
@@ -1734,6 +1884,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         prefix = self._base_prefix(prefix="10.99.7.0/24")
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.location_map = {}
@@ -1757,8 +1908,9 @@ class TestModelNautobotBranchMatrix(TestCase):
         prefix = self._base_prefix(prefix="10.99.9.0/24")
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
-        adapter.config = Mock(infoblox_location_ext_attr="region_site")
+        adapter.config = Mock(infoblox_location_ext_attr="Region Site")
         adapter.location_map = {
             location.name.lower(): {
                 "id": location.id,
@@ -1784,6 +1936,7 @@ class TestModelNautobotBranchMatrix(TestCase):
         prefix = self._base_prefix(prefix="10.99.10.0/24")
 
         adapter = Mock()
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="region_site")
         adapter.location_map = {
@@ -1931,6 +2084,7 @@ class TestModelNautobotVlanCreateAutocommit(TransactionTestCase):
         vlan_group, _ = VLANGroup.objects.get_or_create(name="VG-Autocommit")
 
         adapter = Mock(spec=NautobotAdapter)
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.status_map = {"Active": status_active.id}
@@ -1960,6 +2114,7 @@ class TestModelNautobotVlanCreateAutocommit(TransactionTestCase):
         vlan_group, _ = VLANGroup.objects.get_or_create(name="VG-Rollback", defaults={"range": "1-100"})
 
         adapter = Mock(spec=NautobotAdapter)
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="")
         adapter.status_map = {"Active": status_active.id}
@@ -1995,6 +2150,7 @@ class TestModelNautobotNetworkCreateAutocommit(TransactionTestCase):
         vrf = VRF.objects.create(name="red", namespace=namespace)
 
         adapter = Mock(spec=NautobotAdapter)
+        adapter.ext_attr_defs = {}
         adapter.job = Mock(logger=Mock())
         adapter.config = Mock(infoblox_location_ext_attr="", infoblox_network_view_to_namespace_map={})
         adapter.status_map = {"Active": status_active.id}

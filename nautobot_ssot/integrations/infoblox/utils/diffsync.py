@@ -3,11 +3,11 @@
 from typing import Optional
 
 from django.contrib.contenttypes.models import ContentType
-from django.utils.text import slugify
 from nautobot.extras.models import CustomField, Tag
 from nautobot.ipam.models import VLAN, IPAddress, Namespace, Prefix
 
 from nautobot_ssot.integrations.infoblox.constant import TAG_COLOR
+from nautobot_ssot.integrations.infoblox.utils.ext_attrs import custom_field_key
 
 # Custom fields managed by the integration itself; never compared as Extensibility Attributes.
 DEFAULT_EXCLUDED_CFS = frozenset(
@@ -82,7 +82,7 @@ def get_ext_attr_dict(extattrs: dict, excluded_attrs: Optional[list] = None):
     excluded = set(excluded_attrs or [])
     fixed_dict = {}
     for key, value in extattrs.items():
-        cf_key = slugify(key).replace("-", "_")
+        cf_key = custom_field_key(key)
         # Accept either the Infoblox EA name or the Nautobot custom field key derived from it.
         if key in excluded or cf_key in excluded:
             continue

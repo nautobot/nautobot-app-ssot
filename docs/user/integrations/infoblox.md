@@ -52,7 +52,7 @@ Extensibility Attributes in Infoblox are a method of adding additional contextua
 
 By default, an Extensibility Attribute named `site`, `facility`, or `location` is matched (by value) to a Nautobot Location. Matching is case-insensitive on both the attribute name and its value, so an Infoblox value of `MEMPHIS` will match a Nautobot Location named `Memphis`. The referenced Location must already exist in Nautobot - it is not created by the sync.
 
-If your Infoblox instance stores the Location under a different attribute name, set the **Infoblox Location Extensibility Attribute** (`infoblox_location_ext_attr`) option on the SSoT config. When set, **only** that attribute name is matched to a Location, and the built-in `site`/`facility`/`location` names become ordinary Custom Fields. Leave the option blank to keep the default `site`/`facility`/`location` behavior.
+If your Infoblox instance stores the Location under a different attribute name, set the **Infoblox Location Extensibility Attribute** (`infoblox_location_ext_attr`) option on the SSoT config. When set, **only** that attribute name is matched to a Location, and the built-in `site`/`facility`/`location` names become ordinary Custom Fields. The name is matched like a Custom Field key: case is ignored, spaces and dashes are treated the same, and other punctuation is dropped, so `Region Site` also matches `region-site`. Leave the option blank to keep the default `site`/`facility`/`location` behavior.
 
 #### VRF matching
 
@@ -63,6 +63,37 @@ An Extensibility Attribute named `vrf` on a Network is matched (by value) to a N
 - If two VRFs in the Namespace share the name, the value is skipped with a warning.
 - VRFs are only added to a Prefix. Removing the value in Infoblox does not remove the VRF from the Prefix.
 - IP Addresses cannot be assigned a VRF in Nautobot, so a `vrf` Extensibility Attribute on an IP Address is skipped with a warning.
+
+### Custom Field Types
+
+The sync reads each Extensibility Attribute definition from Infoblox. When it creates the Custom Field for a single-value Extensibility Attribute, it uses the matching type:
+
+| Infoblox type | Nautobot Custom Field type |
+| --- | --- |
+| Integer | Integer |
+| Date | Date, holding the UTC date |
+| URL | URL |
+| List | Selection, with a choice added for each value the sync sees |
+| String, Email, or any type that allows multiple values | Text |
+
+- The Infoblox API user needs read access to `extensibleattributedef`. If the sync can't read the definitions, it logs a warning and creates new Custom Fields as Text.
+- A Custom Field is typed only when the sync creates it. Nautobot doesn't allow changing the type of an existing Custom Field, so fields created by earlier versions stay Text. To get the typed field, delete the Custom Field in Nautobot and run the sync again; the values are read again from Infoblox.
+- Choices are added only to Selection fields in the Custom Field grouping `Infoblox`, which the sync gives the fields it creates. A Selection field in any other grouping keeps its choices.
+- The Custom Fields for the Extensibility Attributes used for Location, VRF, Role and Tenant matching are created as Text.
+- If two Extensibility Attribute names give the same Custom Field key, for example `Site Code` and `site-code`, both stay Text and the Job logs a warning.
+
+### Writing Extensibility Attributes to Infoblox
+
+When **Sync Extensibility Attributes to Infoblox** (`sync_ext_attrs_to_infoblox`) is enabled, the Nautobot ⟹ Infoblox Job writes the Custom Field values of Prefixes to their Infoblox network or network container:
+
+- Only single-value Extensibility Attributes defined in Infoblox are written. The sync doesn't create Extensibility Attribute definitions. If the Job can't read the definitions, nothing is written.
+- Extensibility Attributes whose names give the same Custom Field key, such as `Site Code` and `site-code`, aren't written.
+- An Extensibility Attribute is matched to the Prefix Custom Field whose key is the Extensibility Attribute name in lower case, with spaces and dashes replaced by underscores and other punctuation removed. For example, `Cost Center` matches `cost_center`.
+- Nautobot's value replaces the value in Infoblox, including a value the network inherits from a parent network container. An Extensibility Attribute changed in Infoblox is set back to the Nautobot value, so run the Infoblox ⟹ Nautobot Job first to bring Nautobot up to date.
+- A value is set or changed, never removed. Clearing a Custom Field in Nautobot leaves the Extensibility Attribute in Infoblox.
+- The Extensibility Attributes used for Location, VRF, Role and Tenant matching, and those in **Extensible Attributes/Custom Fields to Ignore**, are never written.
+- If Infoblox rejects a value, it rejects the whole update for that Prefix: none of its changed Extensibility Attributes are written. The Job logs a warning naming the Prefix and continues with the next one.
+- Extensibility Attributes on IP Addresses, DNS records, VLANs, VLAN views and Namespaces aren't written.
 
 ## Deleting Objects in Nautobot
 

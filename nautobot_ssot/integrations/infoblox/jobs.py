@@ -1,5 +1,6 @@
 """Jobs for Infoblox integration with SSoT app."""
 
+import requests
 from diffsync.enum import DiffSyncFlags
 from django.templatetags.static import static
 from django.urls import reverse
@@ -12,6 +13,7 @@ from nautobot_ssot.models import SSOTInfobloxConfig
 
 from .diffsync.adapters import infoblox, nautobot
 from .utils.client import InfobloxApi
+from .utils.ext_attrs import index_definitions
 
 name = "SSoT - Infoblox DDI"  # pylint: disable=invalid-name
 
@@ -40,6 +42,33 @@ def _get_infoblox_client_config(app_config, debug):
     return infoblox_client_config
 
 
+def _connect_to_infoblox(job) -> tuple:
+    """Create the Infoblox client and read the EA definitions that both adapters use.
+
+    Returns:
+        tuple: (`InfobloxApi` client, EA definitions keyed by custom field key).
+    """
+    job.logger.info("Connecting to Infoblox")
+    client = InfobloxApi(**_get_infoblox_client_config(job.config, job.debug))
+    try:
+        ext_attr_defs, shared_keys = index_definitions(client.get_ext_attr_definitions())
+    # An unreachable Infoblox then fails in the adapter load, with the error in the sync log. `ValueError` is a body
+    # that isn't JSON on `requests` older than 2.27.
+    except (requests.exceptions.RequestException, ValueError) as err:
+        job.logger.warning(
+            "Can't read Extensibility Attribute definitions from Infoblox, so new EA custom fields are created as "
+            "Text and EAs aren't written to Infoblox: %s",
+            err,
+        )
+        return client, {}
+    if shared_keys:
+        job.logger.warning(
+            "These custom field keys match more than one Infoblox EA name, so those EAs are handled as Text: %s",
+            ", ".join(shared_keys),
+        )
+    return client, ext_attr_defs
+
+
 class InfobloxDataSource(DataSource):  # pylint: disable=too-many-instance-attributes
     """Infoblox SSoT Data Source."""
 
@@ -58,6 +87,8 @@ class InfobloxDataSource(DataSource):  # pylint: disable=too-many-instance-attri
         """Initialize InfobloxDataSource."""
         super().__init__()
         self.diffsync_flags = DiffSyncFlags.CONTINUE_ON_FAILURE
+        self.client = None
+        self.ext_attr_defs = {}
 
     class Meta:  # pylint: disable=too-few-public-methods
         """Information about the Job."""
@@ -80,17 +111,18 @@ class InfobloxDataSource(DataSource):  # pylint: disable=too-many-instance-attri
 
     def load_source_adapter(self):
         """Load Infoblox data."""
-        self.logger.info("Connecting to Infoblox")
-        client_config = _get_infoblox_client_config(self.config, self.debug)
-        client = InfobloxApi(**client_config)
-        self.source_adapter = infoblox.InfobloxAdapter(job=self, sync=self.sync, conn=client, config=self.config)
+        self.source_adapter = infoblox.InfobloxAdapter(
+            job=self, sync=self.sync, conn=self.client, config=self.config, ext_attr_defs=self.ext_attr_defs
+        )
         self.logger.info("Loading data from Infoblox...")
         self.source_adapter.load()
 
     def load_target_adapter(self):
         """Load Nautobot data."""
         self.logger.info("Connecting to Nautobot...")
-        self.target_adapter = nautobot.NautobotAdapter(job=self, sync=self.sync, config=self.config)
+        self.target_adapter = nautobot.NautobotAdapter(
+            job=self, sync=self.sync, config=self.config, ext_attr_defs=self.ext_attr_defs
+        )
         self.logger.info("Loading data from Nautobot...")
         self.target_adapter.load()
 
@@ -105,6 +137,11 @@ class InfobloxDataSource(DataSource):  # pylint: disable=too-many-instance-attri
         self.memory_profiling = kwargs.get("memory_profiling")
         self.parallel_loading = kwargs.get("parallel_loading")
         super().run(*args, **kwargs)
+
+    def sync_data(self, memory_profiling):
+        """Connect to Infoblox once the Sync record exists, then load and sync."""
+        self.client, self.ext_attr_defs = _connect_to_infoblox(self)
+        super().sync_data(memory_profiling)
 
 
 class InfobloxDataTarget(DataTarget):  # pylint: disable=too-many-instance-attributes
@@ -125,6 +162,8 @@ class InfobloxDataTarget(DataTarget):  # pylint: disable=too-many-instance-attri
         """Initialize InfobloxDataTarget."""
         super().__init__()
         self.diffsync_flags = DiffSyncFlags.CONTINUE_ON_FAILURE
+        self.client = None
+        self.ext_attr_defs = {}
 
     class Meta:  # pylint: disable=too-few-public-methods
         """Information about the Job."""
@@ -154,10 +193,9 @@ class InfobloxDataTarget(DataTarget):  # pylint: disable=too-many-instance-attri
 
     def load_target_adapter(self):
         """Load Infoblox data."""
-        self.logger.info("Connecting to Infoblox")
-        client_config = _get_infoblox_client_config(self.config, self.debug)
-        client = InfobloxApi(**client_config)
-        self.target_adapter = infoblox.InfobloxAdapter(job=self, sync=self.sync, conn=client, config=self.config)
+        self.target_adapter = infoblox.InfobloxAdapter(
+            job=self, sync=self.sync, conn=self.client, config=self.config, ext_attr_defs=self.ext_attr_defs
+        )
         self.logger.info("Loading data from Infoblox...")
         self.target_adapter.load()
 
@@ -172,6 +210,11 @@ class InfobloxDataTarget(DataTarget):  # pylint: disable=too-many-instance-attri
         self.memory_profiling = kwargs.get("memory_profiling")
         self.parallel_loading = kwargs.get("parallel_loading")
         super().run(*args, **kwargs)
+
+    def sync_data(self, memory_profiling):
+        """Connect to Infoblox once the Sync record exists, then load and sync."""
+        self.client, self.ext_attr_defs = _connect_to_infoblox(self)
+        super().sync_data(memory_profiling)
 
 
 jobs = [InfobloxDataSource, InfobloxDataTarget]

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 from nautobot.apps.testing import TestCase
+from requests.exceptions import HTTPError
 
 from nautobot_ssot.integrations.infoblox.choices import (
     DNSRecordTypeChoices,
@@ -1705,3 +1706,97 @@ class TestModelInfobloxDnsPTRRecord(TestCase):
             infoblox_adapter.conn.delete_ptr_record_by_ref.assert_called_once()
             infoblox_adapter.conn.delete_ptr_record_by_ref.assert_called_with(ref="record:ptr/xyz")
             mock_tag_involved_objects.assert_called_once()
+
+
+class TestInfobloxExtAttrsWriteBack(TestCase):
+    """Prefix custom field values are written to Infoblox EAs only when the config enables it."""
+
+    DEFINITIONS = {"owner": {"name": "Owner", "type": "STRING", "multi": False}}
+
+    def setUp(self):
+        self.config = create_default_infoblox_config()
+        self.config.sync_ext_attrs_to_infoblox = True
+
+    def _adapter(self):
+        return InfobloxAdapter(job=Mock(debug=False), conn=Mock(), config=self.config, ext_attr_defs=self.DEFINITIONS)
+
+    def _network(self, adapter, network_type="network", ref="network/abc"):
+        network = adapter.prefix(
+            network="10.0.0.0/24",
+            namespace="Global",
+            network_type=network_type,
+            ext_attrs={"owner": "a"},
+            ref=ref,
+        )
+        adapter.add(network)
+        return network
+
+    def test_prefix_update_writes_changed_ext_attrs(self):
+        for network_type, ref in (("network", "network/abc"), ("container", "networkcontainer/abc")):
+            with self.subTest(network_type=network_type):
+                adapter = self._adapter()
+                self._network(adapter, network_type, ref).update({"ext_attrs": {"owner": "b"}})
+                adapter.conn.update_ext_attrs.assert_called_once_with(
+                    ref=ref, data={"extattrs+": {"Owner": {"value": "b"}}}
+                )
+
+    def test_unchanged_ext_attrs_are_not_written(self):
+        adapter = self._adapter()
+        self._network(adapter).update({"ext_attrs": {"owner": "a"}})
+        adapter.conn.update_ext_attrs.assert_not_called()
+
+    def test_container_description_is_updated_on_the_container(self):
+        adapter = self._adapter()
+        self._network(adapter, "container", "networkcontainer/abc").update({"description": "core"})
+        adapter.conn.update_network_container.assert_called_once_with(
+            prefix="10.0.0.0/24", network_view="default", comment="core"
+        )
+        adapter.conn.update_network.assert_not_called()
+
+    def test_nothing_is_written_when_disabled(self):
+        self.config.sync_ext_attrs_to_infoblox = False
+        adapter = self._adapter()
+        self._network(adapter).update({"ext_attrs": {"owner": "b"}})
+        adapter.prefix.create(
+            adapter=adapter,
+            ids={"network": "10.0.1.0/24", "namespace": "Global"},
+            attrs={"network_type": "network", "ext_attrs": {"owner": "a"}},
+        )
+        adapter.conn.update_ext_attrs.assert_not_called()
+
+    def test_prefix_without_a_ref_is_not_written(self):
+        adapter = self._adapter()
+        self._network(adapter, ref=None).update({"ext_attrs": {"owner": "b"}})
+        adapter.conn.update_ext_attrs.assert_not_called()
+
+    def test_prefix_create_writes_ext_attrs_to_the_returned_ref(self):
+        for network_type, create_method in (("network", "create_network"), ("container", "create_network_container")):
+            with self.subTest(network_type=network_type):
+                adapter = self._adapter()
+                getattr(adapter.conn, create_method).return_value = '"network/abc:10.0.0.0/24/default"'
+                adapter.prefix.create(
+                    adapter=adapter,
+                    ids={"network": "10.0.0.0/24", "namespace": "Global"},
+                    attrs={"network_type": network_type, "ext_attrs": {"owner": "a"}},
+                )
+                adapter.conn.update_ext_attrs.assert_called_once_with(
+                    ref="network/abc:10.0.0.0/24/default", data={"extattrs+": {"Owner": {"value": "a"}}}
+                )
+
+    def test_rejected_ext_attrs_are_logged_and_the_sync_continues(self):
+        adapter = self._adapter()
+        adapter.conn.update_ext_attrs.side_effect = HTTPError("400", response=Mock(text="Invalid value"))
+        network = self._network(adapter)
+        self.assertIs(network.update({"ext_attrs": {"owner": "b"}}), network)
+        adapter.job.logger.warning.assert_called_once()
+
+    def test_create_response_without_a_ref_is_not_written(self):
+        adapter = self._adapter()
+        adapter.conn.create_network.return_value = "not json"
+        adapter.prefix.create(
+            adapter=adapter,
+            ids={"network": "10.0.0.0/24", "namespace": "Global"},
+            attrs={"network_type": "network", "ext_attrs": {"owner": "a"}},
+        )
+        adapter.conn.update_ext_attrs.assert_not_called()
+        adapter.job.logger.warning.assert_called_once()
