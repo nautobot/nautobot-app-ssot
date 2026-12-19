@@ -82,34 +82,32 @@ class Device(DiffSyncModel):
 
 
 class Port(DiffSyncModel):
-    """DiffSync Model for LibreNMS Port."""
+    """DiffSync Model for a LibreNMS Port, which maps to a Nautobot Interface.
+
+    With the job's interface sync turned off, only `port_id` is loaded and every other attribute
+    stays None on both sides, so the diff only ever changes the LibreNMS Port ID.
+    """
 
     _modelname = "port"
     _identifiers = ("device", "name")
     _attributes = (
-        "status",
+        "port_id",
+        "enabled",
         "mtu",
         "description",
-        "mac_addr",
-        "interface_type",
-        "tags",
-        "mode",
-        "vlans",
-        "system_of_record",
+        "mac_address",
     )
     _children = {}
 
-    name: str
     device: str
-    status: Optional[bool] = False
+    name: str
+    port_id: Optional[int] = None
+    enabled: Optional[bool] = None
     mtu: Optional[int] = None
     description: Optional[str] = None
-    mac_addr: Optional[str] = None
+    mac_address: Optional[str] = None
+    # Only used to create the Interface, so a type corrected by hand in Nautobot is kept.
     interface_type: Optional[str] = None
-    tags: Optional[List[str]] = None
-    mode: Optional[str] = None
-    vlans: Optional[List[int]] = []
-    system_of_record: str
 
     uuid: Optional[UUID] = None
 

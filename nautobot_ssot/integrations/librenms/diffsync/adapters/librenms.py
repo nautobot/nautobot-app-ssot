@@ -4,6 +4,7 @@ import json
 import os
 
 from diffsync import Adapter
+from diffsync.enum import DiffSyncModelFlags
 from diffsync.exceptions import ObjectAlreadyExists, ObjectNotFound
 from django.core.exceptions import ValidationError
 from netutils.lib_mapper import ANSIBLE_LIB_MAPPER_REVERSE
@@ -15,6 +16,7 @@ from nautobot_ssot.integrations.librenms.constants import (
     librenms_status_map,
     os_manufacturer_map,
 )
+from nautobot_ssot.integrations.librenms.diffsync.models.base import Port
 from nautobot_ssot.integrations.librenms.diffsync.models.librenms import (
     LibrenmsDevice,
     LibrenmsLocation,
@@ -29,6 +31,13 @@ from nautobot_ssot.integrations.librenms.utils.nautobot import (
     clear_network_driver_caches,
     librenms_os_to_network_driver,
 )
+from nautobot_ssot.integrations.librenms.utils.ports import (
+    INTERFACE_MODE_FULL,
+    INTERFACE_MODE_PORT_ID,
+    PORT_COLUMNS,
+    librenms_interface_type,
+    librenms_port_attributes,
+)
 from nautobot_ssot.utils import parse_hostname_for_location, parse_hostname_for_role
 
 
@@ -37,10 +46,22 @@ class LibrenmsAdapter(Adapter):
 
     location = LibrenmsLocation
     device = LibrenmsDevice
+    # Ports are only loaded by the LibreNMS to Nautobot job, so nothing is ever written back to LibreNMS.
+    port = Port
 
     top_level = ["location", "device"]
 
-    def __init__(self, *args, job=None, sync=None, librenms_api: LibreNMSApi, device_group: str = None, **kwargs):
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        *args,
+        job=None,
+        sync=None,
+        librenms_api: LibreNMSApi,
+        device_group: str = None,
+        interface_mode: str = None,
+        interface_name_field: str = "ifName",
+        **kwargs,
+    ):
         """Initialize LibreNMS.
 
         Args:
@@ -48,12 +69,17 @@ class LibrenmsAdapter(Adapter):
             sync (object, optional): LibreNMS DiffSync. Defaults to None.
             librenms_api (LibreNMSApi): LibreNMS API client connection object.
             device_group (str, optional): Only load Devices in this LibreNMS device group. Defaults to None.
+            interface_mode (str, optional): `port_id` or `full` to load ports, None to skip them. Defaults to None.
+            interface_name_field (str, optional): Port field used as the Interface name, `ifName` or `ifDescr`.
+                Defaults to "ifName".
         """
         super().__init__(*args, **kwargs)
         self.job = job
         self.sync = sync
         self.lnms_api = librenms_api
         self.device_group = device_group
+        self.interface_mode = interface_mode
+        self.interface_name_field = interface_name_field
         self.failed_import_devices = []
         # Read once per sync so both adapters and ensure_platform agree within a run.
         self.consolidated_platforms = bool(PLUGIN_CFG.get("librenms_consolidated_platforms", False))
@@ -280,6 +306,61 @@ class LibrenmsAdapter(Adapter):
         self.job.logger.info(f'Limiting the sync to the {len(devices)} Devices in device group "{self.device_group}".')
         return {"count": len(devices), "devices": devices}
 
+    def get_ports(self, device_ids):
+        """Get the ports of the given LibreNMS Devices.
+
+        Without a device group every port comes back in one request. With one, each Device is asked
+        for its own ports, as the API account may only be able to see that group.
+        """
+        if not self.device_group:
+            return self.lnms_api.get_librenms_ports(columns=PORT_COLUMNS)["ports"]
+        ports = []
+        for device_id in device_ids:
+            for port in self.lnms_api.get_librenms_device_ports(device_id, columns=PORT_COLUMNS)["ports"]:
+                ports.append({**port, "device_id": device_id})
+        return ports
+
+    def load_port(self, port: dict, device: LibrenmsDevice):
+        """Load a LibreNMS port into a DiffSync model under its Device."""
+        name = port.get(self.interface_name_field)
+        if not name or port.get("deleted"):
+            return
+        attrs = {}
+        if self.interface_mode == INTERFACE_MODE_FULL:
+            attrs = librenms_port_attributes(port)
+        new_port = self.port(
+            device=device.name,
+            name=name,
+            port_id=port["port_id"],
+            interface_type=librenms_interface_type(port.get("ifType")),
+            **attrs,
+        )
+        if self.interface_mode == INTERFACE_MODE_PORT_ID:
+            # Only set the Port ID on Interfaces that Nautobot already has.
+            new_port.model_flags |= DiffSyncModelFlags.SKIP_UNMATCHED_SRC
+        try:
+            self.add(new_port)
+        except ObjectAlreadyExists:
+            self.job.logger.warning(
+                f"LibreNMS has more than one port named {name} on {device.name}. Skipping port {port['port_id']}."
+            )
+            return
+        device.add_child(new_port)
+
+    def load_ports(self):
+        """Load the ports of the loaded Devices from LibreNMS into DiffSync models."""
+        devices = {device.device_id: device for device in self.get_all(self.device)}
+        try:
+            ports = self.get_ports(list(devices))
+        except RequestConnectError as err:
+            self.job.logger.warning(f"Unable to load ports from LibreNMS, so Interfaces are left unchanged. {err}")
+            return
+        for port in ports:
+            device = devices.get(port.get("device_id"))
+            if device is not None:
+                self.load_port(port, device)
+        self.job.logger.info(f"Loaded {len(self.get_all(self.port))} ports from LibreNMS.")
+
     def load(self):
         """Load data from LibreNMS into DiffSync models."""
         # Pick up NETWORK_DRIVERS / librenms_network_driver_map edits per sync.
@@ -309,6 +390,9 @@ class LibrenmsAdapter(Adapter):
 
         for _device in all_devices["devices"]:
             self.load_device(device=_device)
+
+        if self.interface_mode:
+            self.load_ports()
 
         if self.platform_resolutions:
             _resolutions = ", ".join(

@@ -39,6 +39,7 @@ from nautobot_ssot.integrations.librenms.platform_consolidation import (
     PlatformConsolidator,
 )
 from nautobot_ssot.integrations.librenms.utils.librenms import LibreNMSApi
+from nautobot_ssot.integrations.librenms.utils.ports import INTERFACE_MODE_FULL, INTERFACE_MODE_PORT_ID
 from nautobot_ssot.jobs.base import DataMapping, DataSource, DataTarget
 from nautobot_ssot.models import Sync
 from nautobot_ssot.utils.branding import nautobot_name
@@ -111,6 +112,23 @@ class LibrenmsDataSource(DataSource):  # pylint: disable=too-many-instance-attri
         default="",
     )
     sync_locations = BooleanVar(description="Whether to Sync Locations from LibreNMS to Nautobot.", default=False)
+    sync_interfaces = BooleanVar(
+        label="Sync Interfaces",
+        description=(
+            "Create, update and delete Interfaces from LibreNMS ports. When unchecked, only the LibreNMS Port ID "
+            "is set on Interfaces that already exist in Nautobot."
+        ),
+        default=False,
+    )
+    interface_name_field = ChoiceVar(
+        choices=(
+            ("ifName", "ifName"),
+            ("ifDescr", "ifDescr"),
+        ),
+        label="Interface Name Field",
+        description="Which LibreNMS port field matches the Interface name in Nautobot.",
+        default="ifName",
+    )
     location_type = ObjectVar(
         model=LocationType,
         queryset=LocationType.objects.all(),
@@ -181,14 +199,26 @@ class LibrenmsDataSource(DataSource):  # pylint: disable=too-many-instance-attri
         )
 
         self.source_adapter = librenms.LibrenmsAdapter(
-            job=self, sync=self.sync, librenms_api=librenms_api, device_group=self.device_group
+            job=self,
+            sync=self.sync,
+            librenms_api=librenms_api,
+            device_group=self.device_group,
+            interface_mode=self.interface_mode,
+            interface_name_field=self.interface_name_field,
         )
         self.source_adapter.load()
 
     def load_target_adapter(self):
         """Load data from Nautobot into DiffSync models."""
-        self.target_adapter = nautobot.NautobotAdapter(job=self, sync=self.sync, tenant=self.tenant)
+        self.target_adapter = nautobot.NautobotAdapter(
+            job=self, sync=self.sync, tenant=self.tenant, interface_mode=self.interface_mode
+        )
         self.target_adapter.load()
+
+    @property
+    def interface_mode(self):
+        """Return how much of each Interface the sync manages."""
+        return INTERFACE_MODE_FULL if self.sync_interfaces else INTERFACE_MODE_PORT_ID
 
     def run(  # pylint: disable=too-many-arguments, too-many-locals
         self,
@@ -206,6 +236,8 @@ class LibrenmsDataSource(DataSource):  # pylint: disable=too-many-instance-attri
         tenant,
         device_secrets_group=None,
         device_group=None,
+        sync_interfaces=False,
+        interface_name_field="ifName",
         *args,
         **kwargs,
     ):  # pylint: disable=arguments-differ, keyword-arg-before-vararg
@@ -224,6 +256,8 @@ class LibrenmsDataSource(DataSource):  # pylint: disable=too-many-instance-attri
         self.device_secrets_group = device_secrets_group
         self.unpermitted_values = literal_eval(unpermitted_values)
         self.device_group = (device_group or "").strip()
+        self.sync_interfaces = sync_interfaces
+        self.interface_name_field = interface_name_field
         if self.device_group:
             # The LibreNMS side only holds one group, so anything else missing from it is out of scope.
             self.diffsync_flags |= DiffSyncFlags.SKIP_UNMATCHED_DST
