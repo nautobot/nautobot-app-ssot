@@ -1,0 +1,1 @@
+Fixed the LibreNMS job failing with an UnboundLocalError on devices that are disabled in LibreNMS.
