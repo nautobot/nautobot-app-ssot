@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import Device, Location, LocationType
 from nautobot.extras.models import JobResult, Status
@@ -103,8 +104,8 @@ class TestLibreNMSAdapterTestCase(TestCase):
         self.assertGreater(len(loaded_locations), 0, "No locations were loaded")
 
 
-class TestLibreNMSAdapterPlatformResolution(TestCase):
-    """Test how the LibreNMS adapter resolves a device OS into a DiffSync platform value."""
+class LibreNMSAdapterLoadDeviceTestCase(TestCase):
+    """Build an adapter that loads one crafted device at a time."""
 
     databases = ("default", "job_logs")
 
@@ -143,9 +144,8 @@ class TestLibreNMSAdapterPlatformResolution(TestCase):
         device["ip"] = None
         return device
 
-    def _load_platform(self, librenms_os, consolidated):
-        """Load one device and return the platform value it produced."""
-        self.adapter.consolidated_platforms = consolidated
+    def _load_one(self, device):
+        """Load one device and return its DiffSync model."""
         valid = {
             "sysName": {"valid": True},
             "location": {"valid": True},
@@ -163,10 +163,19 @@ class TestLibreNMSAdapterPlatformResolution(TestCase):
                 {"librenms_permitted_values": {"role": ["network"]}},
             ),
         ):
-            self.adapter.load_device(device=self._device(librenms_os))
+            self.adapter.load_device(device=device)
         loaded = list(self.adapter.get_all("device"))
         self.assertEqual(len(loaded), 1, f"Expected exactly one loaded device, got {loaded}")
-        return loaded[0].platform
+        return loaded[0]
+
+
+class TestLibreNMSAdapterPlatformResolution(LibreNMSAdapterLoadDeviceTestCase):
+    """Test how the LibreNMS adapter resolves a device OS into a DiffSync platform value."""
+
+    def _load_platform(self, librenms_os, consolidated):
+        """Load one device and return the platform value it produced."""
+        self.adapter.consolidated_platforms = consolidated
+        return self._load_one(self._device(librenms_os)).platform
 
     def test_consolidated_mode_emits_network_driver(self):
         """The routeros fixture device resolves to its netmiko driver."""
@@ -196,3 +205,45 @@ class TestLibreNMSAdapterPlatformResolution(TestCase):
     def test_mode_defaults_to_legacy(self):
         """Absent the setting, the adapter stays in legacy mode."""
         self.assertFalse(self.adapter.consolidated_platforms)
+
+
+class TestLibreNMSAdapterDeviceStatus(LibreNMSAdapterLoadDeviceTestCase):
+    """Test the status the LibreNMS adapter gives a loaded device."""
+
+    def test_disabled_device_is_loaded_as_offline(self):
+        device = self._device("ios")
+        device["disabled"] = 1
+        device["status"] = 1
+        loaded = self._load_one(device)
+        self.assertEqual(loaded.name, device["sysName"])
+        self.assertEqual(loaded.status, "Offline")
+
+    def test_enabled_device_uses_librenms_status(self):
+        device = self._device("ios")
+        device["disabled"] = 0
+        device["status"] = 0
+        self.assertEqual(self._load_one(device).status, "Offline")
+
+    def test_enabled_up_device_is_active(self):
+        device = self._device("ios")
+        device["disabled"] = 0
+        device["status"] = 1
+        self.assertEqual(self._load_one(device).status, "Active")
+
+    def test_device_that_fails_validation_is_recorded_as_failed(self):
+        device = self._device("ios")
+        device["disabled"] = 1
+        with (
+            patch.object(self.adapter, "device", side_effect=ValidationError("bad device")),
+            patch(
+                "nautobot_ssot.integrations.librenms.diffsync.adapters.librenms.has_required_values",
+                return_value={"sysName": {"valid": True}},
+            ),
+            patch.dict(
+                "nautobot_ssot.integrations.librenms.constants.PLUGIN_CFG",
+                {"librenms_permitted_values": {"role": ["network"]}},
+            ),
+        ):
+            self.adapter.load_device(device=device)
+        self.assertEqual(list(self.adapter.get_all("device")), [])
+        self.assertEqual(self.adapter.failed_import_devices, [device])

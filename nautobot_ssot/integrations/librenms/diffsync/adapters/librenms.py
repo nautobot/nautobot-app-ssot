@@ -244,42 +244,41 @@ class LibrenmsAdapter(Adapter):
                 try:
                     self.get(self.device, {"name": normalized_name})
                 except ObjectNotFound:
+                    # LibreNMS stops polling a disabled device, so its last known status is not current.
                     if device["disabled"] == 1:
                         _status = "Offline"
                     else:
                         _status = librenms_status_map.get(device["status"], "Active")
-                        manufacturer = os_manufacturer_map.get(device["os"])
-                        if self.job.debug:
-                            self.job.logger.debug(
-                                f"LibreNMS Adapter Manufacturer for {normalized_name}: {manufacturer}"
-                            )
+                    manufacturer = os_manufacturer_map.get(device["os"])
+                    if self.job.debug:
+                        self.job.logger.debug(f"LibreNMS Adapter Manufacturer for {normalized_name}: {manufacturer}")
 
-                        # Store the full location data in the device for the NautobotDevice to use
-                        device["_location_data"] = location_data
+                    # Store the full location data in the device for the NautobotDevice to use
+                    device["_location_data"] = location_data
 
-                        try:
-                            new_device = self.device(
-                                name=normalized_name,
-                                device_id=device["device_id"],
-                                location=location_data["name"],
-                                parent_location=location_data["parent"],
-                                snmp_location=device["location"],
-                                role=str(role) if role else None,
-                                serial_no=device["serial"] if device["serial"] is not None else "",
-                                status=_status,
-                                manufacturer=manufacturer,
-                                device_type=device["hardware"],
-                                platform=normalized_platform_name,
-                                os_version=device["version"] if device["version"] is not None else "Unknown",
-                                tenant=str(self.job.tenant) if self.job.tenant else None,
-                                ip_address=str(ip_info["address"]) if ip_info and ip_info.get("address") else None,
-                                ip_prefix=str(ip_info["network"]) if ip_info and ip_info.get("network") else None,
-                                system_of_record=os.getenv("NAUTOBOT_SSOT_LIBRENMS_SYSTEM_OF_RECORD", "LibreNMS"),
-                            )
-                        except ValidationError as err:
-                            self.failed_import_devices.append(device)
-                            self.job.logger.warning(f"LibreNMS Adapter Device {normalized_name} failed to load: {err}")
-                            return
+                    try:
+                        new_device = self.device(
+                            name=normalized_name,
+                            device_id=device["device_id"],
+                            location=location_data["name"],
+                            parent_location=location_data["parent"],
+                            snmp_location=device["location"],
+                            role=str(role) if role else None,
+                            serial_no=device["serial"] if device["serial"] is not None else "",
+                            status=_status,
+                            manufacturer=manufacturer,
+                            device_type=device["hardware"],
+                            platform=normalized_platform_name,
+                            os_version=device["version"] if device["version"] is not None else "Unknown",
+                            tenant=str(self.job.tenant) if self.job.tenant else None,
+                            ip_address=str(ip_info["address"]) if ip_info and ip_info.get("address") else None,
+                            ip_prefix=str(ip_info["network"]) if ip_info and ip_info.get("network") else None,
+                            system_of_record=os.getenv("NAUTOBOT_SSOT_LIBRENMS_SYSTEM_OF_RECORD", "LibreNMS"),
+                        )
+                    except ValidationError as err:
+                        self.failed_import_devices.append(device)
+                        self.job.logger.warning(f"LibreNMS Adapter Device {normalized_name} failed to load: {err}")
+                        return
                     try:
                         self.add(new_device)
                     except ObjectAlreadyExists:
