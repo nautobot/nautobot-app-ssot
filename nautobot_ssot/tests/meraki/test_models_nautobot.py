@@ -26,6 +26,7 @@ from pydantic import ValidationError
 
 from nautobot_ssot.integrations.meraki.diffsync.models.nautobot import (
     NautobotDevice,
+    NautobotHardware,
     NautobotIPAddress,
     NautobotNetwork,
     NautobotOSVersion,
@@ -254,6 +255,37 @@ class TestNautobotIPAddress(TestCase):  # pylint: disable=too-many-instance-attr
         actual = NautobotIPAddress.update(self=self.test_ip, attrs=update_attrs)
         self.assertIsNone(actual)
         self.adapter.job.logger.error.assert_called_once_with("Prefix 10.100.0.0/8 not found in Nautobot.")
+
+
+@override_settings(PLUGINS_CONFIG={"nautobot_ssot": {"enable_meraki": True}})
+class TestNautobotHardware(TestCase):
+    """Test that NautobotHardware.create() saves the DeviceType immediately instead of queueing it for sync_complete.
+
+    NautobotDevice.update() saves an existing Device during the sync and may point it at a DeviceType created in
+    the same run, so a queued, unsaved DeviceType made that save raise DeviceType.DoesNotExist (#1522).
+    """
+
+    databases = ("default", "job_logs")
+
+    @classmethod
+    def setUpTestData(cls):
+        """Configure common variables and objects for tests."""
+        super().setUpTestData()
+        cls.manufacturer = Manufacturer.objects.get_or_create(name="Cisco Meraki")[0]
+
+    def test_create_saves_devicetype_immediately(self):
+        """Validate create() saves the DeviceType right away, so Device updates during the sync can reference it."""
+        adapter = Adapter()
+        adapter.job = MagicMock()
+        adapter.manufacturer_map = {"Cisco Meraki": self.manufacturer.id}
+        adapter.devicetype_map = {}
+        adapter.objects_to_create = defaultdict(list)
+
+        NautobotHardware.create(adapter=adapter, ids={"model": "MR57"}, attrs={})
+
+        devicetype = DeviceType.objects.get(model="MR57", manufacturer=self.manufacturer)
+        self.assertEqual(devicetype.id, adapter.devicetype_map["MR57"])
+        self.assertEqual([], adapter.objects_to_create["devicetypes"])
 
 
 @override_settings(PLUGINS_CONFIG={"nautobot_ssot": {"enable_meraki": True}})

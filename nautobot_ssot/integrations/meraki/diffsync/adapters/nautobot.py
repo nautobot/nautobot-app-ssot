@@ -335,9 +335,6 @@ class NautobotAdapter(Adapter):  # pylint: disable=too-many-instance-attributes
 
     def process_objects_to_create(self):  # pylint: disable=too-many-branches
         """Process all of the objects that have been added to the objects_to_create dictionary."""
-        if len(self.objects_to_create["devicetypes"]) > 0:
-            self.job.logger.info("Performing bulk create of DeviceTypes in Nautobot")
-            DeviceType.objects.bulk_create(self.objects_to_create["devicetypes"], batch_size=250)
         if len(self.objects_to_create["devices"]) > 0:
             self.job.logger.info("Performing bulk create of Devices in Nautobot")
             Device.objects.bulk_create(self.objects_to_create["devices"], batch_size=250)

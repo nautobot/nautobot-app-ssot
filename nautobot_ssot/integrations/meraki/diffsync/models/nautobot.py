@@ -94,7 +94,9 @@ class NautobotHardware(Hardware):
     def create(cls, adapter, ids, attrs):
         """Create DeviceType in Nautobot from NautobotHardware object."""
         new_dt = DeviceType(model=ids["model"], manufacturer_id=adapter.manufacturer_map["Cisco Meraki"])
-        adapter.objects_to_create["devicetypes"].append(new_dt)
+        # Save now rather than in sync_complete: NautobotDevice.update() saves immediately and may point an
+        # existing Device at this DeviceType, which would raise DeviceType.DoesNotExist if it were only queued.
+        new_dt.validated_save()
         adapter.devicetype_map[ids["model"]] = new_dt.id
         return super().create(adapter=adapter, ids=ids, attrs=attrs)
 

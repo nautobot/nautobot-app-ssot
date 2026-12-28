@@ -274,6 +274,34 @@ class NautobotDiffSyncTestCase(TestCase):
         self.assertFalse(Device.objects.filter(name="Lab01").exists())
         self.assertFalse(SoftwareVersion.objects.filter(version="15.42").exists())
 
+    def test_sync_existing_device_to_new_model(self):
+        """Validate an existing Device can move to a model that has no DeviceType yet (no DeviceType.DoesNotExist).
+
+        Starting point (from setUpTestData): Lab01 is an MX84 owned by the Meraki SSoT, and Nautobot has no MX85
+        DeviceType.
+
+        `meraki_side` plays the part of the Meraki adapter without calling the Meraki API: it is a NautobotAdapter
+        loaded with Nautobot's current state, then changed to report Lab01 as an MX85 (e.g. after an RMA swap).
+        Syncing it to `target` yields exactly one hardware create and one device update. DiffSync only reads data
+        from `meraki_side` and runs create/update on `target`, so only the Nautobot side's code is under test.
+        """
+        # Preconditions: the test only exercises the bug if Lab01 really changes model to one with no DeviceType yet.
+        self.assertEqual("MX84", Device.objects.get(name="Lab01").device_type.model)
+        self.assertFalse(DeviceType.objects.filter(model="MX85").exists())
+
+        self.nb_adapter.job.debug = False
+        target = NautobotAdapter(job=self.nb_adapter.job, sync=None)
+        target.load()
+        meraki_side = NautobotAdapter(job=self.nb_adapter.job, sync=None)
+        meraki_side.load()
+        meraki_side.add(meraki_side.hardware(model="MX85"))
+        meraki_side.get(meraki_side.device, "Lab01").model = "MX85"
+
+        meraki_side.sync_to(target)
+
+        self.assertEqual("MX85", Device.objects.get(name="Lab01").device_type.model)
+        self.assertTrue(DeviceType.objects.filter(model="MX85", manufacturer__name="Cisco Meraki").exists())
+
     def test_load_region_map_parent_location_only(self):
         """Validate region_map contains only the default Parent Location when Location Mapping is undefined."""
         self.nb_adapter.job.network_loctype.parent = self.region_type
